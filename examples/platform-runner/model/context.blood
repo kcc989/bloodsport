@@ -1,0 +1,72 @@
+namespace runner
+
+/// Application policy. Up toggles sequence/chord. The stick is a global alias.
+pub fn context_save(mut data:[u8],a:i32,b:i32,delay:u32,deadzone:i32,threshold:i32,release:i32) -> i32 {
+    if !supported(a) || !supported(b) || delay==0 || delay>5000 || release==0 { return 0 }
+    let rows = [
+        input.ControlRow {action:1,context:1,first:.Key {code:a},
+            second:.Some {value:.Key {code:b}},sequence_ms:delay},
+        input.ControlRow {action:1,context:2,first:.Key {code:a},second:.Some {value:.Key {code:b}}},
+        input.ControlRow {action:1,first:.Axis {slot:1,axis:0,deadzone,threshold},first_release:release}
+    ]
+    if input.save_controls(rows,mut data) { 1 } else { 0 }
+}
+
+/// Verify the app's schema as well as the portable wire format.
+pub fn context_read(data:[u8],mut config:[i32]) -> i32 {
+    let rows = [input.ControlRow {action:0,first:.Key {code:1}};3]
+    if data.len()!=188 || config.len()!=6 || !input.load_controls(data,mut rows) { return 0 }
+    let .Key {code:a} = rows[0].first else { return 0 }
+    let .Some(other) = rows[0].second else { return 0 }
+    let .Key {code:b} = other else { return 0 }
+    let .Axis {deadzone,threshold,..} = rows[2].first else { return 0 }
+    let check = [0u8;188]
+    if context_save(mut check,a,b,rows[0].sequence_ms,deadzone,threshold,rows[2].first_release)!=1 { return 0 }
+    for i in 0..data.len() { if data[i]!=check[i] { return 0 } }
+    config[0] = a
+    config[1] = b
+    config[2] = rows[0].sequence_ms.to_i32()
+    config[3] = deadzone
+    config[4] = threshold
+    config[5] = rows[2].first_release
+    1
+}
+
+/// Derive context from the same ordered recording as the action.
+pub fn context_score(profile:[u8],data:[u8],source:u32,mut summary:[u32]) -> i32 {
+    let config = [0i32;6]
+    if source<1 || source>2 || data.len()>16400 || summary.len()!=3 ||
+        context_read(profile,mut config)!=1 { return -1 }
+    let rows = [input.ControlRow {action:0,first:.Key {code:1}};3]
+    if !input.load_controls(profile,mut rows) { return -1 }
+    let bindings = [input.key_binding(1,1);3]
+    for i in 0..rows.len() {
+        let .Some(binding) = input.control_mapping(rows[i]) else { return -1 }
+        bindings[i] = binding
+    }
+    let .Some(count) = input.recording_count(data) else { return -1 }
+    let .Some(empty) = input.pad_slot(1) else { return -1 }
+    let route = empty
+    let action = input.Action {id:1}
+    let context = 1u32
+    let toggling = false
+    for i in 0u32..count {
+        let .Some(item) = input.recorded(data,i) else { return -1 }
+        if item.source!=source { continue }
+        let .Some(e) = route_control(mut route,item.event) else { continue }
+        if e.kind is .Blur || e.kind is .Close {
+            toggling = false
+        } else if e.a==82 && (e.kind is .Down || e.kind is .Up) {
+            if e.kind is .Down && !toggling {
+                context = 3u32-context
+                if !input.switch_context(mut action,mut bindings,context,e.t_ns) { return -1 }
+            }
+            toggling = e.kind is .Down
+        }
+        if !input.map_action(mut action,mut bindings,context,e) { return -1 }
+    }
+    summary[0] = context
+    summary[1] = action.releases.to_u32()
+    summary[2] = if action.held { 1u32 } else { 0u32 }
+    action.presses.to_i32()
+}

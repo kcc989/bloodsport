@@ -9,8 +9,14 @@ priv fn hid(letter:u8) -> i32 {
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
-    let file = std.sys.Stdio.read_all_bytes(16505)?
+    let file = std.sys.Stdio.read_all_bytes(16589)?
     let data = file.view_of()
+    if data.len()==1 && data[0]==3 {
+        let profile = [0u8;188]
+        if runner.context_save(mut profile,4,5,400,4095,16384,8192)!=1 { fail Error.Invalid }
+        std.sys.Stdio.write_out(profile)?
+        return
+    }
     if data.len()==1 && data[0]==2 {
         let profile = [0u8;104]
         if !runner.save_pad(mut profile,4095,16384,0) { fail Error.Invalid }
@@ -24,6 +30,16 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
         return
     }
     if data.len()<56 { fail Error.Invalid }
+    if std.bytes.load_u32_le(data,4)==131073u32 {
+        if data.len()<204 { fail Error.Invalid }
+        for id in [1u32,2] {
+            let result = [0u32;3]
+            let score = runner.context_score(data[0..188],data[188..data.len()],id,mut result)
+            if score<0 { fail Error.Invalid }
+            std.sys.Stdio.write_out("$score ${result[0]} ${result[1]} ${result[2]}\n")?
+        }
+        return
+    }
     let size = if std.bytes.load_u32_le(data,4)==131072u32 { 104u64 } else { 40u64 }
     if data.len()<size+16 { fail Error.Invalid }
     let north = runner.score(data[0..size],data[size..data.len()],1)

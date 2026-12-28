@@ -153,8 +153,7 @@ pub fn replay_action(data:[u8], source:u32, through:u64, id:u32, context:u32,
     let action = Action { id }
     for i in 0..bindings.len() {
         if bindings[i].action != id { continue }
-        bindings[i].first_down = false
-        bindings[i].second_down = false
+        clear_binding(mut bindings[i])
     }
     let events = 0u32
     for i in 0u32..count {
@@ -230,4 +229,24 @@ test "clock rebasing is atomic across overflow and malformed tails" {
     assert std.bytes.load_u64_le(bytes,16)==0 && std.bytes.load_u64_le(bytes,48)==0
     assert std.bytes.load_u64_le(bytes,80)==7
     assert std.bytes.load_u32_le(bytes,64)==2
+}
+
+test "seeking clears pending sequences and device removal prevents stale completion" {
+    let data = [0u8;176]
+    assert begin_recording(mut data)
+    let key = Event {kind:.Down,a:4,t_ns:0u64}
+    let button = Event {kind:.PadDown,a:1,device:7u64,t_ns:1u64}
+    let bindings = [Binding {action:1,first:.Key {code:4},
+        second:.Some {value:.Pad {device:7u64,button:1}},sequence_ms:12}]
+    assert record(mut data,1,key)==48
+    assert record(mut data,1,Event {kind:.PadRemoved,device:7u64,t_ns:1u64})==80
+    assert record(mut data,1,button)==112
+    let .Some(a) = replay_action(data[0..112],1,1u64,1,0,mut bindings) else { assert false; return }
+    assert !a.action.held && a.action.presses==0
+    assert replay_action(data[0..112],1,0u64,1,0,mut bindings) is .Some(_)
+    assert bindings[0].armed
+    assert begin_recording(mut data)
+    assert record(mut data,1,button)==48
+    let .Some(b) = replay_action(data[0..48],1,1u64,1,0,mut bindings) else { assert false; return }
+    assert !b.action.held && !bindings[0].armed
 }

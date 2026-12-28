@@ -37,6 +37,11 @@ After losing focus, press Start again.</p>
 <label>Signed threshold <input id="threshold" type="number" min="-32767" max="32767" value="16384"></label>
 <label>Button <input id="button" type="number" min="0" max="16" value="0"></label>
 <button id="pad">Apply pad &amp; reset</button>
+<p>Context profile uses the two chord keys above. Press them in order, then use ↑ to switch to a held chord or back.
+The stick works in either mode. Choose a release threshold closer to zero with the same sign.</p>
+<label>Sequence ms <input id="delay" type="number" min="1" max="5000" value="400"></label>
+<label>Release threshold <input id="release" type="number" min="-32767" max="32767" value="8192"></label>
+<button id="context">Apply contexts &amp; reset</button>
 <p id="devices" role="status"></p>
 </details>
 <p><label>Load bindings <input id="load" type="file" accept=".bsip"></label></p>
@@ -49,11 +54,12 @@ for(const field of fields) {
   for(let i=4;i<=29;i++) field.add(new Option(String.fromCharCode(i+61),i));
   field.add(new Option("Space",44));
 }
-const capacity=16400, size=capacity*2+224, base=api.blood_alloc(size,16)>>>0;
+const capacity=16400, size=capacity*2+416, base=api.blood_alloc(size,16)>>>0;
 if(!base) throw Error("Runner allocation failed");
 const bytes=(address,n)=>new Uint8Array(api.memory.buffer,address,n);
-const profile=base, scratch=base+104, keys=base+208, log=base+224, sample=log+capacity;
+const profile=base, scratch=base+192, keys=base+384, log=base+416, sample=log+capacity;
 const controls=["deadzone","threshold","button"].map(id=>document.getElementById(id));
+const contextFields=[fields[1],fields[2],document.querySelector("#delay"),controls[0],controls[1],document.querySelector("#release")];
 const devices=document.querySelector("#devices"), ids=new Uint32Array(8);
 let used, full, generation=0, length=40;
 const worlds=[...document.querySelectorAll("canvas")].map((canvas,i)=>({
@@ -67,33 +73,51 @@ function draw(w){
   ctx.fillText(w.closed?"Closed":String(w.score),20,70);
   ctx.font="16px monospace";
   ctx.fillText((w.epoch===null?"Paused":"Running")+" · "+w.frames+" frames",20,112);
+  if(length===188)ctx.fillText(full?"Recording stopped":(w.context===1?"Sequence":"Chord")+(w.held?" · held":" · up"),20,140);
+  c.dataset.context=w.context; c.dataset.held=w.held;
   c.dataset.frames=w.frames; c.dataset.score=w.score; c.dataset.closed=w.closed;
 }
 function reset(){
   generation++;
   used=api.bs_runner_begin(log,capacity); full=false;
-  const mixed=length===104;
-  (mixed?api.bs_runner_controls:api.bs_runner_read)(profile,length,keys,3);
+  const mixed=length!==40;
+  if(length===188){
+    api.bs_runner_context_read(profile,length,keys,6);
+    contextFields.forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,6)[i]);
+  }else{
+    (mixed?api.bs_runner_controls:api.bs_runner_read)(profile,length,keys,3);
+    (mixed?controls:fields).forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,3)[i]);
+  }
   devices.textContent=mixed?"Focus a panel and press Start":"Keyboard profile";
-  (mixed?controls:fields).forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,3)[i]);
-  for(const w of worlds){w.score=0;draw(w)}
+  for(const w of worlds){w.score=0;w.context=1;w.held=0;draw(w)}
   status.textContent="Bindings active · 0 / 512 events";
 }
 function receive(w,{kind,a,b,device,t_ns}){
   if(w.closed) return;
   if(kind===Kind.Resize){draw(w);return}
   if(![Kind.Down,Kind.Up,Kind.Focus,Kind.Blur,Kind.Close].includes(kind) &&
-     !(length===104 && [Kind.MouseDown,Kind.MouseUp,Kind.PadAxis,Kind.PadDown,
+     !(length!==40 && [Kind.MouseDown,Kind.MouseUp,Kind.PadAxis,Kind.PadDown,
         Kind.PadUp,Kind.PadAdded,Kind.PadRemoved].includes(kind)))return;
   if(kind===Kind.Focus){w.epoch=t_ns;w.last=0n}
   if(kind===Kind.Blur)w.epoch=null;
   if(kind===Kind.Close || (kind===Kind.Down && a===41)){
+    if(length===188){kind=Kind.Close;a=b=0}
     w.closed=true; w.epoch=null; w.detach(); w.canvas.tabIndex=-1;
   }
   if(!full){
     const next=api.bs_runner_event(log,capacity,w.id,kind,a,b,BigInt(device),t_ns);
-    if(next){used=next;w.score=api.bs_runner_score(profile,length,log,used,w.id)}
-    else full=true;
+    if(next){
+      used=next;
+      if(length===188){
+        w.score=api.bs_runner_context(profile,length,log,used,w.id,keys,3);
+        const result=new Uint32Array(api.memory.buffer,keys,3);
+        w.context=result[0];w.held=result[2];
+      }else w.score=api.bs_runner_score(profile,length,log,used,w.id);
+    }
+    else {
+      full=true;
+      for(const view of worlds){view.held=0;draw(view)}
+    }
     status.textContent=full?"Recording full · save or reset":((used-16)/32)+" / 512 events";
   }
   draw(w);
@@ -104,7 +128,7 @@ for(const w of worlds)w.detach=attach(w.canvas,e=>receive(w,e));
 function frame(ms){
   const now=BigInt(Math.round(ms*1e6));
   for(const w of worlds)if(w.epoch!==null){
-    if(length===104){
+    if(length!==40){
       w.detach.pollPads();
       const n=w.detach.controllers(ids);
       const message=n===-3?"Controller access denied":n===-2?"Controller API unavailable":
@@ -118,6 +142,12 @@ function frame(ms){
   if(worlds.some(w=>!w.closed))requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+document.querySelector("#context").onclick=()=>{
+  const values=contextFields.map(f=>Number(f.value));
+  if(contextFields.every(f=>f.checkValidity()) && values.every(Number.isInteger) &&
+     api.bs_runner_context_save(profile,188,...values)){length=188;reset()}
+  else status.textContent="Check the two keys, sequence delay and axis thresholds. Active bindings unchanged.";
+};
 document.querySelector("#pad").onclick=()=>{
   const values=controls.map(f=>f.valueAsNumber);
   if(controls.every(f=>f.checkValidity() && Number.isInteger(f.valueAsNumber)) &&
@@ -186,16 +216,25 @@ cancelSave.onclick=()=>{
 for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async e=>{
   const ticket=++generation, file=e.target.files[0], loading=id==="load";
   if(!file)return;
-  const result=await readSelected(file,loading?104:capacity);
+  const result=await readSelected(file,loading?188:capacity);
   if(ticket!==generation)return;
-  if(loading && [40,104].includes(result.status)){
+  if(loading && [40,104,188].includes(result.status)){
     const n=result.status;
     bytes(scratch,n).set(result.bytes);
-    if((n===40?api.bs_runner_read:api.bs_runner_controls)(scratch,n,keys,3)){
+    if(n===188?api.bs_runner_context_read(scratch,n,keys,6):(n===40?api.bs_runner_read:api.bs_runner_controls)(scratch,n,keys,3)){
       length=n;bytes(profile,n).set(bytes(scratch,n));reset();return;
     }
   }else if(!loading && result.status>=16){
     bytes(sample,result.status).set(result.bytes);
+    if(length===188){
+      const results=[];
+      for(const w of worlds){
+        const score=api.bs_runner_context(profile,length,sample,result.status,w.id,keys,3);
+        if(score<0)break;
+        results.push([score,...new Uint32Array(api.memory.buffer,keys,3)].join(" "));
+      }
+      if(results.length===2){status.textContent=results.join(" / ");return}
+    }
     const [a,b]=worlds.map(w=>api.bs_runner_score(profile,length,sample,result.status,w.id));
     if(a>=0 && b>=0){status.textContent="North "+a+" South "+b;return}
   }
