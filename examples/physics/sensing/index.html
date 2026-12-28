@@ -100,6 +100,22 @@ if(location.search==='?test'){
     if(count!==data.filter((v,j)=>j%5===3&&v!==0).length)throw Error('Count mismatch')
     i++
   }
+  const dest=app.blood_alloc(1536*4,16)
+  window.profileField=n=>{
+    const id=app.field_open(n), results=[]
+    if(!id)throw Error('World creation failed')
+    for(let j=0;j<37;j++){
+      const loops=n===50?32:n===500?4:1
+      let count
+      const begin=performance.now()
+      for(let k=0;k<loops;k++)count=app.field_scan(id,j===0?32:1,dest,1536)
+      const elapsed=(performance.now()-begin)/loops
+      if(count<0)throw Error('Field scan failed')
+      results.push([elapsed,Array.from(new Float32Array(app.memory.buffer,dest,count*3))])
+    }
+    if(!app.field_close(id)||app.field_scan(id,1,dest,1536)!==-1)throw Error('World lifetime')
+    return results
+  }
   document.body.dataset.count=i
 }
 update()

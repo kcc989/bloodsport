@@ -326,6 +326,16 @@ uses ordinary impulse joints. Bone binding and pose policy belong to the
 application.
 
 ## Shape queries and debug rendering
+
+Use `w.sweep_moving(center, shape, displacement, targets, filter)` for up to
+4096 independently translating bodies at their current poses. Each
+Translation specifies a distinct body and its displacement during the
+same interval. MovingHit adds a time fraction, zero-based target index
+and overlap_only flag to the world-space SweepHit. Results sort by time,
+target index and collider token. Equal relative motion within 1e-8 m
+uses initial overlap only, with zero point and normal. Invalid input,
+including a stale body or empty list, returns None.
+
 For application-defined contact windows and deduplication, see the optional
 [swept sensor helper](sensing/README.md) and its interactive scanner.
 

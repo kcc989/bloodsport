@@ -119,3 +119,25 @@ test "equal times follow target order and distance follows probe motion" {
         assert w.frame()==0 && w.close()
     }
 }
+
+test "offset convex probe reaches a translated child and ignores an unlisted body" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let parent = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 } }).get()?
+        let p = physics.Vector { x:8.25,z:0.25 }
+        let child = w.add_collider(parent,physics.Attachment { shape:.Ball { radius:0.25 },offset:p.clone() }).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 },position:p }).get()?
+        let probe = physics.QueryShape.Convex { points:[
+            physics.Vector { x:8.0 },physics.Vector { x:9.0 },physics.Vector { x:8.0,z:1.0 },physics.Vector { x:8.0,y:1.0 }
+        ] }
+        let targets = [physics.Translation { body:parent,delta:physics.Vector { y:4.0 } }]
+        let start = physics.Vector { y:2.0 }
+        let hits = w.sweep_moving(start,probe,physics.Vector {},targets,physics.Filter {}).get()?
+        assert hits.len()==1 && hits[0].hit.collider==child && hits[0].target_index==0
+        assert (hits[0].fraction-0.4375).abs()<0.002 && hits[0].hit.distance==0.0
+        assert w.remove_collider(child)
+        assert w.sweep_moving(start,probe,physics.Vector {},targets,physics.Filter {}).get()?.len()==0
+        assert w.close()
+        assert w.sweep_moving(start,probe,physics.Vector {},targets,physics.Filter {}) is .None
+    }
+}

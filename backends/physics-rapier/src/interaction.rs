@@ -157,6 +157,9 @@ pub extern "C" fn bsp_detach(w: u32, key: u32) -> u32 {
 }
 
 pub(super) struct Sweep {
+    fraction: f32,
+    ordinal: u32,
+    overlap_only: bool,
     point: Vector<Real>,
     token: u64,
     body: u32,
@@ -253,6 +256,48 @@ pub extern "C" fn bsp_query_shape(
         b,
         c,
         Vector::y(),
+        None,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_moving_query(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    mask: u32,
+    count: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+    kind: u32,
+    b: f32,
+    c: f32,
+) -> i32 {
+    query_shape(
+        w,
+        x,
+        y,
+        z,
+        radius,
+        dx,
+        dy,
+        dz,
+        mask,
+        0,
+        membership,
+        sensors,
+        exclude,
+        kind,
+        b,
+        c,
+        Vector::y(),
+        Some(count),
     )
 }
 
@@ -293,6 +338,7 @@ pub extern "C" fn bsp_sweep_capsule(
         half,
         0.,
         vector![ux, uy, uz],
+        None,
     )
 }
 
@@ -314,6 +360,7 @@ fn query_shape(
     b: f32,
     c: f32,
     up: Vector<Real>,
+    moving: Option<u32>,
 ) -> i32 {
     with(w, |s| {
         s.hits.clear();
@@ -355,6 +402,13 @@ fn query_shape(
             Group::from_bits_retain(mask),
         );
         let length = delta.norm();
+        if let Some(count) = moving {
+            let result = moving_query(s, count, exclude, sensors, filter, pos, shape, delta);
+            if result.is_none() {
+                s.hits.clear();
+            }
+            return Some(result);
+        }
         if overlap == 0 && length <= 1e-8 {
             return None;
         }
@@ -395,6 +449,9 @@ fn query_shape(
             if overlap != 0 {
                 match intersection_test(&pos, shape, co.position(), co.shape()) {
                     Ok(true) => s.hits.push(Sweep {
+                        fraction: 0.,
+                        ordinal: 0,
+                        overlap_only: overlap != 0,
                         point: Vector::zeros(),
                         token: super::colliders::token(h),
                         body,
@@ -415,6 +472,9 @@ fn query_shape(
                     ShapeCastOptions::with_max_time_of_impact(1.),
                 ) {
                     Ok(Some(hit)) => s.hits.push(Sweep {
+                        fraction: 0.,
+                        ordinal: 0,
+                        overlap_only: overlap != 0,
                         point: (co.position() * hit.witness1).coords,
                         token: super::colliders::token(h),
                         body,
@@ -445,10 +505,134 @@ pub extern "C" fn bsp_hit(w: u32, index: u32, field: u32) -> u32 {
             0 => hit.body,
             1 => hit.distance.to_bits(),
             2..=4 => hit.normal[(field - 2) as usize].to_bits(),
+            8 => hit.fraction.to_bits(),
+            9 => u32::from(hit.overlap_only),
+            10 => hit.ordinal,
             5..=7 => hit.point[(field - 5) as usize].to_bits(),
             _ => return None,
         })
     })
+}
+
+// Stage an ordered, bounded set without sharing pointers across WASM memories.
+#[no_mangle]
+pub extern "C" fn bsp_translation(w: u32, index: u32, body: u32, x: f32, y: f32, z: f32) -> u32 {
+    with(w, |s| {
+        if index == 0 {
+            s.translations.clear();
+        }
+        if index >= 4096
+            || index as usize != s.translations.len()
+            || !bounded(&[x, y, z])
+            || !s.ids.contains_key(&body)
+            || s.translations.contains_key(&body)
+        {
+            s.translations.clear();
+            return None;
+        }
+        s.translations.insert(body, (index, vector![x, y, z]));
+        Some(1)
+    })
+}
+
+fn moving_query(
+    s: &mut World,
+    count: u32,
+    exclude: u32,
+    sensors: u32,
+    filter: InteractionGroups,
+    pos: Isometry<Real>,
+    shape: &dyn Shape,
+    delta: Vector<Real>,
+) -> Option<i32> {
+    if count == 0 || count as usize != s.translations.len() {
+        return None;
+    }
+    let bounds = shape.compute_aabb(&pos);
+    let travel = delta.norm();
+    // Endpoints bound each linearly translated shape in the target's frame.
+    // Directly traverse the caller's shortlist, including all child colliders.
+    for (&body, &(ordinal, d)) in &s.translations {
+        let handle = s.ids.get(&body)?.0;
+        let relative = delta - d;
+        if !bounded(relative.as_slice()) {
+            return None;
+        }
+        if body == exclude {
+            continue;
+        }
+        let eps = 8.
+            * f32::EPSILON
+            * (1. + bounds.mins.coords.amax() + bounds.maxs.coords.amax() + relative.amax());
+        let pad = Vector::repeat(eps);
+        let swept = Aabb::new(
+            bounds.mins.inf(&(bounds.mins + relative)) - pad,
+            bounds.maxs.sup(&(bounds.maxs + relative)) + pad,
+        );
+        let overlap_only = relative.norm() <= 1e-8;
+        for &h in s.bodies[handle].colliders() {
+            let co = &s.shapes[h];
+            if (sensors == 0 && co.is_sensor()) || !filter.test(co.collision_groups()) {
+                continue;
+            }
+            let aabb = co.compute_aabb();
+            #[cfg(test)]
+            let full = s.brute_force;
+            #[cfg(not(test))]
+            let full = false;
+            if !full && (0..3).any(|i| aabb.maxs[i] < swept.mins[i] || aabb.mins[i] > swept.maxs[i])
+            {
+                continue;
+            }
+            let (fraction, point, normal) = if overlap_only {
+                if !intersection_test(&pos, shape, co.position(), co.shape()).ok()? {
+                    continue;
+                }
+                (0., Vector::zeros(), Vector::zeros())
+            } else {
+                let Some(hit) = cast_shapes(
+                    co.position(),
+                    &Vector::zeros(),
+                    co.shape(),
+                    &pos,
+                    &relative,
+                    shape,
+                    ShapeCastOptions::with_max_time_of_impact(1.),
+                )
+                .ok()?
+                else {
+                    continue;
+                };
+                let t = hit.time_of_impact;
+                if !(0.0..=1.0).contains(&t) {
+                    return None;
+                }
+                (
+                    t,
+                    (co.position() * hit.witness1).coords + d * t,
+                    co.position().rotation * hit.normal1.into_inner(),
+                )
+            };
+            s.hits.push(Sweep {
+                point,
+                normal,
+                body,
+                ordinal,
+                fraction,
+                overlap_only,
+                token: super::colliders::token(h),
+                distance: travel * fraction,
+            });
+        }
+    }
+    s.hits.sort_unstable_by(|a, b| {
+        a.fraction
+            .partial_cmp(&b.fraction)
+            .unwrap()
+            .then(a.ordinal.cmp(&b.ordinal))
+            .then(a.token.cmp(&b.token))
+    });
+    i32::try_from(s.hits.len()).ok()
 }
 
 #[cfg(test)]
@@ -477,6 +661,79 @@ mod tests {
         (0..n as u32)
             .map(|i| std::array::from_fn(|j| bsp_hit(w, i, j as u32)))
             .collect()
+    }
+
+    #[test]
+    fn relative_bounds_match_full_casts_and_reject_stale_packets() {
+        let w = bsp_world(0., 0., 0.);
+        let mut last = 0;
+        for i in 0..128 {
+            last = bsp_add(
+                w,
+                0,
+                i % 2,
+                (i % 16) as f32,
+                (i / 16) as f32,
+                0.,
+                0.4,
+                0.5,
+                0.3,
+                i % 2,
+                0,
+                1,
+                3,
+            );
+            assert_ne!(last, 0);
+            assert_eq!(
+                bsp_translation(w, i, last, (i % 9) as f32 - 4., (i % 5) as f32 - 2., 0.),
+                1
+            );
+        }
+        let query = |i: u32| {
+            bsp_moving_query(
+                w,
+                (i % 16) as f32,
+                (i % 8) as f32,
+                0.,
+                0.3,
+                (i % 11) as f32 - 5.,
+                (i % 7) as f32 - 3.,
+                0.,
+                3,
+                128,
+                3,
+                (i / 3) % 2,
+                0,
+                i % 3,
+                0.25,
+                0.5,
+            )
+        };
+        for i in 0..72 {
+            let run = |full| {
+                with(w, |s| {
+                    s.brute_force = full;
+                    Some(())
+                });
+                let n = query(i);
+                assert!(n >= 0);
+                (0..n as u32)
+                    .map(|j| {
+                        (
+                            std::array::from_fn::<_, 11, _>(|k| bsp_hit(w, j, k as u32)),
+                            bsp_result_token(w, j, 1),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(run(false), run(true));
+        }
+        assert_eq!(bsp_remove(w, last), 1);
+        assert_eq!(query(0), -1);
+        assert_eq!(bsp_hit(w, 0, 0), 0);
+        assert_eq!(bsp_translation(w, 0, last, 0., 0., 0.), 0);
+        assert_eq!(query(0), -1);
+        assert_eq!(bsp_close(w), 1);
     }
 
     #[test]

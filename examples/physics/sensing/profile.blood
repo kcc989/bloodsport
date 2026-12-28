@@ -1,0 +1,58 @@
+namespace scan_demo
+
+// Independent spherical targets. One in eight crosses, the next passes
+// the swept bounds at a corner but misses the probe, the rest stay far.
+@export("field_open")
+pub fn field_open(n:u32) -> u32 {
+    if n==0 || n>4096 { return 0 }
+    provide { physics.Solver } {
+        let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
+        for i in 0u32..n {
+            let x = 1.0+(i%53).to_f32()*0.125
+            let y = if i%8==0 { 0.0f32 } else if i%8==1 { 0.19f32 } else { 2.0+i.to_f32()*0.25 }
+            let p = physics.Vector { x,y,z:y }
+            if w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.125 },position:p,sensor:true }) is .None {
+                let _ = w.close()
+                return 0
+            }
+        }
+        w.host_token()
+    }
+}
+
+priv fn identify(divisor:u32,c:sensing.Crossing) -> Option<u32> { .Some(c.target_index/divisor) }
+
+priv fn sample_field(w:physics.World, divisor:u32,mut out:[f32]) -> i32
+    needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+    let rows = w.collider_poses(physics.Filter {}).get()?
+    let targets = Vec.with_capacity<sensing.Target>(rows.len())
+    for i in 0u64..rows.len() {
+        targets.push(sensing.Target { body:rows[i].collider.owner(),delta:physics.Vector { x: -1.0-(i%7).to_f32()*0.125 } })
+    }
+    let gate = sensing.open<u32>(w,bs_action.Window { start:0,duration:1 },4096).get()?
+    let contacts = sensing.scan_moving(mut gate,0,physics.QueryShape.Ball { radius:0.125 },
+        physics.Vector {},physics.Vector { x:8.0 },targets,physics.Filter {},divisor,identify)?
+    if contacts.len()*3>out.len() { return -1 }
+    for i in 0u64..contacts.len() {
+        out[i*3]=contacts[i].crossing.target_index.to_f32()
+        out[i*3+1]=contacts[i].crossing.fraction
+        out[i*3+2]=contacts[i].crossing.hit.point.x
+    }
+    contacts.len().to_i32()
+}
+
+@export("field_scan")
+pub fn field_scan(id:u32,divisor:u32,mut out:[f32]) -> i32 {
+    if divisor==0 { return -1 }
+    provide { physics.Solver } {
+        try { sample_field(physics.World.from_host_token(id).get()?,divisor,mut out)? } catch { _ => -1i32 }
+    }
+}
+
+@export("field_close")
+pub fn field_close(id:u32) -> u32 {
+    provide { physics.Solver } {
+        let .Some(w) = physics.World.from_host_token(id) else { return 0 }
+        if w.close() { 1u32 } else { 0u32 }
+    }
+}
