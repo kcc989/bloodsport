@@ -2,6 +2,7 @@ namespace asset_demo
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bloodshot.Error } {
     check_sparse()?
+    check_uri()?
     let box = std.sys.Fs.read("BoxTextured.glb")?
     let scene = assets.load_scene(box.view_of(),.None)?
     assert scene.len() == 1 && scene[0].node == 1 && scene[0].world.y.z == -1.0
@@ -106,4 +107,35 @@ priv fn check_sparse() needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.E
     let nan = try { let _ = assets.load_external_mesh(doc.view_of(),uri,bin.view_of(),key)?; false }
         catch { bloodshot.Error { .. } => true }
     assert nan
+}
+
+priv fn check_uri() needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error } {
+    let doc = std.sys.Fs.read("BoxTextured.gltf")?
+    let bin = std.sys.Fs.read("BoxTextured0.bin")?
+    let parts = assets.load_external_scene(doc.view_of(),"BoxTextured0.bin",bin.view_of(),.None)?
+    assert parts.len() == 1 && parts[0].image is .None
+    if parts[0].external is .Some(ref) {
+        let uri = assets.image_uri(doc.view_of(),ref)?
+        // Literal allowlist. Never pass an arbitrary URI to the filesystem.
+        assert uri == "CesiumLogoFlat.png"
+        let png = std.sys.Fs.read("CesiumLogoFlat.png")?
+        let view = assets.check_image(doc.view_of(),ref,uri,png.view_of())?
+        assert view.png && view.start == 0 && view.length == png.len()
+        let bad_uri = try { let _ = assets.check_image(doc.view_of(),ref,"other.png",png.view_of())?; false }
+            catch { bloodshot.Error { .. } => true }
+        let short = try { let _ = assets.check_image(doc.view_of(),ref,uri,png[0..7])?; false }
+            catch { bloodshot.Error { .. } => true }
+        let other = std.sys.Fs.read("wrongMime.glb")?
+        let bad_type = try { let _ = assets.check_image(other.view_of(),ref,uri,png.view_of())?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert bad_uri && short && bad_type
+        for i in 0..5 {
+            let data = std.sys.Fs.read("badUri$i.glb")?
+            let rejected = try { let _ = assets.load_scene(data.view_of(),.None)?; false }
+                catch { bloodshot.Error { .. } => true }
+            assert rejected
+        }
+    } else { assert false }
+    let mesh = assets.load_external_mesh(doc.view_of(),"BoxTextured0.bin",bin.view_of(),assets.Primitive {})?
+    assert mesh.positions.len() == 24 && mesh.indices.len() == 36
 }

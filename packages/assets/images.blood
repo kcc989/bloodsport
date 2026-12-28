@@ -1,0 +1,13 @@
+namespace assets
+
+/// Returns untrusted metadata only. Resolve through an application allowlist.
+pub fn image_uri(document:[u8], image:bloodshot.ImageRef) -> str fails { bloodshot.Error } {
+    bloodshot.image_name_at(document,image.source)?
+}
+
+/// Check the literal URI, encoded length, MIME type when supplied and magic.
+/// Returned offsets refer to the separate encoded image, never the document.
+pub fn check_image(document:[u8], image:bloodshot.ImageRef, uri:str, encoded:[u8])
+    -> bloodshot.ImageRange fails { bloodshot.Error } {
+    bloodshot.external_image(document,image,uri,encoded)?
+}

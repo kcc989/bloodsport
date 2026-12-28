@@ -7,15 +7,23 @@ pub struct ImageRange {
     pub wrap_u: Wrap3D, pub wrap_v: Wrap3D
 }
 
+/// Index into the original images array. The host authorizes all resolution.
+@derive(Copy)
+pub struct ImageRef {
+    pub source:u64
+    pub wrap_u:Wrap3D, pub wrap_v:Wrap3D
+}
+
 @derive(Copy)
 pub struct ScenePart {
     pub node: u64, pub mesh: u64, pub part: u64, pub world: Transform3D
     pub material: Option<u64>, pub base: [f32;4] = [1.0;4]
     pub metallic: f32 = 1.0, pub roughness: f32 = 1.0
     pub image: Option<ImageRange> = .None
+    pub external: Option<ImageRef> = .None
 }
 
-priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo) -> ImageRange fails { Error } {
+priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo, mut out:ScenePart) fails { Error } {
     if info.texCoord != 0 || info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
     let texture = doc.textures[info.index]
     let source = texture.source
@@ -26,10 +34,16 @@ priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo) -> I
         sampler = doc.samplers[i]
     }
     let image = doc.images[source]
-    if image.uri is .Some(_) || image.bufferView >= doc.bufferViews.len() {
+    if image.uri is .Some(_) {
+        let _ = image_name(image)?
+        out.external = .Some(ImageRef { source,wrap_u:glb_wrap(sampler.wrapS)?,wrap_v:glb_wrap(sampler.wrapT)? })
+        return
+    }
+    let view_id = if image.bufferView is .Some(id) { id } else { fail invalid("scene: missing image source") }
+    if image.uri is .Some(_) || view_id >= doc.bufferViews.len() {
         fail err(ErrorKind.Io,"glTF: expected an embedded image bufferView")
     }
-    let v = doc.bufferViews[image.bufferView]
+    let v = doc.bufferViews[view_id]
     if v.buffer != 0 || v.byteStride != 0 || v.byteLength < 8 || v.byteLength > 268_435_456 ||
         v.byteOffset > bin.len || v.byteLength > bin.len-v.byteOffset {
         fail err(ErrorKind.Io,"glTF: invalid image view")
@@ -39,8 +53,8 @@ priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo) -> I
               std.bytes.load_u32_le(data,4) == 0x0a1a0a0du32
     let jpeg = image.mimeType == "image/jpeg" && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8
     if !png && !jpeg { fail err(ErrorKind.Io,"glTF: expected embedded PNG or JPEG with matching MIME type") }
-    ImageRange { start:start+v.byteOffset, length:v.byteLength, png,
-        wrap_u:glb_wrap(sampler.wrapS)?, wrap_v:glb_wrap(sampler.wrapT)? }
+    out.image = .Some(ImageRange { start:start+v.byteOffset, length:v.byteLength, png,
+        wrap_u:glb_wrap(sampler.wrapS)?, wrap_v:glb_wrap(sampler.wrapT)? })
 }
 
 priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part: u64,
@@ -60,7 +74,7 @@ priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part
             out.roughness = p.roughnessFactor
             if p.baseColorTexture is .Some(info) {
                 if prim.attributes.TEXCOORD_0 is .None { fail invalid("scene: missing UVs") }
-                out.image = .Some(base_map(doc,bin,start,info)?)
+                base_map(doc,bin,start,info,mut out)?
             }
         }
     }
@@ -131,4 +145,47 @@ pub fn vertex_colors(data: [u8], mesh: u64, part: u64) -> Vec<[f32;4]> fails { E
         }
     }
     out
+}
+
+priv fn image_name(image:GlbImage) -> str fails { Error } {
+    if image.bufferView is .Some(_) || (image.mimeType != "" && image.mimeType != "image/png" &&
+        image.mimeType != "image/jpeg") { fail invalid("scene: invalid URI image declaration") }
+    if image.uri is .Some(uri) {
+        if uri.len > 0 && uri.len <= 4096 { return uri.clone() }
+    }
+    fail invalid("scene: missing or oversized image URI")
+}
+
+priv fn image_doc(bytes:[u8], source:u64) -> GlbRoot fails { Error } {
+    let doc = if bytes.len >= 4 && std.bytes.load_u32_le(bytes,0) == 0x46546c67u32 {
+        let (root,_) = glb_document(bytes)?
+        root
+    } else { gltf_json(bytes)? }
+    if source >= doc.images.len() { fail invalid("scene: image index out of range") }
+    doc
+}
+
+/// Retrieve inert metadata only. No resolution, URL parsing or filesystem access.
+pub fn image_name_at(bytes:[u8], source:u64) -> str fails { Error } {
+    let doc = image_doc(bytes,source)?
+    image_name(doc.images[source])?
+}
+
+/// Match a caller-supplied resource to its literal declaration. Full decode
+/// and content provenance checks are separate steps.
+pub fn external_image(bytes:[u8], ref:ImageRef, uri:str, data:[u8]) -> ImageRange fails { Error } {
+    let doc = image_doc(bytes,ref.source)?
+    let image = doc.images[ref.source]
+    if image_name(image)? != uri || data.len < 8 || data.len > 33554432 {
+        fail invalid("scene: image URI mismatch or invalid size")
+    }
+    if image.mimeType == "" {
+        image.mimeType = if data[0] == 137u8 { "image/png" } else { "image/jpeg" }
+    }
+
+    let png = image.mimeType == "image/png" && std.bytes.load_u32_le(data,0) == 0x474e5089u32 &&
+              std.bytes.load_u32_le(data,4) == 0x0a1a0a0du32
+    let jpeg = image.mimeType == "image/jpeg" && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8
+    if !png && !jpeg { fail err(ErrorKind.Io,"glTF: expected embedded PNG or JPEG with matching MIME type") }
+    ImageRange { start:0, length:data.len, png, wrap_u:ref.wrap_u, wrap_v:ref.wrap_v }
 }
