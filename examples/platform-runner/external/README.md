@@ -17,7 +17,7 @@ blood check
 Choose a new directory. The script refuses an existing destination. The
 result has its own workspace, application packages, SDK source copies and
 web host. It needs no parent checkout, repository registry, graphics backend
-or game data. Run the following commands inside that directory.
+or game data. Run the live host commands inside that directory.
 
 ## Record on Linux
 
@@ -97,3 +97,66 @@ events. Headless Chromium exercises the file input and downloads. The test
 controls picker callbacks and writes to a real disposable origin file.
 It compares exports and replays each host's file on the other. Native OS
 picker dialogs, physical keyboard timing, macOS and Windows are unverified.
+
+## Run without a display or native SDK
+
+From the checkout you can stage a second workspace with only the pure
+packages and the CLI. It omits SDL, the browser bridge, window code and
+asset services. The model and CLI require no FFI grant. The full workspace
+also includes this command.
+
+```sh
+examples/platform-runner/external/stage.sh "$HOME/pulse-reader" --headless
+cd "$HOME/pulse-reader"
+./run.sh check
+./run.sh headless K4 exact < "$HOME/pulse-demo/session.bsic"
+./pulse-replay K4 10ms < "$HOME/pulse-demo/session.bsic"
+```
+
+Use Blood 0.0.25 and Python 3 for checks. Running the built reader only
+requires its normal system runtime. Supply the two-byte config directly
+and a complete checked Pulse recording on stdin. The example prints
+presses/releases, final held state and the number of nonempty batches.
+Wrong keys, oversized inputs, corrupt files and unsupported schedules fail
+without publishing replay totals.
+
+[cli/main.blood](cli/main.blood) supplies the clock, input cursor, bindings
+and scheduling function. The exact policy drains each distinct timestamp.
+The 10 ms policy rounds up from the recording epoch, saturating at u64 max.
+Both skip idle gaps and drain ties in order. A batch can contain a press,
+blur and resume. Processing every event preserves release counts. Compare
+held state and edges across schedules, not batch count. Replace the
+`fn(u64)->u64` argument to `run` with your own deadline policy. It receives
+the earliest pending timestamp and must return a monotonic deadline at or
+after it. No sleep, display or wall clock drives the replay.
+
+## Add graphics or audio at the application boundary
+
+Pulse does not initialize GPU or audio devices. The following source paths
+refer to the Bloodsport checkout. Add only the adapters your host needs.
+
+- For SDL and wgpu-native, follow `examples/interactive-platform/native.c`.
+  That C host owns a window ID and uses `bs_window_surface` from
+  `backends/platform-native/surface.h`. Use that ownership path if you need
+  the C bridge. Do not extract private IDs from Blood handles. Select a
+  compatible adapter and format, then configure from pixel dimensions.
+  In a Blood loop use `platform.plan_surface` to skip missing or suspended
+  snapshots. Resize only after draining events. Handle acquisition loss and
+  present failures separately. Release views, unconfigure and release the
+  surface before destroying its window.
+- On the web choose a WebGPU canvas context instead of the existing 2D
+  context before drawing. See `examples/interactive-platform/index.html`.
+  Keep `attach` and focus handling in the app. Rebuild size-dependent
+  textures on backing size changes and stop submitting on device loss.
+- For Linux playback, add `backends/audio-sdl` and provide `audio_sdl.Host`
+  in the host only. Open one paused device. Submit bounded interleaved
+  stereo f32 at 48 kHz, resume, and refill against queue depth on the
+  owning thread. Decide whether to pause or clear on blur. Close audio
+  before shutting down SDL. See `examples/audio-sdl`.
+- On the web resume an application-owned AudioContext from a trusted
+  gesture. Use `backends/audio-web/output.mjs` to schedule decoded buffers
+  in context seconds. Stop voices and close the context during teardown.
+  Keep audio scheduling separate from input nanoseconds and visual beats.
+
+These integration notes describe optional paths. The Pulse test exercises
+neither GPU presentation nor audio output.

@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+build_cli() { blood build pulse_cli.main -o pulse-replay >&2; }
 native() { blood build pulse_native.main -o pulse-app; }
-web() { blood build pulse --emit cdylib --target wasm32-unknown-unknown -o public/pulse.wasm; }
+web() { blood build pulse_bridge --emit cdylib --target wasm32-unknown-unknown -o public/pulse.wasm; }
+if [[ ! -d native && ${1:-check} != check && ${1:-check} != headless ]]; then
+    echo 'This workspace only includes the headless host. Choose check or headless.' >&2
+    exit 2
+fi
 case "${1:-check}" in
+    headless)
+        [[ $# == 3 ]] || { echo 'Usage: ./run.sh headless K4 exact|10ms < input.bsic' >&2; exit 2; }
+        build_cli
+        ./pulse-replay "$2" "$3" ;;
     record|replay) native; ./pulse-app "$@" ;;
     web) web; python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public ;;
     check)
         blood check
         blood test
+        build_cli
+        python3 cli/check.py
+        if [[ ! -d native ]]; then exit 0; fi
         native
         web
         xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'PULSE_DISPLAY=$DISPLAY python3 check.py' ;;

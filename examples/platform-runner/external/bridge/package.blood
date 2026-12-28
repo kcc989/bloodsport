@@ -1,0 +1,5 @@
+Package {
+    name:"pulse_bridge"
+    deps:[Dep {name:"pulse"}]
+    ffi:Ffi {symbols:["pulse_*"]}
+}

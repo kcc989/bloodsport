@@ -34,7 +34,7 @@ pub fn append(mut log:[u8],config:[u8],kind:i32,code:i32,stamp:u64) -> u32 {
     input.record(mut log,k.to_u32(),e).to_u32()
 }
 
-priv fn valid(k:i32,row:input.Recorded) -> bool {
+pub fn valid(k:i32,row:input.Recorded) -> bool {
     let e = row.event
     if row.source!=k.to_u32() || e.device!=0 || e.b!=0 { return false }
     if e.kind is .Down || e.kind is .Up { return e.a==k }
