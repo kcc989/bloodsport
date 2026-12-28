@@ -405,6 +405,62 @@ reduced pair samples but increased wall contacts. Both hosts reached
 at tick boundaries among active bodies. The 300 mm balls can overlap.
 Count limits bound new planning work, not wall-clock time or congestion.
 
+### Changing destinations behind a closed exit
+
+After the build run `python3 examples/lockgate/exits.py`. The export
+`lockgate_exits(key,count,limit,stats)` uses the same junction loop with
+eight requests every six ticks, a blend of 0.45, and a caller budget
+of 2–8 searches per tick. Supply 31 floats in the order in exits.py.
+Eastbound bodies aim for X 13.2. Westbound bodies enter from the outer
+lanes so they can pass the ends of the gate.
+
+The application owns the schedule and the destination of each body.
+
+1. At tick 40 insert a fixed Rapier barrier across the east exit. Fail
+   if any eastbound center advances past X 12.35 during the closure.
+   The barrier occupies Z 2.5–7.5. The Detour ground mesh stays fixed.
+2. At tick 195 queue every eastbound body for a destination change.
+   First try a deliberately unreachable point in the canal. Check the
+   retained path still ends at the original exit, then put the request
+   at the back of the queue. Both attempts count against the budget.
+3. On retry, send alternating eastbound slots toward alternate exits or
+   holding positions. The simulation keeps following each old path
+   until a successful change. Retarget from the latest solver position.
+   A holding position cannot count as an arrival.
+4. At tick 265 remove the barrier and queue the original east goal for
+   every unfinished eastbound body. A pending change prevents retirement
+   at an obsolete goal. Verify the endpoint after every successful update.
+   Arrival still requires reaching the goal with a physical body.
+
+The schedule deliberately includes time in contact with the gate before
+rerouting. It demonstrates caller-directed recovery from a temporary
+physical obstruction. A permanent change to walkable geometry needs a
+mesh update and new handles, as in the crossing replacement example.
+
+The test independently computes FIFO wait from the batch limit and
+request count. Update wait runs from a change event to the successful
+new plan, including failed attempts. Recovery runs from gate removal
+to the first physical arrival at the reopened exit. Journey time runs
+from initial request to arrival and includes all queueing and movement.
+Times below are simulated seconds with 40 ms ticks, Linux / Chromium 156.
+
+| Bodies | Budget | Mean update wait | Worst update wait | Recovery | Worst journey |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 2 | 0.258 / 0.258 | 0.48 | 0.52 / 0.52 | 11.28 / 11.28 |
+| 50 | 4 | 0.124 / 0.120 | 0.24 | 0.48 / 0.52 | 11.52 / 11.36 |
+| 50 | 8 | 0.053 / 0.053 | 0.12 | 0.48 / 0.48 | 11.40 / 11.24 |
+| 200 | 2 | 0.983 / 0.987 | 1.96 | 0.64 / 0.60 | 13.24 / 14.84 |
+| 200 | 4 | 0.483 / 0.488 | 0.96 | 0.48 / 0.48 | 15.80 / 13.72 |
+| 200 | 8 | 0.233 / 0.234 | 0.48 | 0.44 / 0.52 | 13.72 / 12.64 |
+
+All requests completed with empty queues. With 200 bodies and budget
+eight, 10 / 11 reached alternate exits and 40 / 39 reached the reopened
+exit. Gate contacts were sampled 205 / 230 times and body pairs
+21,694 / 21,599 times. Minimum sampled spacing was 285 / 283 mm for
+300 mm bodies. Faster plan service did not consistently reduce journey
+time. These finite waves test FIFO servicing and completion, without
+guaranteeing a wait bound under continued arrivals.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the
