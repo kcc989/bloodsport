@@ -1,5 +1,5 @@
 Package {
     name:"reader"
     deps:[Dep {name:"assets"}, Dep {name:"animation"}, Dep {name:"bloodshot"}]
-    ffi:Ffi { symbols:["sample_cooked"] }
+    ffi:Ffi { symbols:["sample_cooked","sample_zlib"] }
 }
