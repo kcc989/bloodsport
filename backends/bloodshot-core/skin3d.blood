@@ -94,11 +94,19 @@ priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, role: Bindi
     GlbStream { start: v.byteOffset+a.byteOffset, count: a.count, channels: width, step, bytes }
 }
 
-priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation, morph:Option<u64>) -> Vec<SkinTrack> fails { Error } {
+priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation, selected:u64, morph:Option<u64>) -> Vec<SkinTrack> fails { Error } {
     if clip.channels.len() == 0 { fail invalid("skin: empty animation") }
     let tracks: Vec<SkinTrack> = []
     for channel in clip.channels {
         let node = channel.target.node
+        // A sibling mesh's morph weights cannot change this skin's TRS.
+        // Keep the selected node strict unless the morph reader handles it.
+        if channel.target.path=="weights" && node!=selected {
+            if node>=doc.nodes.len() || channel.sampler>=clip.samplers.len() || doc.nodes[node].mesh is .None {
+                fail invalid("skin: invalid sibling weights target")
+            }
+            continue
+        }
         if morph is .Some(id) {
             if node == id && channel.target.path == "weights" { continue }
         }
@@ -281,7 +289,7 @@ priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, par
     let tracks: Vec<SkinTrack> = []
     if clip is .Some(index) {
         if index >= meta.animations.len() { fail invalid("skin: missing clip") }
-        tracks = skin_tracks(doc, bin, meta.animations[index],morph)?
+        tracks = skin_tracks(doc, bin, meta.animations[index],node,morph)?
     }
     let duration = 0.0f32
     for i in 0..tracks.len() {
