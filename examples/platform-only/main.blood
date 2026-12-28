@@ -4,7 +4,8 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
     let text: [u8; 1024] = [0u8; 1024]
     let typing = false
     let total = 0u64
-    let button = input.Button { code: 44 }
+    let button = input.Action { id: 1 }
+    let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
     let captured = false
     let full = false
     let hidden = false
@@ -12,7 +13,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
     let toggle_h = input.Button { code: 11 }
     let clock = platform.Clock {}
     let pacer = platform.pacer(std.sys.Clock.now(), 120)
-    if !platform_native.set_title(handle, "Space up") { window.closed = true }
+    if !platform_native.set_title(handle, "Action up") { window.closed = true }
     while !window.closed {
         let was_typing = typing
         let before = total
@@ -20,7 +21,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
         let was_hidden = hidden
         let was_captured = captured
         let was_focused = window.focused
-        input.reset_edges(mut button)
+        input.reset_action(mut button)
         while platform_native.poll_entry(mut text) is .Some(message) {
             if !platform_native.addressed_to(message, handle) { continue }
             let event = match message.entry {
@@ -45,7 +46,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
                 continue
             }
             if typing && event.kind is .Down && event.a != 41 { continue }
-            input.sample(mut button, event)
+            if !input.map_action(mut button, mut bindings, 0, event) { window.closed = true }
             input.reset_edges(mut toggle_f)
             input.reset_edges(mut toggle_h)
             input.sample(mut toggle_f, event)
@@ -81,8 +82,8 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
                 else if captured { "Captured" }
                 else if full { "Fullscreen" }
                 else if hidden { "Cursor hidden" }
-                else if button.held { "Space down" }
-                else { "Space up" }
+                else if button.held { "Action down" }
+                else { "Action up" }
             if !platform_native.set_title(handle, title) {
                 window.closed = true
             }

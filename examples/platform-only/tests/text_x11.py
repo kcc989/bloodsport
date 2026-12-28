@@ -41,7 +41,7 @@ proof = Path(__file__).resolve().parents[1] / "proof.sh"
 app = subprocess.Popen([proof, "native"], stdout=subprocess.PIPE, text=True,
                        env={**os.environ, "SDL_VIDEODRIVER":"x11"})
 try:
-    window = wait("Space up")
+    window = wait("Action up")
     x.XSetInputFocus(display, window, 2, 0)
     x.XResizeWindow(display, window, 620, 320)
     key(ord("t"))
@@ -49,16 +49,22 @@ try:
     key(ord("h"))
     wait("Text 1 bytes")
     key(0xff0d)  # Return
-    wait("Space up")
+    wait("Action up")
     for shortcut, title in [("h", "Cursor hidden"), ("f", "Fullscreen")]:
         key(ord(shortcut))
         wait(title)
         key(ord(shortcut))
-        wait("Space up")
+        wait("Action up")
     key(32, (1,))
-    wait("Space down")
+    wait("Action down")
     key(32, (0,))
-    wait("Space up")
+    wait("Action up")
+    key(ord("k"), (1,))
+    key(ord("j"), (1,))
+    wait("Action down")
+    key(ord("j"), (0,))
+    wait("Action up")
+    key(ord("k"), (0,))
     test.XTestFakeMotionEvent(display, 0, 512, 384, 0)
     for state in (1, 0):
         test.XTestFakeButtonEvent(display, 1, state, 0)
@@ -69,7 +75,7 @@ try:
     wait("Paused")
     x.XSetInputFocus(display, window, 2, 0)
     x.XSync(display, 0)
-    wait("Space up")
+    wait("Action up")
     key(0xff1b)
     output = app.communicate(timeout=10)[0]
     assert app.returncode == 0 and "Closed at 620x320" in output, output
