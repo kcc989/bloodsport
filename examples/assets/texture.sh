@@ -10,12 +10,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R backends/bloodshot-core packages/assets packages/gfx "$stage/"
 mkdir "$stage/demo" "$stage/bridge"
-cp examples/assets/texture/bridge.blood examples/assets/transform/quad.blood "$stage/bridge/"
+cp examples/assets/texture/bridge.blood examples/assets/transform/quad.blood examples/assets/tangent/frames.blood "$stage/bridge/"
 cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan","quad_plan","multi_plan"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan","quad_plan","multi_plan","frame_plan"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -39,7 +39,7 @@ if [[ ${1:-} == --sample ]]; then
     echo "9cebea6c513ddfb1f5f5c761c08bca1468d2283a3cd9772bba3a57e484862ead  NormalTangentTest_Normal.png" | sha256sum -c -
     python3 assets/cook_texture.py NormalTangentTest_Normal.png normal
 fi
-if [[ ${1:-} == --sample || ${1:-} == --transform ]]; then
+if [[ ${1:-} == --sample || ${1:-} == --transform || ${1:-} == --tangent ]]; then
     "$blood" build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
     wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
     export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -49,6 +49,10 @@ if [[ ${1:-} == --sample || ${1:-} == --transform ]]; then
     mkdir web
     cp "$root/backends/platform-web/host.js" web/
     cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/{variants.js,variants.wgsl,levels.js,sampling.js,sampling.wgsl,card.wgsl} web/
+    if [[ ${1:-} == --tangent ]]; then
+        bash "$root/examples/assets/tangent/run.sh" "$root"
+        exit
+    fi
     if [[ ${1:-} == --transform ]]; then
         cp "$root"/examples/assets/transform/{quad.js,quad.wgsl} web/
         (cd web
