@@ -1,7 +1,6 @@
 """Black-box comparison checks. Run from tools/cli with python3 -m unittest recording.test_comparisons."""
 import asyncio
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,17 +13,17 @@ from mcp.client.stdio import stdio_client
 from . import timelines
 from .observations import Observer
 
-CLI = Path(__file__).resolve().parents[1]/"commands.py"
+CLI = Path(__file__).resolve().parents[1]/"bloodsport"
 
 
 def cli_pair(a,b,start,count,frames,fields):
-    command = [sys.executable,CLI,"inspect",a[0],"--timeline","--receipt",a[1],
+    command = [CLI,"inspect",a[0],"--timeline","--receipt",a[1],
                "--against",b[0],"--against-receipt",b[1],"--ticks",f"{start}:{start+count-1}"]
     if frames:
         command.append("--compare-frames")
     for field in fields:
         command.extend(["--select",field])
-    out = subprocess.check_output(command,env=dict(os.environ,PATH=""),timeout=10)
+    out = subprocess.check_output(command,timeout=60)
     return json.loads(out)
 
 

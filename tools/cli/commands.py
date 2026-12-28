@@ -40,9 +40,6 @@ def main():
     api.add_argument("--search", help="case-insensitive public symbol, signature or documentation text")
     api.add_argument("--examples", action="store_true", help="list workspace examples and direct dependencies")
     api.add_argument("--limit", type=int, default=25, help="maximum search results, 1..200")
-    schema = subs.add_parser("schema", help="list or emit JSON Schemas")
-    schema.add_argument("--project", type=Path)
-    schema.add_argument("name", nargs="?")
     kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
     kit.add_argument("--bundle", type=Path, required=True)
     kit.add_argument("--template", choices=["graphics", "physics"], required=True)
@@ -71,10 +68,6 @@ def main():
     explore.add_argument("--profile-frames", type=int, default=0, help="time the first 1..128 input frames")
     explore.add_argument("--capture-failure", action="store_true", help="read back the reduced assertion frame")
     explore.add_argument("--on-failure", type=Path)
-    session = subs.add_parser("session", help="resume each line with application-registered content")
-    session.add_argument("--project", type=Path, required=True)
-    session.add_argument("--content", type=Path, required=True)
-    session.add_argument("--record", type=Path)
     audit = subs.add_parser("audit", help="compare registered telemetry invariants over a bounded seed suite")
     audit.add_argument("--project", type=Path, required=True)
     audit.add_argument("--backend", choices=["native", "web"], default="native")
@@ -109,13 +102,6 @@ def main():
     source.add_argument("--interactive", action="store_true", help="one JSON action per line on stdin")
     source.add_argument("--actions", type=Path, help="JSON array of named actions")
     source.add_argument("--replay", type=Path, help="verify a previously exported run folder")
-    fuzz = subs.add_parser("fuzz", help="exercise registered input corpus and progress contract")
-    fuzz.add_argument("--project", type=Path, required=True)
-    fuzz.add_argument("--seed", type=int, required=True)
-    fuzz.add_argument("--cases", type=int, default=8)
-    fuzz.add_argument("--steps", type=int, default=32)
-    fuzz.add_argument("--timeout-ms", type=int, default=2000)
-    fuzz.add_argument("--on-failure", type=Path)
     doctor = subs.add_parser("doctor", help="probe selected project build dependencies")
     doctor.add_argument("--project", type=Path, required=True)
     build = subs.add_parser("build", help="export a program, web site or Linux host library")
@@ -149,29 +135,8 @@ def main():
     for command in (run, audit):
         command.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
     run.add_argument("--adapter", type=Path, help="trusted external v2 program")
-    for command in (run, build, bench, fuzz, explore, repro):
+    for command in (run, build, bench, explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
-    inspect = subs.add_parser("inspect")
-    inspect.add_argument("trace", type=Path)
-    mode = inspect.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--stream")
-    mode.add_argument("--object", help="project one registered public object at each selected tick")
-    inspect.add_argument("--diff", action="store_true", help="compare --object at the two --ticks endpoints")
-    inspect.add_argument("--component", help="restrict object diff to this registered component")
-    inspect.add_argument("--generation", type=int, help="require the same live generation at both endpoints")
-    mode.add_argument("--schema", action="store_true")
-    mode.add_argument("--list", action="store_true")
-    mode.add_argument("--timeline", action="store_true", help="one compact record per action")
-    mode.add_argument("--breakpoint", help="first matching JSON assertion without tick, including snapshot")
-    mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
-    inspect.add_argument("--select", action="append", metavar="STREAM",
-                         help="only show this registered stream in timeline or breakpoint output (repeatable)")
-    inspect.add_argument("--against",type=Path,help="compare a second recorder directory without running apps")
-    inspect.add_argument("--against-receipt",help="trusted SHA-256 of the second timeline receipt")
-    inspect.add_argument("--compare-frames",action="store_true",help="compare recorded RGB digests too")
-    inspect.add_argument("--receipt",help="trusted SHA-256 of timeline.json for a recorder directory")
-    inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
-
     compare = subs.add_parser("compare")
     compare.add_argument("--sweeps", nargs=2, type=Path, required=True, metavar=("OLD_SUITE", "NEW_SUITE"),
                          help="verify two saved sweep directories against their registrations")
@@ -182,11 +147,6 @@ def main():
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
 
-    sample = subs.add_parser("sample", help="record an application backend's ordered observations")
-    sample.add_argument("--adapter", type=Path, required=True)
-    sample.add_argument("--backend", required=True)
-    sample.add_argument("--inputs", type=Path, required=True)
-    sample.add_argument("--output", type=Path, required=True)
     rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
     rewind.add_argument("--project", type=Path, required=True)
     rewind.add_argument("--build", type=Path, required=True, help="trusted build output folder")
@@ -209,12 +169,6 @@ def main():
     diagnosis.add_argument("--pixels", action="store_true", help="render and compare both host checkpoint frames")
     diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
     diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
-    diff = subs.add_parser("diff", help="compare sampled inputs and state at every tick")
-    diff.add_argument("baseline", type=Path)
-    diff.add_argument("candidate", type=Path)
-    diff.add_argument("--atol", type=float, default=0.0)
-    summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
-    summary.add_argument("reports", type=Path, nargs="+")
     record_cmd = subs.add_parser("record", help="drive a trusted interactive player over local JSON lines")
     record_cmd.add_argument("--adapter", type=Path, required=True)
     record_cmd.add_argument("--suite", type=Path, required=True)
@@ -253,28 +207,12 @@ def main():
     reduce.add_argument("--output", type=Path, required=True)
     reduce.add_argument("--attempts", type=int, help="deletion budget (0..8 for sweeps)")
     reduce.add_argument("--timeout-ms", type=int)
-    draft = subs.add_parser("scenario", help="draft exact play assertions from selected trace streams")
-    draft.add_argument("trace", type=Path)
-    draft.add_argument("--name", required=True)
-    draft.add_argument("--stream", action="append", required=True, help="registered stream, repeatable")
-    draft.add_argument("--through", type=int, help="last input to keep, inclusive from zero")
-    draft.add_argument("--output", type=Path, required=True, help="new JSON suite to review")
-    play = subs.add_parser("play", help="drive a trusted adapter and check registered observations")
-    play.add_argument("--adapter", type=Path, required=True)
-    play.add_argument("--suite", type=Path, required=True)
-    play.add_argument("--scenario", required=True)
-    play.add_argument("--evidence", type=Path, help="new timeline, trace and adapter screenshots")
-    play.add_argument("--assertions", type=Path, help="app-authored JSON list of additional checks")
-    play.add_argument("--record", type=Path)
-    play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
     with diagnostics.report(args):
         return dispatch(args, parser)
 
 
 def dispatch(args, parser):
-    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema", "replay", "capture"):
-        raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
         raise ValueError("expected --timeout-ms in 100..120000")
@@ -309,25 +247,6 @@ def dispatch(args, parser):
         sys.exit(diagnose.run(args))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
-    if args.command == "inspect" and (args.receipt is not None or args.trace.is_dir()
-                                      or args.against or args.against_receipt is not None or args.compare_frames):
-        from recording import timelines
-        if (not args.receipt or not args.timeline or not args.select or args.diff
-                or args.generation is not None or args.component is not None):
-            raise ValueError("use inspect DIR --timeline --receipt SHA --select FIELD --ticks START:END")
-        lo, hi = map(int,args.ticks.split(":"))
-        if args.against or args.against_receipt is not None or args.compare_frames:
-            if not args.against or not args.against_receipt:
-                raise ValueError("supply --against DIR and --against-receipt SHA")
-            a = timelines.select(args.trace,args.receipt,args.select,frames=args.compare_frames)
-            b = timelines.select(args.against,args.against_receipt,args.select,frames=args.compare_frames)
-            print(adapters.canonical(timelines.compare(a,b,args.select,lo,hi-lo+1,args.compare_frames)))
-            return
-        data = timelines.load(args.trace,args.receipt,args.select)
-        if hi >= data["total"]:
-            raise ValueError("window exceeds observed steps")
-        print(adapters.canonical(timelines.window(data,lo,hi-lo+1)))
-        return
     if args.command == "new":
         if args.recorder and (not args.kit or args.template != "minimal"):
             raise diagnostics.failure("recorder_requires_minimal_kit",

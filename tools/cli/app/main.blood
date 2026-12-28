@@ -413,7 +413,7 @@ priv enum Verb {
     },
     /// Read a saved trace
     Inspect {
-        @cli.Command(positional: true, help: "Saved trace, or a recorder directory (Python)")
+        @cli.Command(positional: true, help: "Saved trace, or a recorder folder with --receipt")
         trace: str,
         @cli.Command(help: "Show the observations of one stream")
         stream: Option<str>,
@@ -439,13 +439,13 @@ priv enum Verb {
         component: Option<str>,
         @cli.Command(help: "Require the same live generation in --diff", allow_hyphen_values: true)
         generation: Option<i64>,
-        @cli.Command(help: "Compare a second recorder directory (Python)")
+        @cli.Command(help: "Compare a second recorder folder")
         against: Option<str>,
-        @cli.Command(help: "Trusted SHA-256 of the second timeline receipt (Python)")
+        @cli.Command(help: "Trusted SHA-256 of timeline.json in the second folder")
         against_receipt: Option<str>,
-        @cli.Command(help: "Compare recorded RGB digests too (Python)")
+        @cli.Command(help: "Compare the digests of the recorded pictures too")
         compare_frames: bool,
-        @cli.Command(help: "Trusted SHA-256 of a recorder directory (Python)")
+        @cli.Command(help: "Trusted SHA-256 of timeline.json in a recorder folder")
         receipt: Option<str>,
     },
 }
@@ -482,14 +482,10 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
+        .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
         .Record { sweep, .. } => sweep.is_none(),
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
-        .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
-            let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
-            !recorder && !is_folder(trace)
-        },
     }
 }
 
@@ -823,7 +819,27 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             converse(project ?? "", content, record)?
             .None
         },
-        .Inspect { trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, .. } => {
+        .Inspect {
+            trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, against,
+            against_receipt, compare_frames, receipt,
+        } => {
+            let paired = against.is_some() || against_receipt.is_some() || compare_frames
+            if receipt.is_some() || paired || is_folder(trace) {
+                let others = stream.is_some() || object.is_some() || schema || list || breakpoint.is_some() || snapshot.is_some()
+                if others && timeline { fail misuse("use --timeline alone for a recorder folder") }
+                if (receipt ?? "") == "" || !timeline || select.is_empty() || diff || generation.is_some() || component.is_some() {
+                    fail problem("use inspect DIR --timeline --receipt SHA --select FIELD --ticks START:END")
+                }
+                let second: Option<(str, str)> = .None
+                if paired {
+                    if (against ?? "") == "" || (against_receipt ?? "") == "" { fail problem("supply --against DIR and --against-receipt SHA") }
+                    second = .Some((against.clone() ?? "", against_receipt.clone() ?? ""))
+                }
+                return .Some(show_timeline(TimelineView {
+                    folder: trace.clone(), receipt: receipt.clone() ?? "", against: second, fields: select.clone(), ticks: ticks.clone(),
+                    frames: compare_frames,
+                })?)
+            }
             let view = View {
                 stream: stream.clone(), object: object.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
                 select: select.clone(), ticks: ticks.clone(), diff, component: component.clone(), generation,

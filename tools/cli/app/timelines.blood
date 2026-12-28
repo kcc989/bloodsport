@@ -1,0 +1,263 @@
+/// The folders of focused recorders: public observations with a fixed clock, pinned by a receipt
+/// that the caller trusts. Reading one runs no program of the application.
+namespace bs_cli
+
+priv const TIMELINE_FORMAT: str = "bloodsport.timeline.1"
+priv const OBSERVATIONS_FORMAT: str = "bloodsport.live-observations.1"
+/// Most steps of one window.
+priv const MAX_WINDOW: u64 = 32
+priv const MAX_STEPS: u64 = 256
+priv const MAX_FIELDS: u64 = 16
+
+/// A checked folder.
+priv struct SavedTimeline { pin: str, meta: std.json.Value, report: std.json.Value }
+
+/// What to show of a folder, or to compare with a second one.
+priv struct TimelineView {
+    folder: str,
+    receipt: str,
+    against: Option<(str, str)>,
+    fields: Vec<str>,
+    ticks: str,
+    frames: bool,
+}
+
+/// Whether `name` has 1..48 lowercase letters, digits and `_.-`, and starts with a letter.
+priv fn is_field_name(name: str) -> bool {
+    if name.len() < 1 || name.len() > 48 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = c >= 'a' && c <= 'z'
+        if !letter && !(i > 0 && ((c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) { return false }
+    }
+    true
+}
+
+/// Whether an object somewhere in `value` has the same key two times. Then its meaning is not clear.
+priv fn repeats_key(value: std.json.Value) -> bool {
+    match value {
+        .Object { keys, values } => {
+            let seen: Set<str> = Set.new()
+            for i in 0..keys.len() {
+                if seen.contains(keys[i]) || repeats_key(values[i]) { return true }
+                seen.insert(keys[i].clone())
+            }
+            false
+        },
+        .List { items } => {
+            for i in 0..items.len() { if repeats_key(items[i]) { return true } }
+            false
+        },
+        _ => false,
+    }
+}
+
+priv fn between(value: Option<u64>, low: u64, high: u64) -> bool {
+    if value is .Some(number) { number >= low && number <= high } else { false }
+}
+
+/// Whether a saved value is a public scalar of the registered type.
+priv fn is_scalar(value: std.json.Value, kind: str) -> bool {
+    if kind == "boolean" { return value.is_bool() }
+    if (kind != "integer" && kind != "number") || !fits(value, kind) { return false }
+    let number = value.as_f64() ?? std.f64.INFINITY
+    if !is_integer(value) { return number.is_finite() }
+    let limit = MAX_EXACT.to_f64()
+    number >= 0.0 - limit && number <= limit
+}
+
+/// Whether `report` has a valid registration and one complete row for each step.
+priv fn is_timeline(report: std.json.Value) -> bool fails { Problem } {
+    let names: Vec<str> = ["format", "schema", "fields", "rate_hz", "ticks", "rgb", "actions_sha256", "rows"]
+    if !has_shape(report, names, []) || text(report, "format") != OBSERVATIONS_FORMAT { return false }
+    if !is_field_name(text(report, "schema")) || !is_digest(text(report, "actions_sha256")) { return false }
+    let .Object { keys: fields, values: kinds } = member(report, "fields")? else { return false }
+    if fields.len() < 1 || fields.len() > MAX_FIELDS { return false }
+    let types: Vec<str> = ["boolean", "integer", "number"]
+    for i in 0..fields.len() { if !is_field_name(fields[i]) || !types.contains(kinds[i].as_str() ?? "") { return false } }
+    let rate = whole(report, "rate_hz")
+    let limit = whole(report, "ticks")
+    if !between(rate, 1, 240) || !between(limit, 1, MAX_STEPS) { return false }
+    let size = member(report, "rgb")?
+    let row_names: Vec<str> = ["tick", "end_ns", "values"]
+    if !size.is_null() {
+        let .List { items: sides } = size else { return false }
+        if sides.len() != 2 || !between(sides[0].as_u64(), 1, 4096) || !between(sides[1].as_u64(), 1, 4096) { return false }
+        if 3 * (sides[0].as_u64() ?? 0) * (sides[1].as_u64() ?? 0) > 4 << 20 { return false }
+        row_names.push("rgb_sha256")
+    }
+    let .List { items: rows } = member(report, "rows")? else { return false }
+    if rows.len() < 1 || rows.len() > (limit ?? 0) { return false }
+    let hertz = rate ?? 1
+    for tick in 0..rows.len() {
+        if !has_shape(rows[tick], row_names, []) || whole(rows[tick], "tick") != Option.Some(tick) { return false }
+        if whole(rows[tick], "end_ns") != Option.Some(((tick + 1) * SECOND + hertz - 1) / hertz) { return false }
+        if !size.is_null() && !is_digest(text(rows[tick], "rgb_sha256")) { return false }
+        let values = member(rows[tick], "values")?
+        if !values.is_object() || values.len() != fields.len() { return false }
+        for i in 0..fields.len() {
+            let .Some(value) = values.get_view(fields[i]) else { return false }
+            if !is_scalar(value, kinds[i].as_str() ?? "") { return false }
+        }
+    }
+    true
+}
+
+/// Reads and checks a folder. A bad one gives no details, because they could show private data.
+priv fn open_timeline(folder: str, pin: str) -> SavedTimeline needs { std.sys.Fs } fails { Problem } {
+    let found = try { read_timeline(folder, pin)? } catch { Problem { .. } => .None }
+    let .Some(timeline) = found else { fail problem("invalid timeline, receipt or provenance") }
+    timeline
+}
+
+priv fn read_timeline(folder: str, pin: str) -> Option<SavedTimeline> needs { std.sys.Fs } fails { Problem } {
+    if !is_digest(pin) || !is_direct(folder)? { return .None }
+    let .Some(receipt) = pinned_text(std.path.join(folder, "timeline.json"), 1024, pin)? else { return .None }
+    let meta = parse(receipt)?
+    let digests: Vec<str> = ["observations_sha256", "sources_sha256", "compiler_sha256"]
+    for key in digests { if !is_digest(text(meta, key)) { return .None } }
+    let host = text(meta, "host")
+    let known = host == "native" || host == "browser"
+    if !has_shape(meta, digests, ["host", "format"]) || !known || text(meta, "format") != TIMELINE_FORMAT || repeats_key(meta) {
+        return .None
+    }
+    let place = std.path.join(folder, "observations.json")
+    let .Some(content) = pinned_text(place, 512 << 10, text(meta, "observations_sha256"))? else { return .None }
+    let report = parse(content)?
+    if repeats_key(report) || !is_timeline(report)? { return .None }
+    .Some(SavedTimeline { pin: pin.clone(), meta, report })
+}
+
+/// Whether `folder` names a folder without links and without `..`.
+priv fn is_direct(folder: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    let given = try { absolute(folder)? } catch { e => fail unusable(e) }
+    let parts = [part.clone() for part in std.text.split(given, "/") if part != "" && part != "."]
+    "/${std.text.join(parts, "/")}" == resolve(folder)?
+}
+
+/// The text of a file with the SHA-256 `receipt` and at most `limit` bytes.
+priv fn pinned_text(path: str, limit: u64, receipt: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) { return .None }
+    let content = try { std.sys.Fs.read_regular_bounded_nofollow(path, limit)? } catch { e => fail unusable(e) }
+    if digest_of(content.view_of())? != receipt { return .None }
+    .Some(read_text(path)?)
+}
+
+/// Facts about a folder that identify it.
+priv fn timeline_origin(timeline: SavedTimeline) -> Vec<(str, std.json.Value)> fails { Problem } {
+    [
+        ("receipt_sha256", word(timeline.pin)), ("host", member(timeline.meta, "host")?.to_owned()),
+        ("sources_sha256", member(timeline.meta, "sources_sha256")?.to_owned()),
+        ("compiler_sha256", member(timeline.meta, "compiler_sha256")?.to_owned()),
+        ("total", count(list_of(member(timeline.report, "rows")?)?.len())), ("rate_hz", member(timeline.report, "rate_hz")?.to_owned()),
+    ]
+}
+
+/// The members of `object` that `fields` names.
+priv fn chosen_members(object: std.json.Value, fields: Vec<str>) -> std.json.Value fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = []
+    let seen: Set<str> = Set.new()
+    for field in fields {
+        if seen.contains(field) { continue }
+        seen.insert(field.clone())
+        rows.push((field.clone(), member(object, field)?.to_owned()))
+    }
+    facts(rows)
+}
+
+/// Shows a window of one folder, or compares two folders in it.
+priv fn show_timeline(view: TimelineView) -> str needs { std.sys.Fs } fails { Problem } {
+    let left = open_timeline(view.folder, view.receipt)?
+    check_fields(left, view.fields)?
+    let (first, last) = window(view.ticks)?
+    let size = last - first + 1
+    if view.against is .Some((folder, receipt)) {
+        let right = open_timeline(folder, receipt)?
+        check_fields(right, view.fields)?
+        return compare_timelines(left, right, view, first, size)?
+    }
+    let rows = list_of(member(left.report, "rows")?)?
+    if last >= rows.len() { fail problem("window exceeds observed steps") }
+    if size > MAX_WINDOW { fail problem("select a valid window of 1..$MAX_WINDOW steps") }
+    let shown: Vec<std.json.Value> = []
+    for tick in first..(last + 1) {
+        shown.push(facts([
+            ("tick", count(tick)), ("end_ns", member(rows[tick], "end_ns")?.to_owned()),
+            ("values", chosen_members(member(rows[tick], "values")?, view.fields)?),
+        ]))
+    }
+    let page = timeline_origin(left)?
+    page.append_move([("fields", chosen_members(member(left.report, "fields")?, view.fields)?), ("rows", array(shown))])
+    canonical(facts(page))
+}
+
+priv fn check_fields(timeline: SavedTimeline, fields: Vec<str>) fails { Problem } {
+    let registered = member(timeline.report, "fields")?
+    let known = fields.len() >= 1 && fields.len() <= MAX_FIELDS
+    for field in fields { known = known && registered.get_view(field).is_some() }
+    if !known { fail problem("select explicitly registered observation fields") }
+}
+
+/// Compares `size` steps from `start`. The first difference is by tick, then by the order of the fields.
+priv fn compare_timelines(left: SavedTimeline, right: SavedTimeline, view: TimelineView, start: u64, size: u64) -> str fails { Problem } {
+    if size > MAX_WINDOW || start + size > MAX_STEPS { fail problem("select a valid window of 1..$MAX_WINDOW steps") }
+    if chosen_members(member(left.report, "fields")?, view.fields)?.len() != view.fields.len() {
+        fail problem("select distinct fields registered for both timelines")
+    }
+    if view.frames && (member(left.report, "rgb")?.is_null() || member(right.report, "rgb")?.is_null()) {
+        fail problem("no recorded frame digests")
+    }
+    let out: Vec<(str, std.json.Value)> = [
+        ("baseline", facts(timeline_origin(left)?)), ("candidate", facts(timeline_origin(right)?)),
+        ("fields", array([word(field) for field in view.fields])), ("frames", .Bool { value: view.frames }), ("start", count(start)),
+        ("count", count(size)),
+    ]
+    let types = same(chosen_members(member(left.report, "fields")?, view.fields)?, chosen_members(member(right.report, "fields")?, view.fields)?)
+    let reasons: Vec<std.json.Value> = []
+    if !same_members(left, right, ["schema"])? || !types { reasons.push(word("schema")) }
+    if !same_members(left, right, ["ticks", "rate_hz"])? { reasons.push(word("clock")) }
+    if !same_members(left, right, ["actions_sha256"])? { reasons.push(word("action_tape")) }
+    if view.frames && !same_members(left, right, ["rgb"])? { reasons.push(word("frame_size")) }
+    if !reasons.is_empty() {
+        out.append_move([("status", word("incompatible")), ("reasons", array(reasons))])
+        return canonical(facts(out))
+    }
+    let old = list_of(member(left.report, "rows")?)?
+    let new = list_of(member(right.report, "rows")?)?
+    if start + size > std.num.min(old.len(), new.len()) {
+        out.push(("status", word("incomplete")))
+        return canonical(facts(out))
+    }
+    let scalar: std.json.Value = .Null
+    let pixel: Option<u64> = .None
+    let first: Option<u64> = .None
+    for tick in start..(start + size) {
+        for field in view.fields {
+            let before = member(member(old[tick], "values")?, field)?
+            let after = member(member(new[tick], "values")?, field)?
+            if scalar.is_null() && !same(before, after) {
+                scalar = facts([
+                    ("tick", count(tick)), ("field", word(field)), ("before", before.to_owned()), ("after", after.to_owned()),
+                ])
+                if first is .None { first = .Some(tick) }
+            }
+        }
+        if view.frames && pixel is .None && text(old[tick], "rgb_sha256") != text(new[tick], "rgb_sha256") {
+            pixel = .Some(tick)
+            if first is .None { first = .Some(tick) }
+        }
+    }
+    out.append_move([
+        ("status", word(if first is .None { "match" } else { "different" })), ("first_tick", optional_count(first)),
+        ("first_field", scalar), ("first_frame_tick", optional_count(pixel)),
+    ])
+    canonical(facts(out))
+}
+
+/// Whether both reports have the same values under all `keys`.
+priv fn same_members(left: SavedTimeline, right: SavedTimeline, keys: Vec<str>) -> bool fails { Problem } {
+    for key in keys { if !same(member(left.report, key)?, member(right.report, key)?) { return false } }
+    true
+}
+
+priv fn optional_count(value: Option<u64>) -> std.json.Value { if value is .Some(number) { count(number) } else { .Null } }
