@@ -68,6 +68,7 @@ bloodsport/
     debug/           spans, counters, debug geometry, diagnostics
   backends/
     bloodshot-core/ reusable upstream math, geometry, scene and rig adapters
+    gfx-native/      native graphics adapter in Blood, on bgpu
     gfx-wgpu/        native graphics C ABI adapter
     gfx-web/         browser WebGPU adapter; WebGL2 capability fallback
     physics-rapier/  browser/native adapters

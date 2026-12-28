@@ -10,7 +10,7 @@ const query = new URLSearchParams(location.search);
 const demo = query.has("demo");
 const life = new AbortController();
 const listen = (node, name, fn) => node.addEventListener(name, fn, {signal:life.signal});
-let app, device, renderer, detach, request, game = 0, opened = false;
+let app, device, renderer, detach, request, game = 0n;
 const blocks = [];
 
 function check(value, message) { if (!value) throw Error(message); return value; }
@@ -19,8 +19,8 @@ function alloc(bytes) {
   blocks.push([ptr, bytes]);
   return ptr;
 }
-async function load(url, imports = {}) {
-  const {instance} = await WebAssembly.instantiateStreaming(fetch(url), imports);
+async function load(url) {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch(url));
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
@@ -34,7 +34,7 @@ function close(error) {
   life.abort();
   cancelAnimationFrame(request);
   detach?.();
-  if (opened) app.topple_close(game);
+  if (game) app.topple_close(game);
   for (const [ptr, bytes] of blocks) app.blood_free(ptr, bytes);
   renderer?.close();
   device?.destroy();
@@ -105,12 +105,10 @@ async function start() {
   const adapter = await navigator.gpu?.requestAdapter();
   check(adapter, "This game needs a browser with WebGPU.");
   device = await adapter.requestDevice();
-  const solver = await load("./solver.wasm");
-  app = await load("./topple.wasm", {env:solver});
-  check(app.topple_version() === 65536, "The game files do not match. Build them again.");
-  const [appBytes, vertexCount, indexCount, boxes, viewBytes] = [0,1,2,3,4].map(i => app.topple_size(i));
+  app = await load("./topple.wasm");
+  check(app.topple_version() === 131072, "The game files do not match. Build them again.");
+  const [vertexCount, indexCount, boxes, viewBytes] = [1,2,3,4].map(i => app.topple_size(i));
   const index = alloc(indexCount*4), vertices = alloc(vertexCount*16), view = alloc(viewBytes);
-  game = alloc(appBytes);
   check(app.topple_indices(index, indexCount) === 1, "The box data is not correct.");
   const code = await litShader();
   renderer = await litTarget(canvas, device, code,
@@ -118,8 +116,7 @@ async function start() {
   listen(device, "uncapturederror", e => close(Error(e.error.message)));
   device.lost.then(info => close(Error("The graphics device stopped: " + info.reason)));
   const seed = query.has("seed") ? Number(query.get("seed")) >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
-  opened = app.topple_open(game, seed) === 1;
-  check(opened, "The physics world did not start.");
+  game = check(app.topple_open(seed), "The physics world did not start.");
 
   const events = [];
   detach = attach(canvas, event => events.push(event), null, {manageSize:false});

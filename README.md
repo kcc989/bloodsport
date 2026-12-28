@@ -89,7 +89,7 @@ to try the browser SDK outside this checkout.
 
 ## Play Topple
 
-[Topple](examples/topple/README.md) is a one-button stacking game in the browser. It uses physics, input, lit graphics and sound, and lists what a new SDK user found.
+[Topple](examples/topple/README.md) is a one-button stacking game in the browser. It uses bbox3d physics, input, lit graphics and sound, and lists what a new SDK user found.
 
 ## Compose a small application
 

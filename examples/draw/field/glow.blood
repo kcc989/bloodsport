@@ -2,7 +2,6 @@ namespace field
 
 /// 0 setup, 1 animate, 2 regrade, 3 instrument, 4 release, 5 refilter.
 /// Exposure is a linear percentage. No hidden history or automatic adaptation.
-@export("glow_plan")
 pub fn glow_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,levels:u32,ms:u32,gain:u32,exposure:u32) -> u32 {
     if ops.len<64 || data.len<2068 || phase>5 || levels<1 || levels>3 || gain>200 || exposure>400 { return 0 }
     let d=gfx.Bloom {first:27,source:8,width:512,height:320,shader:4,levels,linear_target:21}

@@ -1,13 +1,11 @@
 namespace field
 
-@export("field_validate")
 pub fn validate(mut slots:[gfx.Command],ops:[gfx.Command],bytes:u32,shaders:u32) -> u32 {
     if gfx.validate_commands(mut slots,ops,bytes,shaders) {1} else {0}
 }
 
 /// The application records one setup, any number of frames, then teardown.
 /// Each complete lifecycle advances all eight handle generations.
-@export("field_plan")
 pub fn plan(mut ops:[gfx.Command],mut payload:[u32],phase:u32,generation:u32,x:u32,y:u32) -> u32 {
     if ops.len < 9 || payload.len < 4 || generation>0x03ffffff { return 0 }
     let base=generation*64

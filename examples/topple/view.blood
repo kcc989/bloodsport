@@ -43,24 +43,22 @@ pub fn write_indices(mut out: [u32]) -> bool {
 }
 
 /// Write the boxes, the ground and the camera. `alpha` is the part of the
-/// next tick that has passed. Returns the number of vertices, or 0 on failure.
+/// next tick that has passed. Returns the number of vertices, or 0 if there is no room.
 pub fn Game.draw(g: Game, alpha: f32, width: u32, height: u32, mut out: [gfx.LitVertex],
-                 mut view: gfx.LitView) -> u64 needs { physics.Solver } {
+                 mut view: gfx.LitView) -> u64 fails { bbox3d.WorldError } {
     if width == 0 || height == 0 || out.len() < BOXES * CORNERS + GROUND { return 0 }
     let n = 0u64
     for i in 0u64..g.count {
-        match g.world.interpolate(g.slabs[i].body, g.slabs[i].before(), alpha) {
-            .None => return 0
-            .Some(p) => {
-                let q = p.rotation
-                let pose = bs_math.Transform3D {
-                    origin: bs_math.V3 { x: p.position.x, y: p.position.y, z: p.position.z }
-                    ..bs_math.Transform3D.quaternion(bs_math.V3 { x: q.x, y: q.y, z: q.z }, q.w)
-                }
-                put_box(mut out[n*CORNERS..(n+1)*CORNERS], pose, g.slabs[i].half, slab_color(i))
-                n += 1
-            }
+        let old = g.slabs[i].before
+        let now = g.world.body_transform(g.slabs[i].body)?
+        let p = old.p.lerp(now.p, alpha)
+        let q = old.q.nlerp(now.q, alpha)
+        let pose = bs_math.Transform3D {
+            origin: bs_math.V3 { x: p.x, y: p.y, z: p.z }
+            ..bs_math.Transform3D.quaternion(bs_math.V3 { x: q.v.x, y: q.v.y, z: q.v.z }, q.s)
         }
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], pose, g.slabs[i].half, slab_color(i))
+        n += 1
     }
     let angle = g.angle_before + (g.angle - g.angle_before) * alpha
     let hook = g.crane(angle)

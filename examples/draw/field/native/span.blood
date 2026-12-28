@@ -1,0 +1,27 @@
+namespace field
+
+fn native_span(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 640 && l.max_sampled_textures_per_shader_stage > 0 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_color_attachment_bytes_per_sample >= 8 && l.max_bindings_per_bind_group >= 2, "device limits")?
+    f.begin(16, 8)
+    f.load(["city span", "edge_aa", "shadow encode"])?
+    f.run(span(mut f.ops, mut f.data, 0, 0, 1, 100, 3, 50), 8, false)?
+    f.expect_live(11)?
+    let states = [[1u32, 0, 100, 3, 50], [2, 1, 100, 3, 50], [2, 1, 0, 3, 50], [2, 1, 100, 100, 50], [2, 1, 100, 3, 0], [2, 1, 100, 3, 100], [1, 2, 100, 3, 50]]
+    for chart in 0u32..2 {
+        for i in 0..7 {
+            let p = states[i]
+            f.run(span(mut f.ops, mut f.data, p[0], chart, p[1], p[2], p[3], p[4]), 8, true)?
+            save("span-$chart-$i.rgba", f.screen()?)?
+            if chart != 0 || i > 1 { continue }
+            let n = span(mut f.ops, mut f.data, 2, chart, p[1], p[2], p[3], p[4])
+            for j in 0..11 {
+                let t = f.time(n, 8, true)?
+                if j != 0 { say("span $i ${ms(t)}") }
+            }
+        }
+    }
+    f.run(span(mut f.ops, mut f.data, 3, 0, 0, 0, 0, 0), 0, false)?
+    f.expect_live(0)?
+}

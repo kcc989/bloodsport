@@ -44,6 +44,9 @@ install(archive, "rig", ["assets", "animation", "assets"])
 install(archive, "headless", ["headless"])
 install(archive, "math", ["bs_math"])
 install(archive, "hierarchy", ["bs_scene"])
+install(archive, "bodies", ["bbox3d"])
+assert (stage / "bodies/packages/bbox3d/THIRD-PARTY-NOTICES.md").is_file()
+assert not (stage / "math/packages/bbox3d").exists()
 install(archive, "sound", ["bloodsport.audio"])
 install(archive, "bad", ["physics"], "package unavailable")
 install(archive, "unavailable", ["bs_clock"], "--with-extras")
@@ -72,7 +75,8 @@ assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
 assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
                                   cwd=sdk.parents[1], text=True).splitlines()
-assert {path for path in tracked if path.endswith("/package.blood")} == {
+# gfx-native is an adapter of gfx: it needs bgpu, so it is not a package of this workspace.
+assert {path for path in tracked if path.endswith("/package.blood")} - set(GFX_ADAPTERS["native"]) == {
     item["path"] + "/package.blood" for item in packages.values() if not item["path"].startswith("vendor/")}
 graph["sensing"] = dict(path="packages/physics/sensing", version="0.1.0",
                         deps=["bs_action", "physics"], caps=[], allow_ffi=False)
@@ -323,7 +327,8 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio", "bloodsport.nav"])
+    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio",
+            "bbox3d", "bloodsport.nav"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()

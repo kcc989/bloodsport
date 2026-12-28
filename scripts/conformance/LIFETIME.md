@@ -32,18 +32,17 @@ outer timeouts bound a stalled device or driver.
 
 ## Native
 
-The harness builds the application's existing C entry point as a shared
-library and calls it repeatedly from one Python process. Each call opens
-a wgpu-native device, creates three generations of resources, rejects
-stale operations, checks that the application reports zero live objects
-after release and closes the context and device. The checker verifies
-four 640×384 RGBA readbacks per cycle. A moved field must differ from the
-initial image and survive both rebuilds unchanged.
+The harness builds the native field program and runs it once in its `soak`
+mode. For each cycle the program opens a device, creates three generations
+of resources, rejects stale operations, checks that no objects are live
+after release and closes the device. The checker verifies four 640×384 RGBA
+readbacks per cycle. A moved field must differ from the initial image and
+survive both rebuilds unchanged.
 
-Linux `/proc/self/statm` supplies resident bytes after the first cycle,
-then every ten cycles and at the end. This includes Python, the Blood
-library, allocator caches and driver memory mapped into this process.
-It excludes allocations in other processes and can miss transient peaks.
+Linux `/proc/PID/statm` supplies the resident bytes of the program after
+the first cycle, then every ten cycles and at the end. This includes
+allocator caches and driver memory mapped into the process. It excludes
+allocations in other processes and can miss transient peaks.
 
 ## Browser
 
@@ -77,6 +76,7 @@ presentation latency, native driver resets or other browser engines.
 On Debian 13 x86-64 the [native run](evidence/native-cycles.json) and
 [paired browser run](evidence/browser-paired.json) used application and host
 sources at [967da34](https://github.com/kcc989/bloodsport/commit/967da34dff080c2ad14e7ed4e78b81fd13445775).
+These runs used the C version of the native program.
 Native completed 200 cycles, 600 generations and 800 RGBA readbacks in
 56.782 seconds. RSS was 63.81 MiB after the first cycle. From cycle 10
 onward the samples ranged from 83.00 to 87.70 MiB and ended at 85.93 MiB.

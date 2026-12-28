@@ -1,0 +1,204 @@
+/// Contact points between two shapes, and what makes them: the features they come from, and the clipping of polygons.
+namespace bbox3d
+
+/// The axis that a search for one ended with.
+@derive(Copy, Eq)
+pub enum SeparatingFeature {
+    Invalid
+    Backside
+    FaceA
+    FaceB
+    EdgePair
+    ClosestPoints
+    /// These three make `collide_hulls` use the best axis of one kind, for tests.
+    ManualFaceA
+    ManualFaceB
+    ManualEdgePair
+}
+
+/// The axis that two hulls had in the last step. The next one tries it first.
+@derive(Copy, Eq)
+pub struct SatCache {
+    pub separation: f32 = 0.0
+    pub kind: SeparatingFeature = .Invalid
+    /// The feature of each shape: a face, a vertex or a half edge.
+    pub index_a: u8 = 0
+    pub index_b: u8 = 0
+    /// It served.
+    pub hit: bool = false
+}
+
+/// Where two edges cross makes a contact point: two of one shape, which is a vertex, or one of each. The owners are 0 for shape A
+/// and 1 for shape B. It tells which point of the last step a point is.
+@derive(Copy, Eq)
+pub struct FeaturePair { pub owner1: u8 = 0, pub index1: u8 = 0, pub owner2: u8 = 0, pub index2: u8 = 0 }
+
+@inline
+pub fn FeaturePair.id(p: FeaturePair) -> u32 {
+    (p.owner1.to_u32() << 24) | (p.index1.to_u32() << 16) | (p.owner2.to_u32() << 8) | p.index2.to_u32()
+}
+
+/// The same pair seen from the other shape.
+@inline
+priv fn flip_pair(p: FeaturePair) -> FeaturePair {
+    FeaturePair { owner1: 1 - p.owner2, index1: p.index2, owner2: 1 - p.owner1, index2: p.index1 }
+}
+
+/// A contact point in the frame of A.
+@derive(Copy, Eq)
+pub struct LocalManifoldPoint {
+    /// Halfway between the two surfaces.
+    pub point: Vec3 = Vec3 {}
+    /// Below zero when they overlap.
+    pub separation: f32 = 0.0
+    pub pair: FeaturePair = FeaturePair {}
+    /// For meshes and height fields: the triangle, its part, and how the point was made.
+    pub triangle_index: i32 = 0
+    pub triangle_feature: TriangleFeature = .None
+    pub mesh_flags: u8 = 0
+}
+
+/// Up to four contact points with one normal, in the frame of A. The normal goes from A to B.
+@derive(Copy)
+pub struct LocalManifold {
+    pub normal: Vec3 = Vec3 {}
+    pub triangle_normal: Vec3 = Vec3 {}
+    pub points: [LocalManifoldPoint; 4] = [LocalManifoldPoint {}; 4]
+    pub point_count: i32 = 0
+    pub triangle_index: i32 = 0
+    pub feature: TriangleFeature = .None
+}
+
+/// Makes it a manifold of one point.
+@inline
+pub fn LocalManifold.write_one_point(mut m: LocalManifold, normal: Vec3, point: Vec3, separation: f32, pair: FeaturePair) {
+    m.normal = normal
+    m.point_count = 1
+    m.points[0] = LocalManifoldPoint { point: point, separation: separation, pair: pair }
+}
+
+/// An end of a segment that is being clipped.
+@derive(Copy)
+priv struct ClipVertex { position: Vec3 = Vec3 {}, separation: f32 = 0.0, pair: FeaturePair = FeaturePair {} }
+
+/// The most corners of a face that are looked at.
+priv const MAX_CLIP_POINTS: u64 = 64
+
+/// A corner of a face that is being clipped by the sides of another.
+@align(64) @derive(Copy)
+priv struct Corner {
+    /// How far it is beyond each side of the group at hand, and a bit for each side that it is not behind.
+    distances: [f32; 8] = [0.0; 8]
+    beyond: u32 = 0
+    position: Vec3 = Vec3 {}
+    separation: f32 = 0.0
+    pair: FeaturePair = FeaturePair {}
+}
+
+/// Computes how far a corner is beyond the sides of a group.
+@inline(always)
+priv fn measure_corner(mut c: Corner, sides: SideGroup) {
+    let distances = sides.normal.dot(Vec3x8.splat(c.position)) - sides.offset
+    c.distances = std.simd.f32x8.to_array(distances)
+    c.beyond = ~(distances <= std.simd.f32x8.splat(0.0)).bitmask() & 255
+}
+
+/// Where the edge between two corners meets side `k`.
+@inline(always)
+priv fn corner_between(a: Corner, b: Corner, sides: SideGroup, k: u64, ref_plane: Plane, pair: FeaturePair) -> Corner {
+    let position = a.position.mul_add(a.distances[k] / (a.distances[k] - b.distances[k]), b.position.sub(a.position))
+    let c = Corner { position: position, separation: ref_plane.separation(position), pair: pair }
+    measure_corner(mut c, sides)
+    c
+}
+
+/// Cuts off what is beyond side `k` of a group. The separations are from `ref_plane`. Gives the new number of corners, and the sides
+/// that any of them is beyond.
+priv fn clip_corners(mut out: [Corner; 264], polygon: [Corner; 264], count: u64, sides: SideGroup, k: u64, ref_plane: Plane) -> (u64, u32) {
+    let edge = sides.edges[k]
+    let corners = polygon[0..count]
+    let before = count - 1
+    let n: u64 = 0
+    let beyond: u32 = 0
+    for i in 0..count {
+        let distance1 = corners[before].distances[k]
+        let distance2 = corners[i].distances[k]
+        if distance1 <= 0.0 && distance2 <= 0.0 {
+            out[n] = corners[i]
+            beyond = beyond | out[n].beyond
+            n = n + 1
+        } else if distance1 <= 0.0 && distance2 > 0.0 {
+            out[n] = corner_between(corners[before], corners[i], sides, k, ref_plane, FeaturePair { owner2: 0, index2: edge, ..corners[i].pair })
+            beyond = beyond | out[n].beyond
+            n = n + 1
+        } else if distance2 <= 0.0 && distance1 > 0.0 {
+            out[n] = corner_between(corners[before], corners[i], sides, k, ref_plane, FeaturePair { owner1: 0, index1: edge, ..corners[before].pair })
+            out[n + 1] = corners[i]
+            beyond = beyond | out[n].beyond | out[n + 1].beyond
+            n = n + 2
+        }
+        before = i
+    }
+    (n, beyond)
+}
+
+/// Cuts off what of a segment is above a plane. False if less than two ends are left.
+priv fn clip_segment(mut segment: [ClipVertex; 2], plane: Plane) -> bool {
+    let v1 = segment[0]
+    let v2 = segment[1]
+    let distance1 = plane.separation(v1.position)
+    let distance2 = plane.separation(v2.position)
+    let n: u64 = 0
+    if distance1 <= 0.0 {
+        segment[n] = v1
+        n = n + 1
+    }
+    if distance2 <= 0.0 {
+        segment[n] = v2
+        n = n + 1
+    }
+    if distance1 * distance2 < 0.0 && n < 2 {
+        let t = distance1 / (distance1 - distance2)
+        segment[n].position = v1.position.scale(1.0 - t).add(v2.position.scale(t))
+        segment[n].pair = if distance1 > 0.0 { v1.pair } else { v2.pair }
+        n = n + 1
+    }
+    n == 2
+}
+
+/// Cuts off what of a segment is not over a face of a hull. False if nothing is.
+priv fn clip_segment_to_face(mut segment: [ClipVertex; 2], hull: Hull, face: u64) -> bool {
+    let normal = hull.planes[face].normal
+    let first = hull.face_edges[face]
+    let at = first
+    loop {
+        let edge = hull.edges[at.to_u64()]
+        let vertex1 = hull.points[edge.origin.to_u64()]
+        let vertex2 = hull.points[hull.edges[edge.next.to_u64()].origin.to_u64()]
+        let binormal = vertex2.sub(vertex1).normalize().cross(normal)
+        if !clip_segment(mut segment, Plane.from_normal_and_point(binormal, vertex1)) { return false }
+        at = edge.next
+        if at == first { return true }
+    }
+}
+
+/// The face around a vertex that faces most against a normal: of the two at the edge most across it.
+priv fn find_incident_face(hull: Hull, ref_normal: Vec3, vertex: u64) -> u64 {
+    let first = hull.vertex_edges[vertex]
+    let best = first
+    let least = std.f32.MAX
+    let at = first
+    loop {
+        let projection = abs_f32(hull.edge_axes[at.to_u64()].dot(ref_normal))
+        if projection < least {
+            best = at
+            least = projection
+        }
+        at = hull.edges[hull.edges[at.to_u64()].twin.to_u64()].next
+        if at == first { break }
+    }
+    let edge = hull.edges[best.to_u64()]
+    let face1 = edge.face.to_u64()
+    let face2 = hull.edges[edge.twin.to_u64()].face.to_u64()
+    if hull.planes[face1].normal.dot(ref_normal) < hull.planes[face2].normal.dot(ref_normal) { face1 } else { face2 }
+}

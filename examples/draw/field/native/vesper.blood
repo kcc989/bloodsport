@@ -1,0 +1,94 @@
+namespace field
+
+fn native_vesper(mut f: Field) needs { Native } fails { Failed } {
+    f.load(["particle_step", "ridge", "particle_soft", "shadow encode", "particle_project", "particle_order"])?
+    f.begin(40, 80044)
+    f.vesper_pass(0, 320, 0, 0, 0)?
+    f.expect_live(14)?
+    for i in 0u32..25 {
+        f.vesper_pass(2, 320, if i == 0 { 1 } else { 0 }, if i == 0 { 0 } else { 1 }, 0)?
+        save("vesper-$i.bin", f.buffer(1, 32768)?)?
+    }
+    let cases = [[320u32, 8, 0], [320, 8, 1], [320, 0, 6], [320, 15, 0], [216, 8, 0], [320, 0, 2], [320, 0, 3], [320, 0, 4], [320, 0, 5], [320, 24, 0]]
+    for i in 0..10 {
+        f.vesper_pass(1, cases[i][0], 1, cases[i][1], cases[i][2])?
+        save("vesper-$i.rgba", f.screen()?)?
+        if i == 0 { save("vesper-25.bin", f.buffer(1, 32768)?)? }
+    }
+    for j in 0..17 {
+        f.vesper_pass(2, 320, 1, 0, 0)?
+        f.wait()?
+        let t = f.vesper_time(2, 320, 8, 0)?
+        if j != 0 { say("vesper step ${us(t / 8)}") }
+    }
+    f.vesper_pass(3, 320, 0, 0, 0)?
+    f.expect_live(0)?
+    f.world_cases()?
+    f.order_cases(500)?
+    f.order_cases(5000)?
+}
+
+priv fn Field.vesper_pass(mut f: Field, phase: u32, x: u32, reset: u32, steps: u32, mode: u32) needs { Native } fails { Failed } {
+    let words = if reset == 0 { 44u64 } else if mode >= 14 { 80044 } else { 8236 }
+    f.run(vesper(mut f.ops, mut f.data, phase, x, reset, steps, mode), words, phase == 1)?
+}
+
+/// Nanoseconds to plan, submit and finish a pass without a reset.
+priv fn Field.vesper_time(mut f: Field, phase: u32, x: u32, steps: u32, mode: u32) -> u64 needs { Native } fails { Failed } {
+    let start = std.perf.now_ns()
+    f.vesper_pass(phase, x, 0, steps, mode)?
+    f.wait()?
+    std.perf.now_ns() - start
+}
+
+priv fn Field.world_cases(mut f: Field) needs { Native } fails { Failed } {
+    f.begin(40, 80044)
+    f.shaders[1] = load_shader("orrery")?
+    f.vesper_pass(0, 320, 0, 0, 7)?
+    f.expect_live(17)?
+    let cases = [[320u32, 8, 7], [128, 8, 7], [512, 8, 7], [320, 8, 8], [320, 8, 9], [320, 0, 7], [320, 15, 7], [320, 24, 7]]
+    for i in 0..8 {
+        let resets = i == 0 || i >= 5
+        f.vesper_pass(1, cases[i][0], if resets { 1 } else { 0 }, if resets { cases[i][1] } else { 0 }, cases[i][2])?
+        save("vesper-${30 + i}.rgba", f.screen()?)?
+        save("vesper-${30 + i}.bin", f.buffer(1, 32768)?)?
+        save("vesper-${40 + i}.bin", f.buffer(12, 32768)?)?
+    }
+    f.vesper_pass(2, 320, 1, 8, 7)?
+    f.wait()?
+    for i in 0u32..17 {
+        let t = f.vesper_time(4, 320 + i, 0, 7)?
+        if i != 0 { say("orrery projection ${us(t)}") }
+    }
+    f.vesper_pass(3, 320, 0, 0, 7)?
+    f.expect_live(0)?
+}
+
+priv fn Field.order_cases(mut f: Field, size: u64) needs { Native } fails { Failed } {
+    let mode: u32 = if size == 500 { 10 } else { 14 }
+    let base: u64 = if size == 500 { 100 } else { 200 }
+    f.begin(40, 80044)
+    f.vesper_pass(0, 320, 0, 0, mode)?
+    f.expect_live(23)?
+    let cases = [[320u32, 0], [320, 1], [320, 2], [320, 3], [512, 0], [512, 2], [320, 2], [320, 2]]
+    for i in 0..8 {
+        let policy = cases[i][1]
+        f.vesper_pass(1, cases[i][0], if i == 0 || i == 7 { 1 } else { 0 }, match i { 0 => 8, 7 => 24, _ => 0 }, mode + policy)?
+        save("vesper-${base + i}.rgba", f.screen()?)?
+        save("vesper-${base + i}.bin", f.buffer(12, size * 64)?)?
+        if policy != 0 {
+            save("vesper-${base + 10 + i}.bin", f.buffer(20, 32 + size * 8)?)?
+            save("vesper-${base + 20 + i}.bin", f.buffer(19, size * 64)?)?
+        }
+    }
+    f.vesper_pass(1, 320, 1, 8, mode)?
+    f.wait()?
+    for variant in 0u32..5 {
+        for i in 0u32..9 {
+            let t = if variant < 2 { f.vesper_time(5, 320, 0, mode + 1 + variant)? } else { f.vesper_time(1, 320 + i, 0, mode + variant - 2)? }
+            if i != 0 { say("order $size $variant ${us(t)}") }
+        }
+    }
+    f.vesper_pass(3, 320, 0, 0, mode)?
+    f.expect_live(0)?
+}

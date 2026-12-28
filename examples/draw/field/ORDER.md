@@ -4,7 +4,7 @@ Use the [gallery build and server](README.md), then open
 [500 particles](http://127.0.0.1:8765/vesper.html?order=500) or
 [5,000 particles](http://127.0.0.1:8765/vesper.html?order=5000). Click to
 move the camera. Change the dropdown while paused to compare blend order.
-The [native host](vesper.c) runs both cases with
+The [native host](native/vesper.blood) runs both cases with
 `examples/draw/field/native.sh --vesper`. For a selective SDK install choose
 `gfx` with the `commands` and `shaders` adapters.
 

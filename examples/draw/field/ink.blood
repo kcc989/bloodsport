@@ -70,7 +70,6 @@ priv fn beacon(mut data:[u32]) {
     }
 }
 
-@export("ink_plan")
 pub fn ink_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,angle:u32,radius:u32,mode:u32,inspect:u32) -> u32 {
     if ops.len<24 || data.len<1040 || angle>90 || radius<1 || radius>4 || mode>3 || phase>4 || inspect>1 { return 0 }
     if phase==0 {

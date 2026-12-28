@@ -2,7 +2,6 @@ namespace field
 
 /// mode 0 bypasses the filter, 1 enables it, 2 evaluates a 4x4 reference.
 /// Phase 2 is for style updates with a retained single-sample scene.
-@export("span_plan")
 pub fn span(mut ops:[gfx.Command],mut data:[u32],phase:u32,chart:u32,mode:u32,strength:u32,threshold:u32,protect:u32) -> u32 {
     if ops.len<16 || data.len<8 || phase>3 || chart>1 || mode>2 || strength>100 ||
         threshold>100 || protect>100 || (phase==2 && mode==2) { return 0 }

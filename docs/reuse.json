@@ -43,7 +43,7 @@
       "limits": "No physical device latency measurement."
     },
     {
-      "paths": ["packages/gfx", "backends/gfx-web", "backends/gfx-wgpu", "examples/draw", "examples/rig-view"],
+      "paths": ["packages/gfx", "backends/gfx-web", "backends/gfx-wgpu", "backends/gfx-native", "examples/draw", "examples/rig-view"],
       "method": "Reuse triangle shader and instance setup. Implement independent raster, skin and shadow passes on WebGPU and wgpu-native.",
       "records": ["examples/draw/reuse.json", "examples/rig-view/reuse.json"],
       "benchmark": "node examples/draw/bench.mjs",
@@ -69,6 +69,13 @@
       "records": ["packages/nav/reuse.json", "backends/nav-web/reuse.json", "backends/nav-web/package-lock.json"],
       "benchmark": "examples/nav/run.sh",
       "limits": "Synchronous queries. Application owns agents."
+    },
+    {
+      "paths": ["packages/bbox3d"],
+      "method": "Copy the bbox3d physics engine and change it here. It will replace Rapier.",
+      "records": ["packages/bbox3d/reuse.json", "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md"],
+      "benchmark": "examples/topple/test.sh",
+      "limits": "Not yet behind the physics package API. Topple uses it directly."
     },
     {
       "paths": ["packages/physics", "backends/physics-rapier", "examples/physics"],

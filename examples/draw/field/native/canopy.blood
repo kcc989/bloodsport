@@ -1,0 +1,50 @@
+namespace field
+
+fn native_canopy(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 512 && l.max_sampled_textures_per_shader_stage >= 2 && l.max_samplers_per_shader_stage > 0 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_dynamic_uniform_buffers_per_pipeline_layout > 0 && l.min_uniform_buffer_offset_alignment <= 256 && l.max_buffer_size >= 3840 && l.max_bindings_per_bind_group >= 4, "device limits")?
+    f.load(["caster", "shadow terrace", "copy"])?
+    // The images do not depend on the depth format, but do on the shape of the caster.
+    let reference = f.canopy_scene(0, 0, [])?
+    for depth in 1u32..3 { let _ = f.canopy_scene(depth, 0, reference)? }
+    let _ = f.canopy_scene(0, 1, reference)?
+}
+
+priv fn Field.canopy_scene(mut f: Field, depth: u32, shape: u32, reference: [Vec<u8>]) -> Vec<Vec<u8>> needs { Native } fails { Failed } {
+    f.begin(40, 160)
+    expect(mesh(mut f.data, shape) != 0, "caster mesh")?
+    let n = canopy(mut f.ops, mut f.data, 0, 0, 0, 0, depth)
+    expect(n == 34, "setup length")?
+    f.ops[6].args[2] = 0
+    expect(!f.takes(n, 160, false), "a shadow map had an ordinary sampler")?
+    f.expect_live(0)?
+    n = canopy(mut f.ops, mut f.data, 0, 0, 0, 0, depth)
+    f.run(n, 160, false)?
+    f.expect_live(16)?
+    n = canopy(mut f.ops, mut f.data, 3, 0, 0, 0, depth)
+    expect(n == 6, "reuse length")?
+    expect(!f.takes(n, 4, true), "an empty shadow map was read")?
+    let names = ["hard", "linear", "wide", "shifted"]
+    let first: Vec<Vec<u8>> = []
+    for i in 0u32..4 {
+        let k = i.to_u64()
+        for split in 0u32..3 {
+            n = canopy(mut f.ops, mut f.data, if split == 2 { 3 } else { 1 }, std.num.min(i, 2), if i > 2 { 28 } else { 16 }, split, depth)
+            expect(n == match split { 0 => 10, 1 => 38, _ => 6 }, "frame length")?
+            f.run(n, 4, true)?
+            let pixels = f.screen()?
+            expect(pixels == f.color(9)?, "the stored image is not the one on screen")?
+            if reference.is_empty() && split == 0 {
+                save("canopy-${names[k]}.rgba", pixels)?
+                first.push(move pixels)
+            } else {
+                let is_same = if reference.is_empty() { pixels == first[k] } else { pixels == reference[k] }
+                expect(is_same == (shape == 0), "canopy ${names[k]}, depth $depth, shape $shape, split $split")?
+            }
+        }
+    }
+    f.run(canopy(mut f.ops, mut f.data, 2, 0, 0, 0, depth), 0, false)?
+    f.expect_live(0)?
+    first
+}
