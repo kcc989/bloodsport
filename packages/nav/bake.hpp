@@ -8,6 +8,8 @@ struct Bake {
     float cell, height, slope;
     uint32_t tile, clearance, climb, radius;
 };
+struct Surface { uint16_t area, flags; };
+using Permissions = std::array<uint16_t,64>;
 struct Link {
     Position from, to;
     float radius;
@@ -24,7 +26,7 @@ struct Connections {
 bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCount,
               const std::vector<int>& indices, const Connections& links, int x, int z,
               const float* low, const float* high, int& polygons,
-              const Blocker* boxes, size_t boxCount, const TileSet& prior) {
+              const Blocker* boxes, size_t boxCount, const TileSet& prior, const Surface* surfaces, const Permissions& permissions) {
     rcContext ctx(false);
     const int border = int(cfg.radius) + 3;
     const int side = int(cfg.tile) + 2*border;
@@ -71,6 +73,10 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
     const int count = int(indices.size()/3);
     std::vector<unsigned char> area(count, RC_NULL_AREA);
     rcMarkWalkableTriangles(&ctx, cfg.slope, positions, vertexCount, indices.data(), count, area.data());
+    if (surfaces) {
+        for (int i = 0; i < count; ++i)
+            if (area[i] && surfaces[i].area) area[i] = static_cast<unsigned char>(surfaces[i].area);
+    }
     if (!rcRasterizeTriangles(&ctx, positions, vertexCount, indices.data(), area.data(), count,
                               solid, int(cfg.climb))) return false;
     rcFilterLowHangingWalkableObstacles(&ctx, cfg.climb, solid);
@@ -102,8 +108,10 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
         detail(rcAllocPolyMeshDetail(), rcFreePolyMeshDetail);
     if (!detail || !rcBuildPolyMeshDetail(&ctx, poly, compact, 6*cfg.cell, cfg.height, *detail))
         return false;
-    std::fill_n(poly.flags, poly.npolys, 1);
-    std::fill_n(poly.areas, poly.npolys, 0);
+    for (int i = 0; i < poly.npolys; ++i) {
+        if (poly.areas[i] == RC_WALKABLE_AREA) poly.areas[i] = 0;
+        poly.flags[i] = permissions[poly.areas[i]];
+    }
     dtNavMeshCreateParams p{};
     p.verts = poly.verts;
     p.vertCount = poly.nverts;
@@ -170,11 +178,11 @@ bool connected(const dtNavMesh& mesh, std::set<uint32_t>& pending) {
 
 namespace {
 std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, size_t,
-                            const Link*, size_t, const Blocker*, size_t);
+                            const Link*, size_t, const Blocker*, size_t, const Surface*);
 
 uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount, uint64_t old) noexcept try {
+    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr) noexcept try {
     if (boxCount > 256 || (boxCount && !boxes)) return 0;
     for (size_t i = 0; i < boxCount; ++i) {
         auto lo = boxes[i].low, hi = boxes[i].high;
@@ -200,6 +208,14 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
         rcVsub(ac, c, a);
         rcVcross(normal, ab, ac);
         if (!(rcVdot(normal, normal) > 1e-20f)) return 0;
+    }
+    Permissions permissions{};
+    if (!surfaces) permissions[0] = 1;
+    else for (size_t i = 0; i < ni/3; ++i) {
+        const auto s = surfaces[i];
+        if (s.area >= RC_WALKABLE_AREA || !s.flags ||
+            (permissions[s.area] && permissions[s.area] != s.flags)) return 0;
+        permissions[s.area] = s.flags;
     }
     std::vector<int> tris(indices, indices + ni);
     float low[3], high[3];
@@ -243,9 +259,9 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     int polygons = 0;
     for (int z = 0; z < h; ++z)
         for (int x = 0; x < w; ++x)
-            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior)) return 0;
+            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior, surfaces, permissions)) return 0;
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
-    owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount);
+    owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount, surfaces);
     if (!old) return retain(std::move(owner));
     // Recheck the generation after the off-lock bake. Close or another update
     // may have won. The old mesh is destroyed after releasing the mutex.

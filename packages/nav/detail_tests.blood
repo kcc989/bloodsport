@@ -1,0 +1,61 @@
+namespace bloodsport.nav
+
+test "stacked ramp, area preferences, crossings, partial paths and recipe preservation" {
+    provide { Detour } {
+        // Three contiguous floor strips, an alternate path behind them,
+        // and an overlapping elevated ramp that rises four units.
+        let xyz: Vec<f32> = [
+            0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+            10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+            0.0,0.0,12.0, 16.0,0.0,12.0,
+            0.0,5.0,0.0, 0.0,5.0,8.0, 16.0,9.0,8.0, 16.0,9.0,0.0,
+        ]
+        let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6, 10,11,12,10,12,13]
+        let ground = Surface {}
+        let mud = Surface { area: 1, flags: 2 }
+        let ramp = Surface { area: 2, flags: 4 }
+        let tags: Vec<Surface> = [ground,ground,mud,mud,ground,ground,ground,ground,ramp,ramp]
+        let links: Vec<Link> = []
+        assert bake_surfaces(Bake {}, xyz, tris, links, [mud]) is .None
+        tags[2].flags = 4
+        assert bake_surfaces(Bake {}, xyz, tris, links, tags) is .None
+        tags[2] = mud
+        let .Some(m) = bake_surfaces(Bake {}, xyz, tris, links, tags) else { assert false; return }
+        let f = Filter { radius: 0.5 }
+        let a = Position { x: 2.0, y: 0.0, z: 4.0 }
+        let b = Position { x: 14.0, y: 0.0, z: 4.0 }
+        let top = Position { x: 2.0, y: 5.5, z: 4.0 }
+        let far = Position { x: 14.0, y: 8.5, z: 4.0 }
+        let path = Vec.filled(32, Corner { point:a })
+        let simple = Vec.filled(32, a)
+        let defaults: Vec<f32> = []
+        assert m.detail(f, a, b, .Turns, [0.1], mut path) is .Invalid
+        assert m.detail(f, a, b, .Turns, defaults, mut path) is .Complete(2)
+        assert path[0].kind == 1 && path[1].kind == 2
+        let .Complete(n) = m.detail(f, a, b, .Areas, defaults, mut path) else { assert false; return }
+        assert n == 4 && path[1].area == 1 && path[2].area == 0
+        let .Complete(all) = m.detail(f, a, b, .All, defaults, mut path) else { assert false; return }
+        assert all > n
+        let .Complete(detour) = m.detail(f, a, b, .Areas, [1.0,20.0], mut path) else { assert false; return }
+        assert detour >= 3 && path[1].point.z >= 8.0
+        for i in 0..detour { assert path[i].area == 0 }
+        let avoid = Filter { radius: 0.5, exclude_flags: 2 }
+        assert m.detail(avoid, a, b, .Turns, defaults, mut path) is .Complete(_)
+        assert path[1].point.z >= 8.0
+        assert m.detail(f, top, far, .All, defaults, mut path) is .Complete(_)
+        assert path[0].area == 2 && path[0].point.y > 5.0 && path[1].point.y > 6.0
+        assert m.route(f, a, far, mut simple) is .Unreachable
+        let .Partial(k) = m.detail(f, a, far, .Turns, defaults, mut path) else { assert false; return }
+        assert path[k-1].point.y < 1.0
+        let tiny = Vec.filled(1, Corner { point:a, kind: 99 })
+        assert m.detail(f, a, b, .All, defaults, mut tiny) is .BufferTooSmall
+        assert tiny[0].kind == 99
+        let .Some(bytes) = m.snapshot() else { assert false; return }
+        assert bytes[3] == 50 && m.close()
+        let .Some(copy) = restore(bytes) else { assert false; return }
+        let empty: Vec<Blocker> = []
+        let .Some(patch) = copy.obstacles(empty) else { assert false; return }
+        assert patch.detail(f, a, b, .Areas, defaults, mut path) is .Complete(4)
+        assert path[1].area == 1 && patch.close()
+    }
+}
