@@ -12,6 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
+import failure_pixels
 import mcp_server
 import public_objects
 
@@ -21,6 +22,10 @@ APP = HERE / "object_example"
 SUITE = APP / "suite.json"
 SHAPE = dict(op="object", name="shape", tick=1)
 COMPACT = dict(op="tune", preset="compact", after=0)
+
+
+def setUpModule():
+    failure_pixels.program()  # The player has a time limit, so build its image program first.
 
 
 class Objects(unittest.TestCase):

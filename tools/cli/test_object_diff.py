@@ -9,7 +9,7 @@ import unittest
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from test_objects import APP, HERE
+from test_objects import APP, HERE, setUpModule
 import test_objects
 import public_objects
 
