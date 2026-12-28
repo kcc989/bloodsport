@@ -139,6 +139,17 @@ export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/wgpu-v29.0.1.1}"
 "$lab/paint/build.sh"
 ```
 
+For [alpha cutouts](../examples/assets/README.md#directional-alpha-cutouts),
+use the same package selection in a separate directory.
+
+```sh
+scripts/conformance/materials.sh "$lab/mask" --mask
+```
+
+Compare camera and shadow coverage in `$lab/mask/target/cutout.png`.
+This uses the sample texture on a diagnostic card. It checks opaque and
+masked materials and rejects blended ones.
+
 ## Full sample
 
 With rustup available, install the Rust target and build

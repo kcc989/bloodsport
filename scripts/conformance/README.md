@@ -226,7 +226,8 @@ tools and Pillow. The script prepares the
 or downloads and verifies it. This separate installation adds `animation`
 and `assets`, pulling in `bloodshot`. The
 [graphics Stride example](../../examples/draw/field/stride) supplies
-CPU-skinned vertex pairs for the motion pass. The check compares native
+two sets of vertex positions for the motion pass. Compare CPU skinning
+with the installed `motion_skin.wgsl` compute shader using paired palettes. The check compares native
 readback, a NumPy projection and browser output after device recreation.
 This tests temporal reconstruction separately from the
 [foot-placement example](stride). No solver or optional world is needed.
@@ -236,7 +237,8 @@ to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples
 against a CPU reference and count browser buffer and texture destruction.
 A second source audit verifies the installation stayed unchanged. The
-script removes its temporary files at exit. It does not run in default CI.
+script removes its temporary files at exit. The gallery browser phase has
+a separate 300-second budget. It does not run in default CI.
 
 At [ecbddc1](https://github.com/kcc989/bloodsport/commit/ecbddc1d628bd213c3d7bd1e534320ff75af0b4c),
 the kit digest was `ddfa77b67e690df5d80d951356d2e8524a23f6def509b9c9012f9196441d8796`.
