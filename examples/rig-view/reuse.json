@@ -95,6 +95,15 @@
       }
     }
   },
+  "frames": {
+    "source": "The CC0 character above with generated tangent axes, normal and tangent morph deltas and nonuniform reflected inverse binds from knight.py --frames",
+    "method": "Port packages/animation/skin3d.blood skin_frames to backends/gfx-web/lit.wgsl. Retain the Blood CPU path as the oracle.",
+    "benchmark": "RIG_LOW=1 RIG_FRAMES=1 examples/rig-view/native.sh --bench",
+    "scope": "960x540 SwiftShader software Vulkan, 512 shadow. Native frame wall time through blocking queue completion, 10 warmup then 40 samples, nearest-rank ms at 1, 10 and 50 instances.",
+    "p50": [48.812441,142.852609,354.156239],
+    "p95": [112.284777,374.122967,755.403488],
+    "p99": [161.080513,582.848944,1230.92404]
+  },
   "studio": {
     "benchmark": "evidence/studio.json",
     "clock": "wgpu-native timestamp queries on SwiftShader CPU adapter, 1 ns/tick",
