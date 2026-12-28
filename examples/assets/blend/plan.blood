@@ -1,0 +1,67 @@
+namespace texture_bridge
+
+// Four unlit diagnostic cards. The caller decides order and whether the
+// fragment shader outputs straight or premultiplied linear color.
+priv fn cards(json:[u8],bin:[u8],order:[u32],premul:u32,mut data:[f32],
+    mut ops:[gfx.Command]) -> u32 fails { bloodshot.Error } {
+    let input=bloodshot.BufferRange {uri:"CompareAlphaCoverage.bin",start:0,length:bin.len}
+    let file=assets.prepare_gltf(json,[input],bin,1048576)?
+    let meshes=[0u64,2,5,6]
+    let modes=[bloodshot.AlphaMode.Opaque;4]
+    let rectangles=[[0.0f32,0.0,192.0,256.0],[80.0,32.0,96.0,192.0],
+        [16.0,16.0,192.0,192.0],[48.0,48.0,192.0,192.0]]
+    let depth=[0.9f32,0.2,0.7,0.4]
+    for i in 0..4 {
+        let f=file.core_factors(meshes[i],0)?
+        let .Some(map)=file.texture_channel(meshes[i],0,.BaseColor)? else { return 0 }
+        let .Some(image)=map.external else { return 0 }
+        if assets.image_uri(json,image)?!="FurBaseColorAlpha.png" || map.coord_set!=0 { return 0 }
+        modes[i]=f.alpha
+        for j in 0..4 {
+            data[12*i+j]=rectangles[i][j]
+            data[12*i+4+j]=f.base[j]
+        }
+        data[12*i+8]=depth[i]
+        data[12*i+9]=if f.alpha==.Mask { f.alpha_cutoff } else { 0.0 }
+        data[12*i+10]=premul.to_f32()
+        data[12*i+11]=0.0
+    }
+    let seen=[0u8;4]
+    let draws=[0u32;4]
+    let .Some(n)=assets.alpha_order(modes,order,mut seen,mut draws) else { return 0 }
+    if n!=2 || modes[0]!=.Opaque || modes[1]!=.Mask { return 0 }
+    ops[0]=gfx.color_texture(1,256,256)
+    ops[1]=gfx.depth_texture(2,256,256)
+    ops[2]=gfx.sampled_texture(3,gfx.MipChain {width:1024,height:1024,levels:1,format:.SRGB8,source:192})
+    ops[3]=gfx.pass_pipeline(4,gfx.PassPipeline {shader:0,offscreen:true,depth:true})
+    ops[4]=gfx.pass_pipeline(5,gfx.PassPipeline {shader:1,offscreen:true,alpha:true,premultiplied:premul==1})
+    for i in 0..4 {
+        let id=6+i.to_u32()
+        ops[5+3*i]=gfx.buffer(id,gfx.BufferDesc {bytes:48,uniform:true})
+        ops[6+3*i]=gfx.upload(id,0,48*i.to_u32(),48)
+        ops[7+3*i]=if modes[i]==.Blend {
+            gfx.typed_group(id+4,gfx.BindDesc {pipeline:5,resources:[3,id,2,0]},
+                [.Sample2D,.Uniform,.Depth,.Empty])
+        } else {
+            gfx.typed_group(id+4,gfx.BindDesc {pipeline:4,resources:[3,id,0,0]},
+                [.Sample2D,.Uniform,.Empty,.Empty])
+        }
+    }
+    ops[17]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1,clear:0},
+        depth:gfx.DepthAttachment {target:2}})
+    ops[20]=gfx.end_pass()
+    ops[21]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1,load:true}})
+    for i in 0..2 {
+        ops[18+i]=gfx.render(gfx.Render {group:10+draws[i],vertices:6})
+        ops[22+i]=gfx.render(gfx.Render {group:10+draws[n+i],vertices:6})
+    }
+    ops[24]=gfx.end_pass()
+    ops[25]=gfx.finish()
+    26
+}
+
+@export("blend_plan")
+pub fn blend_plan(json:[u8],bin:[u8],order:[u32],premul:u32,mut data:[f32],mut ops:[gfx.Command]) -> u32 {
+    if data.len!=48 || ops.len!=26 || premul>1 { return 0 }
+    try { cards(json,bin,order,premul,mut data,mut ops)? } catch { _=>0 }
+}

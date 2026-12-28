@@ -75,3 +75,13 @@ void draw_frames(const gfx_Command *ops,const void *data,uint32_t bytes,const ch
     CHECK(capture_rgba8(device,gfx_color_source(&next,1),out,384*384*4,384*384*4));
     gfx_commands_close(&next);
 }
+
+void draw_blend(const gfx_Command *ops,const void *data,uint32_t bytes,
+                const char *solid,const char *over,unsigned char *out) {
+    GfxCommands next = {.device=device.device,.queue=device.queue,
+        .format=WGPUTextureFormat_RGBA8Unorm,.validate=validate_mips};
+    WGPUStringView code[] = {{solid,strlen(solid)},{over,strlen(over)}};
+    CHECK(gfx_issue(&next,ops,26,data,bytes,code,2,NULL));
+    CHECK(capture_rgba8(device,gfx_color_source(&next,1),out,256*256*4,256*256*4));
+    gfx_commands_close(&next);
+}

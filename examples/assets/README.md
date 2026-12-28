@@ -445,6 +445,45 @@ partial transparency, sorting or order-independent compositing. The
 card is front-facing and static. Reflected winding and per-vertex color
 alpha require separate preparation.
 
+## Caller-ordered transparent base color
+
+Run `examples/assets/texture.sh --blend` with the cutout prerequisites
+above. The [example](blend/plan.blood) uses the same pinned CC0 fur texture
+and CompareAlphaCoverage material modes from meshes 0, 2 and 5. It copies
+the blended primitive for a second layer, changes tint factors and draws
+screen-aligned cards with nearest sampling. Output goes to `target/blend.png`.
+
+![Straight and premultiplied rows with opposite layer orders](blend/blend.png)
+
+Call [assets.alpha_order](../../packages/assets/order.blood) once per view
+with a mode per draw occurrence and the desired sequence of BLEND indices.
+Provide separate scratch and output arrays with one byte and one u32 per
+draw respectively. The returned length splits the stable OPAQUE/MASK prefix
+from the supplied BLEND suffix. Missing, repeated, solid or out-of-range
+indices return None and leave output unchanged. The caller determines
+back-to-front order. The right column deliberately reverses it.
+
+1. Render solid draws into linear RGBA8 and store Depth32Float. OPAQUE
+   ignores alpha. MASK discards below the authored cutoff and writes
+   opaque color and depth elsewhere.
+2. Load the color attachment in a second pass. Read the stored depth
+   texture at each pixel and discard fragments at or behind solid depth.
+   No depth attachment is writable. Both rows decode sRGB before blending.
+   The top uses straight shader output with source factor src-alpha. The
+   bottom multiplies linear RGB by alpha once and uses source factor one.
+   Both accumulate source-over alpha and attenuate destination RGBA by
+   one minus source alpha. The target holds premultiplied color.
+3. Compare raw bytes before displaying over a checkerboard. The independent
+   [CPU reference](blend/check.py) evaluates all four 256×256 frames.
+   Native wgpu and Chromium on SwiftShader agreed byte for byte, as did
+   both input conventions. Maximum CPU difference was one channel level.
+   Reversing the two layers changed 9,325 pixels.
+
+This single-sample unlit example uses public graphics commands. It provides
+no transparent shadows, per-triangle sorting, intersecting surface solution
+or lit BLEND support. The lit adapter still rejects BLEND. Its display-encoded
+output and discarded depth cannot be used directly for this linear pass.
+
 ## Sources and validation
 
 [Bloodshot](../../vendor/bloodshot/LICENSE), MIT, copyright 2026 Anomaly,

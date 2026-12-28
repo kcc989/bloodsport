@@ -1,0 +1,45 @@
+namespace assets
+
+/// Indices identify draw occurrences, so two draws may share one material.
+/// Preserve input order for opaque and masked draws. Require a complete,
+/// explicit permutation of the blended draws. Return the solid prefix
+/// length, or None without publishing a partial order. Scratch is disposable.
+pub fn alpha_order(modes:[bloodshot.AlphaMode],transparent:[u32],mut scratch:[u8],
+    mut out:[u32]) -> Option<u64> {
+    if modes.len>4294967295 || scratch.len<modes.len || out.len<modes.len { return .None }
+    let solid=0u64
+    for i in 0..modes.len {
+        scratch[i]=0
+        if modes[i]!=.Blend { solid+=1 }
+    }
+    if transparent.len!=modes.len-solid { return .None }
+    for id in transparent {
+        let i=id.to_u64()
+        if i>=modes.len || modes[i]!=.Blend || scratch[i]!=0 { return .None }
+        scratch[i]=1
+    }
+    let write=0u64
+    for i in 0..modes.len {
+        if modes[i]!=.Blend {
+            out[write]=i.to_u32()
+            write+=1
+        }
+    }
+    for i in 0..transparent.len { out[solid+i]=transparent[i] }
+    .Some(solid)
+}
+
+test "explicit blend order validates before publishing" {
+    let modes=[bloodshot.AlphaMode.Blend,.Mask,.Blend,.Opaque]
+    let out=[99u32;4]
+    let seen=[0u8;4]
+    let .Some(n)=alpha_order(modes,[2,0],mut seen,mut out) else { assert false; return }
+    assert n==2 && out[0]==1 && out[1]==3 && out[2]==2 && out[3]==0
+    assert alpha_order(modes,[2,2],mut seen,mut out) is .None
+    assert alpha_order(modes,[1,0],mut seen,mut out) is .None
+    assert alpha_order(modes,[4,0],mut seen,mut out) is .None
+    assert alpha_order(modes,[0],mut seen,mut out) is .None
+    assert out[0]==1 && out[1]==3 && out[2]==2 && out[3]==0
+    assert alpha_order(modes,[0,2],mut seen,mut out) is .Some(_)
+    assert out[2]==0 && out[3]==2
+}
