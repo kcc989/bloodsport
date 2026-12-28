@@ -364,3 +364,47 @@ and restores them when reopening. No tiles are regenerated.
 While any area is closed, host.snapshot returns null and host.replace
 and host.replaceSelective return zero. A refused candidate remains owned
 by its caller. Reopen with an empty list before attempting replacement.
+
+### Streaming individual tiles
+
+Use one private recipe cache per streamed mesh and call from the host.
+Run routes through the existing Blood browser API with the returned key.
+
+```js
+const cache = recipeCache();
+let key = cache.stream(host, 0, bytes, [[0,0],[2,0]], 2);
+if (!key) throw Error("Initial window rejected");
+try {
+  const next = cache.stream(host, key, bytes, [[0,0],[1,0],[2,0]], 1);
+  if (next) key = next;
+  // Issue new Blood queries on key. Never reuse the old corridor IDs.
+} finally {
+  api.bs_web_nav_close(key);
+  cache.clear();
+}
+```
+
+Coordinates are XZ pairs relative to the recipe minimum. Pass the full
+desired set, including previously resident cells. Zero starts a new
+stream on a fresh cache. Stale ownership or a refused host replacement
+returns zero. Invalid sets, budget failures and bake errors throw.
+Neither rejection publishes the staged cache or retires the live mesh.
+Track the last successful key and list yourself. Close and clear before
+changing geometry or switching management modes. A generation-changing
+operation outside this stream, including an area closure, ends its ability
+to replace that key. `clear()` alone does not close a live mesh.
+
+The integer budget 0–64 independently caps the number of changed cells
+(added plus evicted) and the number of rasterizations. A changed blocker
+can require rasterizing an already resident tile. The geometry, grid,
+connections and surface tags must remain identical. At most 64 source
+grid cells are supported. Only requested cells enter the tile cache.
+`stats().bytes` counts the source prefix and retained tile payloads,
+excluding live Detour storage, scratch, object overhead and caller data.
+
+As with [native streaming](../../packages/nav/README.md#streaming-individual-tiles),
+a partial window still consumes the complete source recipe. The JS
+generator builds a source triangle index and relinks all resident tiles
+on each update. It skips Recast rasterization for omitted cells. Browser
+binary snapshots contain only currently loaded Detour data. Keep the
+portable recipe and resident list for a restart.

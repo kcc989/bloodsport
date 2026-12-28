@@ -13,12 +13,40 @@ export function bakeRecipe(bytes) { return bake(bytes, null); }
 export function recipeCache() {
   const state = { prefix: null, tiles: new Map(), rasterized: 0 };
   let lineage = new WeakMap();
+  let live = null;
   return Object.freeze({
     bake(bytes, budget = 64) {
       const mesh = bake(bytes, state, budget);
+      live = null;
       // Keep provenance without retaining previous generations of tile data.
       lineage.set(mesh,new Map([...state.tiles].map(([k,v]) => [k,v.token])));
       return mesh;
+    },
+    // Build against a scratch cache. Publish bytes and mesh together.
+    // One caller-owned cache per stream. A failed update keeps both live.
+    stream(host, key, bytes, cells, changes) {
+      if (live ? live.host!==host || live.key!==key : key!==0 || state.prefix) return 0;
+      requireValid(Array.isArray(cells) && cells.length>0 && cells.length<=64);
+      const active=new Set();
+      for (const pair of cells) {
+        requireValid(Array.isArray(pair) && pair.length===2 &&
+          pair.every(v=>Number.isInteger(v) && v>=0 && v<64));
+        active.add(pair.join(","));
+      }
+      requireValid(active.size===cells.length);
+      let delta=0;
+      for (const k of active) if (!state.tiles.has(k)) delta++;
+      for (const k of state.tiles.keys()) if (!active.has(k)) delta++;
+      requireValid(Number.isInteger(changes) && changes>=delta && changes<=64);
+      const candidate={...state};
+      const mesh=bake(bytes,candidate,changes,active);
+      let fresh;
+      try { fresh=key ? host.replace(key,mesh) : host.adopt(mesh); }
+      finally { if (!fresh) mesh.destroy(); }
+      if (!fresh) return 0;
+      Object.assign(state,candidate);
+      live={host,key:fresh};
+      return fresh;
     },
     shared(previous,next) {
       const a=lineage.get(previous), b=lineage.get(next);
@@ -31,6 +59,7 @@ export function recipeCache() {
       return { rasterized: state.rasterized, tiles: state.tiles.size, bytes };
     },
     clear() {
+      live=null;
       lineage = new WeakMap();
       state.prefix = null;
       state.tiles.clear();
@@ -39,7 +68,7 @@ export function recipeCache() {
   });
 }
 
-function bake(bytes, state, budget = 64) {
+function bake(bytes, state, budget = 64, active = null) {
   requireValid(Number.isInteger(budget) && budget >= 0 && budget <= 64);
   requireValid(bytes instanceof Uint8Array && bytes.length >= 48);
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -114,6 +143,7 @@ function bake(bytes, state, budget = 64) {
     prefix.set(bytes.subarray(tagsStart), geometryEnd);
   }
   const reuse = state && state.prefix?.length === prefix.length && prefix.every((v,i) => v === state.prefix[i]);
+  if (active && state.prefix) requireValid(reuse);
   const next = new Map();
   let rasterized = 0;
   function buildTile(tile, build) {
@@ -124,6 +154,8 @@ function bake(bytes, state, budget = 64) {
       b.high[2] >= tile.bmin[2]-pad && b.low[2] <= tile.bmax[2]+pad;
     const mask = [...new Set(blockers.filter(affects).map(b => JSON.stringify(b)))].sort().join(";");
     const key = tile.x + "," + tile.y;
+    if (active && !active.has(key))
+      return {success:true,intermediates:{x:tile.x,y:tile.y}};
     const cached = reuse && state.tiles.get(key);
     if (cached && cached.mask === mask) {
       next.set(key, cached);
@@ -164,6 +196,7 @@ function bake(bytes, state, budget = 64) {
       }
     }
     requireValid(!ids.size && polygons > 0 && polygons <= 4096);
+    if (active) requireValid(active.size===next.size);
     if (state) Object.assign(state, { prefix, tiles: next, rasterized });
     return mesh;
   } catch (error) {

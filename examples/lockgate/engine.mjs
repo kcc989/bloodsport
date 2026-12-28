@@ -47,6 +47,7 @@ export async function create(callbacks={},works=false){
     const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
     const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength,Raw.Module.HEAPU8.byteLength];
     const adoptRecipe=bytes=>nav.adopt(bakeRecipe(bytes));
-    return {api,adoptRecipe,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
+    const streamRecipe=(source,key,bytes,cells,changes)=>source.stream(nav,key,bytes,cells,changes);
+    return {api,adoptRecipe,streamRecipe,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }

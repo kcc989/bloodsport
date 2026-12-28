@@ -1079,6 +1079,12 @@ route produced 649 ticks of lintel contact. None of those three controls
 arrived. Validate physical fit, margins and any off-mesh links for your own
 geometry and controller before sharing routes between bodies.
 
+For both 0.2-radius profiles the harness also loads cells (0,0) and
+(2,0) from the six-cell recipe. It requires the initial disconnected
+query to fail, activates (1,0) with a one-cell budget and compares the
+new path to the full bake. The measured Rapier drive for these profiles
+uses the streamed corners. Timing columns above still cover full bakes.
+
 ## Off-mesh capsule sweeps
 
 Run `python3 examples/lockgate/connector.py` after the Lockgate build.

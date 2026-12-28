@@ -54,7 +54,7 @@ typedef struct {
   LitMap metallic_roughness, emissive;
   bool spot_shadow; // reserve a second shadow tile
   bool full_lights; // reserve a 240-row fragment uniform
-  bool cutouts; // directional material packet with per-range alpha tests
+  bool cutouts; // per-range alpha tests, optional second shadow tile
 } LitAtlas;
 
 typedef struct {
@@ -291,7 +291,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
-  if (atlas.cutouts && (!atlas.normal || atlas.spot_shadow || atlas.full_lights)) return p;
+  if (atlas.cutouts && (!atlas.normal || atlas.full_lights)) return p;
   p.cutouts=atlas.cutouts;
   if (atlas.full_lights && (!atlas.normal || lit_full_limits(&l))) return p;
   if (atlas.spot_shadow) {
@@ -497,12 +497,13 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
     const unsigned char *src=constants;
     bool groups=mode==9 || mode==10 || mode==11 || mode==12;
     bool full=mode==13 || mode==14 || mode==15 || mode==16;
-    pending.spot=mode==7 || mode==8 || mode==11 || mode==12 || mode==15 || mode==16;
+    bool masked_spot=p->cutouts && mode==7.5f;
+    pending.spot=masked_spot || mode==7 || mode==8 || mode==11 || mode==12 || mode==15 || mode==16;
     bool lamps=mode==5 || mode==6 || groups || full || pending.spot;
     if (p->cutouts) {
-      if (mode!=3.5f || bytes!=608) return false;
+      if ((!masked_spot && mode!=3.5f) || bytes!=(masked_spot ? 1440 : 608)) return false;
       float alpha[16];
-      memcpy(alpha,src+544,sizeof alpha);
+      memcpy(alpha,src+bytes-sizeof alpha,sizeof alpha);
       for (unsigned i=0;i<16;i++)
         if (!isfinite(alpha[i]) || alpha[i]<0 || (i<8 && alpha[i]>1)) return false;
     } else if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
@@ -517,7 +518,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
           count=16;
         }
         if (bytes!=1376+extra || !lit_light_rows(src+1376,extra/48)) return false;
-      } else if (bytes!=(groups ? 2944 : pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
+      } else if (bytes!=(groups ? 2944 : masked_spot ? 1440 : pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
       float slot=0;
       if (pending.spot) {
         float config[4],outer;
@@ -716,7 +717,13 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
     if (draw.spot) {
       wgpuRenderPassEncoderSetViewport(pass,side,0,side,side,0,1);
       wgpuRenderPassEncoderSetScissorRect(pass,side,0,side,side);
-      wgpuRenderPassEncoderDrawIndexed(pass,p->count,n,0,0,n);
+      if (p->cutouts) {
+        uint32_t first=0;
+        for (uint32_t i=0;i<draw.parts;i++) {
+          wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,(8+i)*n);
+          first=draw.ends[i];
+        }
+      } else wgpuRenderPassEncoderDrawIndexed(pass,p->count,n,0,0,n);
     }
     wgpuRenderPassEncoderSetViewport(pass,0,0,side,side,0,1);
     wgpuRenderPassEncoderSetScissorRect(pass,0,0,side,side);

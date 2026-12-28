@@ -90,3 +90,40 @@ after collection and WASM memory stayed at 1,114,112 bytes. These counts
 measure explicit API lifetimes. They do not measure driver allocations.
 Device destruction simulates loss. The native SDL probe covers window
 replacement only. Physical GPU faults and native GPU recovery are untested.
+
+## Cooperatively pause two views
+
+Open `/cooperate.html`. Start each canvas with **Resume** or **Resume
+with audio**, focus K or J, then pause one view. The peer continues.
+Both start paused. Canvas blur releases input. Window blur, a hidden
+document, freeze and pagehide also pause presentation and audio.
+Foreground and focus events never grant permission to resume.
+
+[The page adapter](cooperate.js) owns one pending startup and at most
+one queued animation callback per view. The Blood Pulse clock runs at
+4 and 3 Hz respectively. Each explicit resume rebases the clock so the
+next callback renders immediately without replaying background time.
+Pause records a release for any held key, gates further input, cancels
+the pending frame and retains the canvas and bounded Pulse log. A ticket
+rejects delayed frames and closes late audio streams. Wait for a pending
+attempt to settle before retrying. Reload after the 256-event log fills.
+
+Each optional browser audio route owns one AudioContext and uses the SDK
+AudioWorklet stream with 1,024 silent stereo frames. Pause closes the
+stream and requests suspension. Close releases the context. Use a trusted
+button for audio startup. Unavailable audio leaves the view paused with
+a diagnostic. Plain Resume skips audio. A shared graph would instead
+need per-view routing and an application-level owner.
+
+[The SDL fixture](cooperate.c) uses one shared output queue. Its policy
+pauses a view on SDL focus loss and resets the queue only when the last
+active view pauses. Background broadcasts reach both windows. Synthetic
+events and dummy video/audio exercise 16 transitions and stale frame
+checks. No physical output or audible latency is measured.
+
+The installed Chromium probe uses real keyboard events and AudioWorklet
+streams, synthetic visibility and freeze/resume notifications, and a
+delayed test stream for the startup race. Eight audio resumes returned
+the page listener count to its baseline of 87 after collection. The
+probe also invokes an obsolete animation callback after another resume.
+This does not exercise OS background throttling or mobile suspension.

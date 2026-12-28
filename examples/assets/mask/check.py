@@ -18,7 +18,9 @@ binary = Path("CompareAlphaCoverage.bin").read_bytes()
 plan = c.CDLL("./libreader.so").mask_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*3
 draw = c.CDLL("./mask.so").draw_mask
-draw.argtypes = [c.c_void_p]*4+[c.c_uint,c.c_void_p]
+draw.argtypes = [c.c_void_p]*4+[c.c_uint]+[c.c_void_p]*3
+spot = c.CDLL("./libreader.so").mask_spot
+spot.argtypes = [c.c_void_p,c.c_size_t,c.c_uint,c.c_void_p,c.c_size_t]
 draw.restype = None
 packet = np.zeros(608,np.uint8)
 bind = np.zeros((8,12),np.uint32)
@@ -45,7 +47,7 @@ def cook(scene):
     return plan(src,len(src),binary,len(binary),packet.ctypes.data,1)
 
 
-def reference(image,tex,gain,cutoff):
+def reference(image,tex,gain,cutoff,step=None):
     def passes(x,y):
         u,v = (x-cx)/1.5+.5,(cy-y)/1.5+.5
         inside = (u>=0)&(u<1)&(v>=0)&(v<1)
@@ -82,9 +84,38 @@ def reference(image,tex,gain,cutoff):
     err = abs(image[:,:,2]-expected)[~front]
     print("passing / shadowed / receiver RGB-B error mean,max",front.sum(),(blocked>0).sum(),err.mean(),err.max())
     assert err.mean()<.1 and err.max()<=2
+    if step is None:
+        return
+
+    # Perspective cone aimed along -Z. The half-angle tangent is four.
+    # Project each wall center to the spot tile and intersect each PCF
+    # tap with the card at z=1, independently of the directional test.
+    lx,ly = -4-.46875*step+5/4096,(step-1)*.75+1/4096
+    sx = np.floor((1+(wx-lx)/10)*512)
+    sy = np.floor((1-(wy-ly)/10)*512)
+    shade = np.zeros_like(wx)
+    for j in range(-1,2):
+        for i in range(-1,2):
+            px = lx+((sx+i+.5)/512-1)*6
+            py = ly+(1-(sy+j+.5)/512)*6
+            shade += passes(px,py)
+    d2 = (wx-lx)**2+(wy-ly)**2+2.5**2
+    cosine = 2.5/np.sqrt(d2)
+    outer = 1/np.sqrt(17)
+    a = np.clip((cosine-outer)/(.7-outer),0,1)
+    flux = 128*a*a*(3-2*a)/(.01+d2)
+    green = .04+np.rint(3*cosine)/(3*np.pi)*flux*(1-shade/9)
+    green = green/(1+green)
+    green += (.007851-green)*t*t*(3-2*t)
+    expected = np.rint(255*(1.055*green**(1/2.4)-.055))
+    err = abs(image[:,:,1]-expected)[~front]
+    covered = ((shade>0)&~front).sum()
+    print("spot step / visible shadow pixels / green mean,max",step,covered,err.mean(),err.max())
+    assert covered>5000 and err.mean()<.1 and err.max()<=2
 
 
 images = []
+spots = []
 for i in range(6):
     scene = deepcopy(doc)
     m = scene["materials"][2]
@@ -105,7 +136,20 @@ for i in range(6):
     (web/f"{i}.json").write_text(json.dumps(scene))
     (web/f"{i}.frame").write_bytes(packet.tobytes())
     image = np.empty((256,512,4),np.uint8)
-    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,tex.ctypes.data,len(tex),image.ctypes.data)
+    moving = i in (0,5)
+    packets = np.zeros((3,1440),np.uint8)
+    sequence = np.empty((3,256,512,4),np.uint8)
+    if moving:
+        for step,row in enumerate(packets):
+            assert spot(packet.ctypes.data,1,step,row.ctypes.data,1)==1440
+        (web/f"{i}.spots").write_bytes(packets.tobytes())
+    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,tex.ctypes.data,len(tex),image.ctypes.data,
+         packets.ctypes.data if moving else None,sequence.ctypes.data if moving else None)
+    if moving:
+        for step,frame in enumerate(sequence):
+            reference(frame,tex,gain,cutoff,step)
+            assert np.array_equal(frame[:,:,2],image[:,:,2])
+            spots.append(frame)
     reference(image,tex,gain,cutoff)
     images.append(image)
 for change in [dict(alphaMode="BLEND"),dict(alphaCutoff=-.01),dict(alphaCutoff="x")]:
@@ -113,7 +157,7 @@ for change in [dict(alphaMode="BLEND"),dict(alphaCutoff=-.01),dict(alphaCutoff="
     scene["materials"][2].update(change)
     assert not cook(scene)
 
-(web/"index.html").write_text('<canvas width="1024" height="768"></canvas><link rel="icon" href="data:,"><script type="module" src="mask.js"></script>')
+(web/"index.html").write_text('<canvas width="1024" height="1536"></canvas><link rel="icon" href="data:,"><script type="module" src="mask.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
@@ -128,7 +172,8 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page.locator("canvas").screenshot(path=sys.argv[1])
     browser.close()
 capture = np.array(Image.open(sys.argv[1]).convert("RGB"))
-native = np.vstack([np.hstack(images[i:i+2]) for i in range(0,6,2)])
+images.extend(spots)
+native = np.vstack([np.hstack(images[i:i+2]) for i in range(0,len(images),2)])
 delta = abs(capture.astype(int)-native[:,:,:3])
 print("Chromium vs native mean/max byte error",delta.mean(),delta.max())
 assert delta.max()<=2

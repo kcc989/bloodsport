@@ -109,3 +109,62 @@ pub fn access(bytes:[u8]) -> u64 needs {bloodsport.nav.Detour} {
     if !(mesh.route(f,a,b,mut out) is .Found(2)) {return 0}
     elapsed
 }
+
+/// Load one row of a 4 by 3 stacked recipe. Report each floor's reachable
+/// frontier and compare restored endpoints with a separately built oracle.
+@export("bs_nav_stream")
+pub fn stream(bytes:[u8],mut stats:[f32]) -> bool needs {bloodsport.nav.Detour} {
+    if stats.len()!=14 {return false}
+    let a=bloodsport.nav.TileCoord {x:0,z:0}
+    let b=bloodsport.nav.TileCoord {x:1,z:0}
+    let c=bloodsport.nav.TileCoord {x:2,z:0}
+    let d=bloodsport.nav.TileCoord {x:3,z:0}
+    let row=[a,b,c,d]
+    let split=[a,c,d]
+    let .Some(mesh)=bloodsport.nav.restore_tiles(bytes,split,3) else {return false}
+    defer {let _=mesh.close()}
+    if mesh.rasterized()!=3 || mesh.stream(row,0) is .Some(_) {return false}
+    let .Some(full)=bloodsport.nav.restore(bytes) else {return false}
+    defer {let _=full.close()}
+    let f=bloodsport.nav.Filter {radius:0.5}
+    let costs:Vec<f32>=[]
+    for i in 0..2 {
+        let p=bloodsport.nav.Position {x:2.0,y:if i==0 {0.0} else {5.5},z:2.0}
+        let q=bloodsport.nav.Position {x:14.0,y:if i==0 {0.0} else {8.5},z:2.0}
+        let out=Vec.filled(16,bloodsport.nav.Corner {point:p})
+        let .Partial(n)=mesh.detail(f,p,q,.Turns,costs,mut out) else {return false}
+        let edge=out[n-1].point
+        if edge.x>4.01 || edge.x<3.99 {return false}
+        let .Some(loaded)=mesh.stream(row,1) else {return false}
+        mesh=loaded
+        let .Complete(k)=mesh.detail(f,p,q,.Turns,costs,mut out) else {return false}
+        let end=out[k-1].point
+        let .Complete(m)=full.detail(f,p,q,.Turns,costs,mut out) else {return false}
+        if k!=m || out[m-1].point.y!=end.y || end.x!=q.x || end.z!=q.z {return false}
+        stats[i*6]=edge.x
+        stats[i*6+1]=edge.y
+        stats[i*6+2]=edge.z
+        stats[i*6+3]=end.x
+        stats[i*6+4]=end.y
+        stats[i*6+5]=end.z
+        let .Some(next)=mesh.stream(split,1) else {return false}
+        mesh=next
+    }
+    let start=std.perf.now_ns()
+    for _ in 0..30 {
+        let .Some(loaded)=mesh.stream(row,1) else {return false}
+        mesh=loaded
+        if mesh.rasterized()!=1 {return false}
+        let .Some(next)=mesh.stream(split,1) else {return false}
+        mesh=next
+        if mesh.rasterized()!=0 {return false}
+    }
+    stats[12]=(std.perf.now_ns()-start).to_f32()/60000.0
+    let begin=std.perf.now_ns()
+    for _ in 0..30 {
+        let .Some(all)=bloodsport.nav.restore(bytes) else {return false}
+        if !all.close() {return false}
+    }
+    stats[13]=(std.perf.now_ns()-begin).to_f32()/30000.0
+    true
+}

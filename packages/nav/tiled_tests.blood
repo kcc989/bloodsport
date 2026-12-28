@@ -49,6 +49,9 @@ test "Recast tile seams, directed connections, exclusions and partial routes" {
         assert mesh.detail(f, a, b, .Turns, costs, mut detail) is .Complete(4)
         assert detail[1].kind == 4 && detail[1].link == 42
         assert out[1].x == entry.x && out[2].x == exit.x
+        // Evicting an authored landing would detach the connection.
+        assert mesh.stream([TileCoord {x:0,z:0},TileCoord {x:1,z:0}],1) is .None
+        assert mesh.route(f,a,b,mut out) is .Found(4)
         assert mesh.close()
         let both: Vec<Link> = [Link { entry, exit, id: 42, bidirectional: 1 }]
         let .Some(two) = bake(Bake {}, xyz, tris, both) else { assert false; return }
@@ -103,5 +106,45 @@ test "profile edits preserve tagged surface bytes and reject truncated input ato
         let .Some(variant)=restore(data) else {assert false; return}
         assert variant.close()
         assert mesh.tiles()>0
+    }
+}
+
+test "explicit windows shed cells, bound changes and preserve the live route on rejection" {
+    provide {Detour} {
+        let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 24.0,0.0,8.0, 24.0,0.0,0.0]
+        let links:Vec<Link>=[]
+        let full=bake(Bake {},xyz,[0,1,2,0,2,3],links).get()?
+        let data=full.snapshot().get()?
+        assert full.close()
+        let a=TileCoord {x:0,z:0}
+        let b=TileCoord {x:1,z:0}
+        let c=TileCoord {x:2,z:0}
+        let p=Position {x:2.0,y:0.125,z:4.0}
+        let q=Position {x:22.0,y:0.125,z:4.0}
+        let f=Filter {radius:0.5}
+        let out=Vec.filled(16,p)
+        let costs:Vec<f32>=[]
+        assert restore_tiles(data,[a,b],1) is .None
+        let m=restore_tiles(data,[a],1).get()?
+        assert m.tiles()==1 && m.rasterized()==1 && m.snapshot() is .None
+        assert m.route(f,p,q,mut out) is .Unreachable
+        assert m.stream([a,a],2) is .None && m.stream([TileCoord{x:3,z:0}],2) is .None
+        assert m.stream([b],1) is .None
+        let n=m.stream([c,a],1).get()?
+        assert !m.close() && n.tiles()==2 && n.rasterized()==1
+        let corners=Vec.filled(16,Corner {point:p})
+        assert n.detail(f,p,q,.Turns,costs,mut corners) is .Partial(_)
+        let all=n.stream([b,c,a],1).get()?
+        let route=all.plan(f,p,q,costs).get()?
+        let empty:Vec<Position>=[]
+        assert all.stream([a,c],0) is .None && route.follow(empty,mut out) is .Found(2)
+        let sparse=all.stream([a,c],1).get()?
+        assert sparse.rasterized()==0 && route.follow(empty,mut out) is .Closed
+        let boxes:Vec<Blocker>=[]
+        let same=sparse.obstacles_bounded(boxes,0).get()?
+        assert same.tiles()==2 && same.route(f,p,q,mut out) is .Unreachable
+        let restored=same.stream([a,b,c],1).get()?
+        assert restored.rasterized()==1 && restored.route(f,p,q,mut out) is .Found(2)
+        assert restored.snapshot() is .Some(_) && restored.close()
     }
 }

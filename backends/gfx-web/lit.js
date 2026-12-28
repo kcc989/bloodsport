@@ -132,7 +132,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     throw RangeError("Invalid morph storage");
   if (frames && morph) for (let i=6;i<7*stride;i+=7)
     if (Math.abs(morph[i])!==1) throw RangeError("Invalid tangent handedness");
-  if (cutouts && (!normal || spotShadow || fullLights)) throw RangeError("Cutouts require directional materials");
+  if (cutouts && (!normal || fullLights)) throw RangeError("Cutouts require surface maps and up to 16 local lights");
   if (!normal && (metallicRoughness!==null || emissive!==null)) throw RangeError("Missing surface frame maps");
   if (normal!==null) {
     checkSurfaceLimits(device.limits);
@@ -252,7 +252,13 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       if (spot) {
         pass.setViewport(shadowSize,0,shadowSize,shadowSize,0,1);
         pass.setScissorRect(shadowSize,0,shadowSize,shadowSize);
-        pass.drawIndexed(casterCount,n,0,0,n);
+        if (cutouts) {
+          let first=0;
+          for(let i=0;i<ends.length;i++) {
+            pass.drawIndexed(ends[i]-first,n,first,0,(8+i)*n);
+            first=ends[i];
+          }
+        } else pass.drawIndexed(casterCount,n,0,0,n);
       }
       pass.setViewport(0,0,shadowSize,shadowSize,0,1);
       pass.setScissorRect(0,0,shadowSize,shadowSize);
@@ -311,7 +317,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         const mode=header.getFloat32(92,true);
         const groups=mode===9 || mode===10 || mode===11 || mode===12;
         const full=mode===13 || mode===14 || mode===15 || mode===16;
-        spot=mode===7 || mode===8 || mode===11 || mode===12 || mode===15 || mode===16;
+        const maskedSpot=cutouts && mode===7.5;
+        spot=maskedSpot || mode===7 || mode===8 || mode===11 || mode===12 || mode===15 || mode===16;
         const air=mode===4 || mode===6 || mode===8 || mode===10 || mode===12 || mode===14 || mode===16;
         const lamps=mode===5 || mode===6 || groups || full || spot;
         if (lamps) {
@@ -324,7 +331,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
             count=Math.min(16,count);
             if (constants.length!==1376+extra) throw RangeError("Invalid full light size");
             validateLights(header,1376,extra/48);
-          } else if (constants.length!==(groups?2944:spot?1376:592+48*count))
+          } else if (constants.length!==(groups?2944:maskedSpot?1440:spot?1376:592+48*count))
             throw RangeError("Invalid lamp count");
           const slot=header.getFloat32(140,true);
           if (spot) {
@@ -363,9 +370,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           sky=fog.slice(8);
         }
         if (cutouts) {
-          if (mode!==3.5 || constants.length!==608) throw RangeError("Invalid cutout packet");
+          if ((!maskedSpot && mode!==3.5) || constants.length!==(maskedSpot?1440:608)) throw RangeError("Invalid cutout packet");
           for(let i=0;i<16;i++) {
-            const v=header.getFloat32(544+i*4,true);
+            const v=header.getFloat32(constants.length-64+i*4,true);
             if (!Number.isFinite(v) || v<0 || (i<8 && v>1)) throw RangeError("Invalid alpha test");
           }
         }

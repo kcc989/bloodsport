@@ -52,11 +52,11 @@ with sync_playwright() as p:
                 cpu=np.fromfile(out/f"pose-{frame}.bin","<f4")
                 print("browser vertices",frame,abs(pairs-cpu).max())
                 assert pairs.shape==(22296,) and abs(pairs-cpu).max()<2e-6
-        for mode in (1,3,0,2,4):
+        for mode in (1,3,5,0,2,4):
             if mode!=1: page.locator("select").select_option(str(mode))
             for frame in range(16):
                 if frame: page.locator("#step").click()
-                if mode in (1,3) or frame in (7,15): compare(mode,frame)
+                if mode in (1,3,5) or frame in (7,15): compare(mode,frame)
         page.locator("select").select_option("1")
         for _ in range(7): page.locator("#step").click()
         page.locator("#device").click()

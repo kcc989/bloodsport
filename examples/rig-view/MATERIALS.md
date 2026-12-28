@@ -169,6 +169,25 @@ The original opaque target and its packet sizes stay unchanged.
    UVs, sampler and explicit level zero as the camera pass. Allow for
    extra fragment work and shadow draw calls.
 
-This option supports directional lighting without fog, spot shadows or
-local lights. It has no blending or vertex alpha. See the
+### Adding a spotlight to cutouts
+
+Enable both `cutouts` and `spot_shadow` on native or `cutouts` and
+`spotShadow` on web at target creation. Existing one-tile targets reject
+spotlight packets. Finish outstanding work, close the target with
+`lit_close` or `target.close()` and reopen with the second tile enabled.
+Retain the CPU atlas and geometry or a valid device cache lease through
+migration. The depth texture width doubles, so allow twice the chosen
+shadow size within the device limit. Each light draws once per range.
+
+Call `gfx.spot_cutout_frame(mut output,cutouts,lights,shadow)` with a
+successful directional cutout frame, up to 16 ordered local lights and
+a `gfx.SpotShadow` selecting one cone. The 1,440-byte packet uses the
+spotlight layout tagged 7.5 followed by eight factors and eight cutoffs.
+Include the extra 832 bytes over a directional packet in the transfer
+budget. Reuse the dual target for the original 608-byte directional
+packet whenever the spotlight is unnecessary. The original one-tile
+path and the ordinary opaque spot pass keep their existing layouts.
+
+Cutouts have no fog, grouped or extended light lists, blending or vertex
+alpha. See the
 [CC0 glTF test](../assets/README.md#directional-alpha-cutouts).

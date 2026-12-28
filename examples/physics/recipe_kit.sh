@@ -9,15 +9,15 @@ python3 scripts/sdk.py --with-hosts "$kit"
 python3 scripts/sdk.py --install "$stage/sdk" --package physics "$kit"
 python3 scripts/sdk.py --audit "$stage/sdk" --package physics "$kit"
 mkdir "$stage/app"
-cp examples/physics/recipe.blood "$stage/app/"
-cp examples/physics/recipe.py "$stage/"
+cp examples/physics/{recipe,stream}.blood "$stage/app/"
+cp examples/physics/{recipe,stream}.py "$stage/"
 cd "$stage"
 echo 'Workspace { members: ["app","sdk/packages/physics"] }' >workspace.blood
 cat >app/package.blood <<'PKG'
 Package {
     name: "drop_demo"
     deps: [Dep { name: "physics", source: .Path { path: "../sdk/packages/physics" }, allow_ffi: true }]
-    ffi: Ffi { symbols: ["recipe_write","recipe_load"] }
+    ffi: Ffi { symbols: ["stream_trace","stream_cycle","recipe_write","recipe_load"] }
 }
 PKG
 export CARGO_TARGET_DIR="$stage/target"
@@ -33,4 +33,4 @@ if [[ ${1:-} == --web ]]; then
   sed -i 's/ffi: Ffi {/ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] },/' app/package.blood
   blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o drop.wasm
 fi
-python3 recipe.py drop.so "$@"
+python3 recipe.py ./drop.so --stream "$@"

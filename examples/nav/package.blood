@@ -1,7 +1,7 @@
 Package {
     name: "nav_demo"
     entry: "nav_demo.main"
-    ffi: Ffi { symbols: ["bs_cross", "bs_disc_step", "bs_disc_routes", "bs_nav_recipe","bs_nav_access","bs_nav_lines","bs_nav_profile", "bs_inspect"] }
+    ffi: Ffi { symbols: ["bs_cross", "bs_disc_step", "bs_disc_routes", "bs_nav_recipe","bs_nav_stream","bs_nav_access","bs_nav_lines","bs_nav_profile", "bs_inspect"] }
     caps: [.Stdio]
     deps: [Dep { name: "bloodsport.nav", allow_ffi: true }]
 }

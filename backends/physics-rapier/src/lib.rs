@@ -36,6 +36,8 @@ struct World {
     #[serde(skip)]
     recipe: Vec<compound::Entry>,
     #[serde(skip)]
+    removals: (u32, Vec<u32>),
+    #[serde(skip)]
     compound_mass: BTreeMap<(u32, u32), compound::Policy>,
     #[serde(skip)]
     refresh: std::collections::BTreeSet<(u32, u32)>,
@@ -244,29 +246,87 @@ pub extern "C" fn bsp_insert(
     })
 }
 
+// All handles are checked before the first mutation. Removing a body
+// never removes a different body, even when they share joints.
+fn remove_live(s: &mut World, key: u32, batch: bool) {
+    let (h, _) = s.ids.remove(&key).expect("validated live body");
+    s.targets.remove(&key);
+    // Rapier reports stopped pairs on the following simulation step.
+    for collider in s.bodies[h].colliders() {
+        s.removed.insert(collider.into_raw_parts(), key);
+        if !batch {
+            s.rules.forget(*collider);
+        }
+        s.revisions.remove(&colliders::token(*collider));
+        s.refresh.remove(&collider.into_raw_parts());
+        s.compound_mass.remove(&collider.into_raw_parts());
+    }
+    s.bodies.remove(
+        h,
+        &mut s.islands,
+        &mut s.shapes,
+        &mut s.joints,
+        &mut s.multibody,
+        true,
+    );
+}
+
+fn finish_removal(s: &mut World) {
+    s.links.retain(|_, handle| s.joints.get(*handle).is_some());
+    s.dirty = true;
+}
+
 #[no_mangle]
 pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
     with(w, |s| {
-        let (h, _) = s.ids.remove(&key)?;
-        s.targets.remove(&key);
-        // Rapier reports stopped pairs on the following simulation step.
-        for collider in s.bodies[h].colliders() {
-            s.removed.insert(collider.into_raw_parts(), key);
-            s.rules.forget(*collider);
-            s.revisions.remove(&colliders::token(*collider));
-            s.refresh.remove(&collider.into_raw_parts());
-            s.compound_mass.remove(&collider.into_raw_parts());
+        s.ids.get(&key)?;
+        remove_live(s, key, false);
+        finish_removal(s);
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_remove8(
+    w: u32,
+    total: u32,
+    offset: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+) -> u32 {
+    with(w, |s| {
+        let (count, queue) = &mut s.removals;
+        if offset == 0 {
+            queue.clear();
+            *count = total;
         }
-        s.bodies.remove(
-            h,
-            &mut s.islands,
-            &mut s.shapes,
-            &mut s.joints,
-            &mut s.multibody,
-            true,
-        )?;
-        s.links.retain(|_, handle| s.joints.get(*handle).is_some());
-        s.dirty = true;
+        if total > 4096 || *count != total || offset as usize != queue.len() || offset >= total {
+            queue.clear();
+            return None;
+        }
+        let packet = [a, b, c, d, e, f, g, h];
+        queue.extend_from_slice(&packet[..(total - offset).min(8) as usize]);
+        if queue.len() != total as usize {
+            return Some(1);
+        }
+        let keys = std::mem::take(queue);
+        let mut seen = std::collections::BTreeSet::new();
+        for key in &keys {
+            if !s.ids.contains_key(key) || !seen.insert(*key) {
+                return None;
+            }
+        }
+        for key in keys {
+            remove_live(s, key, true);
+        }
+        s.rules.retain_live(&s.shapes);
+        finish_removal(s);
         Some(1)
     })
 }

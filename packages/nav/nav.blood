@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn window(key:u64,bytes:[u8],cells:[TileCoord],changes:u32) -> u64 = "bs_detour_window"
     fn areas(key:u64,closed:[u32]) -> u64 = "bs_detour_areas"
     fn passage(key: u64, id: i32, mut out: [Passage]) -> i32 = "bs_detour_passage"
     fn ack(key: u64, id: i32, link: u32, tolerance: f32) -> i32 = "bs_detour_ack"
@@ -578,6 +579,26 @@ pub fn RestLeg.velocity(leg:RestLeg,tick:u32) -> Option<f32> {
 /// empty list to restore authored flags. Success retires all old handles.
 pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> needs {Detour} {
     let key=Detour.areas(m.key,closed)
+    if key==0 {return .None}
+    .Some(Mesh {key})
+}
+
+/// Stable XZ coordinates relative to the baked recipe's minimum corner.
+@repr(C) @derive(Copy)
+pub struct TileCoord { pub x:u32, pub z:u32 }
+
+/// Rasterize only the requested grid cells from a complete BSN recipe.
+pub fn restore_tiles(bytes:[u8],cells:[TileCoord],changes:u32) -> Option<Mesh> needs {Detour} {
+    let key=Detour.window(0,bytes,cells,changes)
+    if key==0 {return .None}
+    .Some(Mesh {key})
+}
+
+/// Replace the complete active set. Count activations and evictions against
+/// changes. Success publishes a new generation and retires all corridors.
+pub fn Mesh.stream(m:Mesh,cells:[TileCoord],changes:u32) -> Option<Mesh> needs {Detour} {
+    let empty:Vec<u8>=[]
+    let key=Detour.window(m.key,empty,cells,changes)
     if key==0 {return .None}
     .Some(Mesh {key})
 }

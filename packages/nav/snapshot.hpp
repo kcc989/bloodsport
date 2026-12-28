@@ -40,7 +40,7 @@ std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
 }
 
 uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
-                 const Blocker* replacement, size_t replacementCount, int budget = 64, bool selective = false) {
+                 const Blocker* replacement, size_t replacementCount, int budget = 64, bool selective = false, const Window* window = nullptr) {
     if (!bytes || size < header || size > limit) return 0;
     size_t pos = 0;
     auto word = [&]() {
@@ -75,7 +75,7 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
         v = {uint16_t(packed), uint16_t(packed >> 16)};
     }
     return construct(&cfg, xyz.data(), n, indices.data(), ni, links.data(), count,
-                     old ? replacement : boxes.data(), old ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data(), budget, selective);
+                     old && !window ? replacement : boxes.data(), old && !window ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data(), budget, selective, window);
 }
 }
 
@@ -92,6 +92,7 @@ extern "C" uint32_t bs_detour_snapshot(uint64_t key, uint8_t* bytes, size_t capa
     std::lock_guard<std::mutex> lock(gate);
     const auto slot = lookup(key);
     if (!slot || slot->mesh->closed || slot->mesh->recipe.empty()) return 0;
+    for (const auto& tile : slot->mesh->cache) if (!tile) return 0;
     const auto& data = slot->mesh->recipe;
     if (bytes && capacity >= data.size()) std::memcpy(bytes, data.data(), data.size());
     return uint32_t(data.size());
@@ -127,3 +128,19 @@ extern "C" uint64_t bs_detour_surfaces(const Bake* cfg, const float* xyz, size_t
     if (!surfaces || length != ni/3) return 0;
     return construct(cfg, xyz, n, indices, ni, links, count, nullptr, 0, 0, surfaces);
 }
+
+extern "C" uint64_t bs_detour_window(uint64_t key, const uint8_t* bytes, size_t size,
+    const TileCoord* cells, size_t count, uint32_t changes) noexcept try {
+    if (!cells || !count || count>64 || changes>64) return 0;
+    const Window window{cells,count,changes};
+    if (!key) return rebuild(bytes,size,0,nullptr,0,int(changes),false,&window);
+    if (size) return 0;
+    std::vector<uint8_t> recipe;
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        auto* slot=lookup(key);
+        if (!slot || slot->mesh->closed || slot->mesh->recipe.empty()) return 0;
+        recipe=slot->mesh->recipe;
+    }
+    return rebuild(recipe.data(),recipe.size(),key,nullptr,0,int(changes),false,&window);
+} catch (...) { return 0; }
