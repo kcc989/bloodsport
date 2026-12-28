@@ -1,0 +1,54 @@
+namespace physical_pose
+
+priv fn orientation(q:physics.Rotation) -> Option<bloodshot.RigidQuat> {
+    let r = bloodshot.RigidQuat { x:q.x,y:q.y,z:q.z,w:q.w }
+    if !rigid(animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0),rotation:r }) { return .None }
+    .Some(r.normalized())
+}
+
+priv fn point(v:physics.Vector) -> bloodshot.V3 { bloodshot.v3(v.x,v.y,v.z) }
+priv fn vector(v:bloodshot.V3) -> physics.Vector { physics.Vector { x:v.x,y:v.y,z:v.z } }
+priv fn bounded(v:bloodshot.V3) -> bool {
+    v.x.abs()<=1000000.0 && v.y.abs()<=1000000.0 && v.z.abs()<=1000000.0
+}
+
+/// Shortest rotation vector, rejecting ambiguous half turns.
+priv fn arc(delta:bloodshot.RigidQuat) -> Option<bloodshot.V3> {
+    let q = delta.normalized()
+    if q.w.abs()<0.000001 { return .None }
+    let v = bloodshot.v3(q.x,q.y,q.z)
+    let n = v.length()
+    let scale = if n<0.000001 { 2.0f32 } else { 2.0*std.f32.atan2(n,q.w.abs())/n }
+    .Some(v.mul(if q.w<0.0 { -scale } else { scale }))
+}
+
+/// Average COM velocity and world angular velocity from two rigid body samples.
+pub fn estimate(previous:physics.Pose,current:physics.Pose,local_center:physics.Vector,seconds:f32) -> Option<physics.BodyState> {
+    if !(seconds>=0.000001 && seconds<=1.0) { return .None }
+    let .Some(a) = orientation(previous.rotation) else { return .None }
+    let .Some(b) = orientation(current.rotation) else { return .None }
+    let .Some(turn) = arc(b.mul(a.conjugate())) else { return .None }
+    let p = point(previous.position)
+    let q = point(current.position)
+    let c = point(local_center)
+    if !bounded(p) || !bounded(q) || !bounded(c) { return .None }
+    let v = b.to_transform(q).point(c).sub(a.to_transform(p).point(c)).mul(1.0/seconds)
+    let omega = turn.mul(1.0/seconds)
+    if !bounded(v) || !bounded(omega) { return .None }
+    .Some(physics.BodyState { position:vector(q),rotation:physics.Rotation { x:b.x,y:b.y,z:b.z,w:b.w },
+        linear:vector(v),angular:vector(omega) })
+}
+
+/// Signed radians for a hinge with identical local axes and aligned zero frames.
+pub fn hinge_target(left:physics.Rotation,right:physics.Rotation,axis:physics.Vector) -> Option<f32> {
+    let .Some(a) = orientation(left) else { return .None }
+    let .Some(b) = orientation(right) else { return .None }
+    let .Some(turn) = arc(a.conjugate().mul(b)) else { return .None }
+    let n = point(axis)
+    let len = n.length()
+    if !(len>=0.000001 && len<=1000000.0) { return .None }
+    let unit = n.mul(1.0/len)
+    let angle = turn.dot(unit)
+    if turn.sub(unit.mul(angle)).length()>0.0001 { return .None }
+    .Some(angle)
+}
