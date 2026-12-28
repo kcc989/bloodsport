@@ -53,6 +53,23 @@ int32_t bs_files_close(uint32_t id) {
     return bs_proj_fd_close(slot->fd) == 0 ? 1 : -1;
 }
 
+// Compare the open file, never the potentially replaced pathname. Atomic
+// replacement may change link count and ctime without changing these bytes.
+static int check_read_version(int fd, const struct stat *before) {
+    struct stat after;
+    if (fstat(fd, &after)) return -1;
+    if (after.st_size != before->st_size) return -12;
+#if defined(__APPLE__) && defined(_DARWIN_C_SOURCE)
+    struct timespec a = before->st_mtimespec, b = after.st_mtimespec;
+#elif defined(__APPLE__)
+    struct timespec a = {before->st_mtime, before->st_mtimensec};
+    struct timespec b = {after.st_mtime, after.st_mtimensec};
+#else
+    struct timespec a = before->st_mtim, b = after.st_mtim;
+#endif
+    return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec ? 0 : -12;
+}
+
 static int64_t read_regular(int fd, uint8_t *out, size_t capacity) {
     struct stat info;
     if (fstat(fd, &info)) return -1;
@@ -67,10 +84,11 @@ static int64_t read_regular(int fd, uint8_t *out, size_t capacity) {
         if (chunk > 65536) chunk = 65536;
         ssize_t n = read(fd, out + used, chunk);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return -1;
+        if (n <= 0) return check_read_version(fd, &info) == -12 ? -12 : -1;
         used += (size_t)n;
     }
-    return (int64_t)used;
+    int status = check_read_version(fd, &info);
+    return status ? status : (int64_t)used;
 }
 
 static int validate_key(const uint8_t *name, size_t len) {
@@ -150,6 +168,8 @@ static int produce(Stream *s, int fd) {
         size_t want = remaining > sizeof s->data ? sizeof s->data : (size_t)remaining;
         ssize_t n = read(fd, s->data, want);
         if (n < 0 && errno == EINTR) continue;
+        int status = check_read_version(fd, &info);
+        if (status) return status;
         if (n <= 0) return -1;
         remaining -= (uint64_t)n;
         pthread_mutex_lock(&s->lock);
@@ -162,7 +182,8 @@ static int produce(Stream *s, int fd) {
         pthread_mutex_unlock(&s->lock);
         if (stopped) return CANCELLED;
     }
-    return 0;
+    // The final staged chunk may have waited for its consumer for many frames.
+    return check_read_version(fd, &info);
 }
 
 static void *worker(void *arg) {
