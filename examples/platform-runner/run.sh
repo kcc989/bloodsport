@@ -48,6 +48,7 @@ case ${1:-check} in
         profile "$2" && [[ -f "$3" ]] || exit 2
         cat -- "$2" "$3" | "$work/replay" ;;
     web) web; python3 -m http.server "${PORT:-8080}" --directory public --bind 127.0.0.1 ;;
+    bench) web; node "$base/bench.mjs" ;;
     targets)
         for target in macos-arm64 windows-x64; do
             blood build runner_native.main --target "$target" --emit ir -o "$target"

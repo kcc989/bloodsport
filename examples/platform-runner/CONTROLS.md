@@ -85,3 +85,11 @@ No portable clipboard effect, general writable filesystem or browser
 monitor enumeration is provided here. Never grant filesystem access
 implicitly for profile loading. See the [host checks](../platform-only/README.md)
 for lifecycle, text, asset transport and target-specific limits.
+
+## Measuring replay cost
+
+Run `./run.sh bench` with Node to build the same WASM module and time 200
+replays of a full 512-event buffer after 20 warmups. The trace alternates
+center and the inclusive cutoff after a Start claim. Each replay must
+yield 256 presses. The mean includes profile decoding and BSIR validation,
+excludes file I/O and rendering, and is specific to the local runtime.
