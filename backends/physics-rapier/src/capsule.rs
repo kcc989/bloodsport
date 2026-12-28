@@ -34,9 +34,40 @@ pub extern "C" fn bsp_move_capsule(
     slide: f32,
     mask: u32,
 ) -> u32 {
+    bsp_capsule_interaction(
+        w, x, y, z, dx, dy, dz, seconds, radius, half, ux, uy, uz, offset, step, width, snap,
+        climb, slide, mask, 0.,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_capsule_interaction(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    seconds: f32,
+    radius: f32,
+    half: f32,
+    ux: f32,
+    uy: f32,
+    uz: f32,
+    offset: f32,
+    step: f32,
+    width: f32,
+    snap: f32,
+    climb: f32,
+    slide: f32,
+    mask: u32,
+    mass: f32,
+) -> u32 {
     with(w, |s| {
         if !bounded(&[x, y, z, dx, dy, dz, ux, uy, uz, offset, step, width, snap])
             || !(1e-6..=1.).contains(&seconds)
+            || (mass != 0. && !(1e-6..=1e6).contains(&mass))
             || !(0.001..=10000.).contains(&radius)
             || !(0.001..=10000.).contains(&half)
             || !(1e-5..radius).contains(&offset)
@@ -75,6 +106,7 @@ pub extern "C" fn bsp_move_capsule(
                 Group::from_bits_retain(mask),
             ));
         s.motion.contacts.clear();
+        let mut collisions = Vec::new();
         let movement = controller.move_shape(
             seconds,
             &s.bodies,
@@ -85,12 +117,27 @@ pub extern "C" fn bsp_move_capsule(
             vector![dx, dy, dz],
             filter,
             |hit| {
+                if mass > 0. {
+                    collisions.push(hit);
+                }
                 s.motion.contacts.push((
                     s.shapes[hit.handle].user_data as u32,
                     hit.hit.normal1.into_inner(),
                 ));
             },
         );
+        if !collisions.is_empty() {
+            controller.solve_character_collision_impulses(
+                seconds,
+                &mut s.bodies,
+                &s.shapes,
+                &s.query,
+                &shape,
+                mass,
+                &collisions,
+                filter,
+            );
+        }
         s.motion.delta = movement.translation;
         Some(1 | (movement.grounded as u32) << 1 | (movement.is_sliding_down_slope as u32) << 2)
     })

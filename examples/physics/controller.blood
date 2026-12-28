@@ -1,0 +1,31 @@
+namespace drop_demo
+
+priv fn controller(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let shape = physics.Capsule { radius: 0.4, half_segment: 0.6 }
+    let platform = w.add(physics.Description {
+        motion: .Kinematic, position: physics.Vector { y: -0.5 }
+        shape: .Box { half: physics.Vector { x: 5.0, y: 0.5, z: 5.0 } }
+    }).get()?
+    if !w.set_velocity(platform, physics.Vector { x: 2.0 }) { return false }
+    let ride = w.move_capsule(shape, physics.Vector { y: 1.01 }, physics.Vector { y: -0.05 }, 0.1).get()?
+    if !ride.grounded || std.f32.abs(ride.displacement.x - 0.2) > 0.01 { return false }
+    if !w.remove(platform) { return false }
+    let cube = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { x: 2.0 }
+        shape: .Box { half: physics.Vector { x: 0.5, y: 0.5, z: 0.5 } }
+    }).get()?
+    let contact = w.push_capsule(shape, physics.Vector {}, physics.Vector { x: 1.5 }, 0.1, 5.0).get()?
+    if contact.contacts.len() == 0 || contact.contacts[0].body != cube { return false }
+    if w.velocity(cube).get()?.x <= 0.1 || !w.remove(cube) { return false }
+    let ramp = w.add(physics.Description {
+        motion: .Fixed, shape: .Box { half: physics.Vector { x: 6.0, y: 0.5, z: 5.0 } }
+    }).get()?
+    if !w.set_state(ramp, physics.BodyState {
+        position: physics.Vector { y: -0.57735 }
+        rotation: physics.Rotation { x: 0.0, y: 0.0, z: 0.258819, w: 0.965926 }
+        linear: physics.Vector {}, angular: physics.Vector {}
+    }) { return false }
+    let steep = physics.Capsule { radius: 0.4, half_segment: 0.6, climb_angle: 0.25, slide_angle: 0.3 }
+    let slide = w.move_capsule(steep, physics.Vector { y: 2.0 }, physics.Vector { y: -2.0 }, 0.1).get()?
+    slide.sliding_down_slope && slide.displacement.x < -0.1 && w.remove(ramp)
+}

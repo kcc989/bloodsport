@@ -316,3 +316,61 @@ test "portable state restores motion but no force accumulator" {
         assert w.close()
     }
 }
+
+test "moving platform carries a grounded capsule with application time" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let platform = w.add(Description {
+            motion: .Kinematic, position: Vector { y: -0.5 }
+            shape: .Box { half: Vector { x: 5.0, y: 0.5, z: 5.0 } }
+        }).get()?
+        assert w.set_velocity(platform, Vector { x: 2.0 })
+        let shape = Capsule { radius: 0.4, half_segment: 0.6 }
+        let ride = w.move_capsule(shape, Vector { y: 1.01 }, Vector { y: -0.05 }, 0.1).get()?
+        assert ride.grounded && std.f32.abs(ride.displacement.x - 0.2) < 0.01
+        assert w.position(platform).get()?.x == 0.0
+        assert w.step(0.1, 1)
+        assert std.f32.abs(w.position(platform).get()?.x - 0.2) < 0.001
+        assert w.close()
+    }
+}
+
+test "a thirty degree ramp supports or slides according to slope settings" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let ramp = w.add(Description {
+            motion: .Fixed, shape: .Box { half: Vector { x: 6.0, y: 0.5, z: 5.0 } }
+        }).get()?
+        assert w.set_state(ramp, BodyState {
+            position: Vector { y: -0.57735 }
+            rotation: Rotation { x: 0.0, y: 0.0, z: 0.258819, w: 0.965926 }
+            linear: Vector {}, angular: Vector {}
+        })
+        let p = Vector { y: 2.0 }
+        let gravity = Vector { y: -2.0 }
+        let hold = w.move_capsule(Capsule { radius: 0.4, half_segment: 0.6 }, p, gravity, 0.1).get()?
+        assert hold.grounded && !hold.sliding_down_slope
+        let slide = w.move_capsule(Capsule { radius: 0.4, half_segment: 0.6, climb_angle: 0.25, slide_angle: 0.3 }, p, gravity, 0.1).get()?
+        assert slide.sliding_down_slope && slide.displacement.x < -0.1
+        assert w.close()
+    }
+}
+
+test "pushing is opt-in and transfers momentum without stepping" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let cube = w.add(Description {
+            motion: .Dynamic, position: Vector { x: 2.0 }
+            shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } }
+        }).get()?
+        let shape = Capsule { radius: 0.4, half_segment: 0.6 }
+        let travel = Vector { x: 1.5 }
+        let preview = w.move_capsule(shape, Vector {}, travel, 0.1).get()?
+        assert preview.contacts[0].body == cube && w.velocity(cube).get()?.x == 0.0
+        let push = w.push_capsule(shape, Vector {}, travel, 0.1, 5.0).get()?
+        assert push.contacts[0].body == cube && w.velocity(cube).get()?.x > 0.1
+        assert w.position(cube).get()?.x == 2.0
+        assert w.step(0.1, 6) && w.position(cube).get()?.x > 2.01
+        assert w.close()
+    }
+}
