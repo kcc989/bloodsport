@@ -11,7 +11,6 @@ const log = memory+16, scratch = log+8208, out = scratch+8224;
 const bytes = (p,len) => new Uint8Array(api.memory.buffer,p,len);
 const read = (p,n,checked) => api.pulse_score(memory,2,p,n,checked,out,3)===1
   ? [...new Uint32Array(api.memory.buffer,out,3)] : null;
-const clock = () => BigInt(Math.round(performance.now()*1e6));
 const lifetime = new AbortController();
 let host, frame, used, key, letter, active=false, origin=0n, full=false, totals=[0,0,0];
 
@@ -28,7 +27,7 @@ function receive({kind,a,t_ns}) {
 }
 
 function render() {
-  const tick = active ? api.pulse_beat(memory,2,origin,clock()) : 0n;
+  const tick = active ? api.pulse_beat(memory,2,origin,host.nowNs()) : 0n;
   live.textContent = letter+" · "+(full?"Full":active?"Live":"Paused")+" · "+
     totals[0]+"/"+totals[1]+" · Beat "+tick;
   ctx.clearRect(0,0,canvas.width,canvas.height);

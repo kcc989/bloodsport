@@ -47,6 +47,16 @@ priv fn run(config:[u8],file:[u8],schedule:fn(u64)->u64) -> Report fails { Error
 pub fn main() needs { std.sys.Env,std.sys.Stdio } fails { std.sys.IoError,Error } {
     let args = std.os.args_bytes()
     if args.len()!=2 || pulse.key(args[0].view_of())<0 { fail Error.Usage }
+    let defer_steps = std.bytes.eq(args[1].view_of(),b"defer")
+    if defer_steps || std.bytes.eq(args[1].view_of(),b"skip") {
+        if !std.bytes.eq(args[0].view_of(),b"K4") { fail Error.Usage }
+        let trace = std.sys.Stdio.read_all_bytes(14337)?
+        let report = [0u8;12368]
+        let n = pulse.timing(trace.view_of(),if defer_steps { 1 } else { 0 },mut report)
+        if n==0 { fail Error.InvalidSchedule }
+        std.sys.Stdio.write_out(report[0..n.to_u64()])?
+        return
+    }
     let batched = std.bytes.eq(args[1].view_of(),b"10ms")
     if !batched && !std.bytes.eq(args[1].view_of(),b"exact") { fail Error.Usage }
     let file = std.sys.Stdio.read_all_bytes(8221)?

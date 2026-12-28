@@ -1,0 +1,52 @@
+namespace pulse_native
+
+priv fn mark(mut trace:[u8],mut used:u64,t:u64,tag:u32,a:i32,b:i32,observed:u64) -> bool {
+    if used+28>trace.len() { return false }
+    std.bytes.store_u64_le_slice(mut trace,used,t)
+    std.bytes.store_u32_le_slice(mut trace,used+8,tag)
+    std.bytes.store_u32_le_slice(mut trace,used+12,a.to_u32())
+    std.bytes.store_u32_le_slice(mut trace,used+16,b.to_u32())
+    std.bytes.store_u64_le_slice(mut trace,used+20,observed)
+    used+=28
+    true
+}
+
+/// Test-only presentation loop. Store observations for deterministic replay.
+priv fn capture(handle:platform_native.Handle,mut trace:[u8]) -> u64
+    needs {platform_native.Host,std.sys.Clock} {
+    let used = 0u64
+    let frames = 0u64
+    let waits = [7000000u64,28000000u64,13000000u64]
+    let active = false
+    let stalled = false
+    while true {
+        while platform_native.poll(handle) is .Some(e) {
+            if e.kind is .Close || (e.kind is .Down && e.a==41) { return used }
+            if e.kind is .Focus || e.kind is .Blur { active = e.kind is .Focus }
+            else if !(e.kind is .Resize) && (!active || e.a!=14 ||
+                !(e.kind is .Down || e.kind is .Up)) { continue }
+            if !mark(mut trace,mut used,e.t_ns,input.tag(e.kind),e.a,e.b,platform_native.Host.now_ns()) { return 0 }
+            if !stalled && e.kind is .Down {
+                stalled = true
+                std.sys.Clock.sleep(std.time.nanos(120000000u64))
+            }
+        }
+        let now = platform_native.Host.now_ns()
+        if !mark(mut trace,mut used,now,0,0,0,now) { return 0 }
+        let state = if active { "Live" } else { "Paused" }
+        if !platform_native.set_title(handle,"Pulse · Timing $state $frames") { return 0 }
+        std.sys.Clock.sleep(std.time.nanos(waits[frames%3]))
+        frames+=1
+    }
+    0
+}
+
+priv fn timing() needs {std.sys.Clock,std.sys.Stdio,platform_native.Host} fails {Error,std.sys.IoError} {
+    let trace = [0u8;14336]
+    let .Some(handle) = platform_native.create(platform.WindowConfig {width:560,height:220})
+        else { fail Error.Window }
+    let n = capture(handle,mut trace)
+    platform_native.close(move handle)
+    if n==0 { fail Error.InvalidSession }
+    std.sys.Stdio.write_out(trace[0..n])?
+}

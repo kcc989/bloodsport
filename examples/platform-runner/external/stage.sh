@@ -18,6 +18,6 @@ Workspace {
 WORKSPACE
     exit 0
 fi
-cp -R "$here"/{workspace.blood,native,bridge,public,check.py} "$dest/"
+cp -R "$here"/{workspace.blood,native,bridge,public,check.py,timing.py} "$dest/"
 cp -R "$root"/backends/platform-native "$dest/sdk/"
 cp "$root"/backends/platform-web/host.js "$dest/public/"

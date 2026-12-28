@@ -25,6 +25,27 @@ Track delivery delay with `observe_delay` and frame intervals with
 through the frame clock to exclude suspended intervals. See the
 [runner](../../examples/platform-runner/README.md) for independent loops.
 
+## Bound fixed updates
+
+Choose a separate `pacer(epoch_ns,hz)` for simulation and call
+`plan_catchup(mut timer,now_ns,budget,policy)` at each presentation.
+Use a positive budget and 1–1,000 Hz. An invalid rate, zero budget or
+backward observation returns None and leaves the timer untouched.
+
+`.Skip` matches `plan_steps` and reports the oldest excess deadlines as
+skipped. `.Defer` returns the earliest due deadlines and retains the
+remaining count in `deferred`. It returns zero wait while behind. Repeated
+calls at the same timestamp continue where the prior batch ended. Calling
+`pace` on that timer consumes outstanding work. Do not use phase for
+interpolation until deferred reaches zero. Sustained overload can grow
+the backlog, so choose when to skip or reset explicitly.
+
+Use `step_ns(batch,i)` as the inclusive input cutoff. SDL event stamps
+pair with `platform_native.Host.now_ns()`. Web event stamps pair with
+`nowNs()` on the attachment. An rAF timestamp may precede input delivered
+before the callback. Use one consistent time domain. See [Pulse timing
+and replay](../../examples/platform-runner/external/README.md#fixed-simulation-under-variable-presentation).
+
 ## Request services explicitly
 
 Check `support` for host features and handle each operation's result.

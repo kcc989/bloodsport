@@ -160,3 +160,67 @@ refer to the Bloodsport checkout. Add only the adapters your host needs.
 
 These integration notes describe optional paths. The Pulse test exercises
 neither GPU presentation nor audio output.
+
+## Fixed simulation under variable presentation
+
+Run `./run.sh check` in the staged workspace. The headless installation
+compares Blood with an integer deadline calculation. The full installation
+adds Linux SDL/X11, Chromium and WASM. Normal recording stays independent
+of the optional simulation probe.
+
+[The timing model](model/timing.blood) consumes host observations using
+one 60 Hz pacer and a 64-event FIFO, with three updates allowed per frame.
+It calls `platform.plan_catchup` once per observation. Within each batch,
+`step_ns` supplies the inclusive cutoff for `input.pop_due`. A late event
+can only affect an update after the host has delivered it. Ties retain
+insertion order. Overflow or an undrained final input fails the probe
+without publishing a partial CLI report.
+
+- Skip retains the latest deadlines. Overdue keys go to the first retained
+  update. Defer retains the earliest deadlines and keeps outstanding work
+  for later frames. A zero wait does not require an immediate loop. This
+  app waits for the next presentation callback.
+- Resize is independent of the simulation clock. Blur drains queued input
+  through the blur timestamp, releases held keys and suspends simulation.
+  The next focus starts a fresh epoch without paused time or prior debt.
+- The app ignores rejected backward frame observations and fails on
+  regressing input. For a deliberate clock reset, settle the previous
+  FIFO and start both a new pacer and a new queue. Do not compare input
+  timestamps from one epoch against deadlines from another.
+
+The [headless fixture](cli/timing_test.py) includes a 250 ms observation,
+a backward frame, a resize, tied transitions and a pause spanning several
+seconds. Eleven periods exceed one frame's budget. The modes place the
+same key at 216,666,667 ns and 33,333,334 ns respectively. The integer
+oracle compares every delivered key, cutoff, age and summary field.
+
+### Live host observations
+
+The [native probe](native/timing.blood) varies its requested waits among
+7, 28 and 13 ms. Chromium uses requestAnimationFrame. Each intentionally
+stalls for 120 ms on the first K down. XTest changes focus and resizes
+the window. Playwright drives the browser keyboard and canvas focus.
+The test resizes the canvas and simulates visibility events. Both
+observation streams run through both native Blood and Chromium WASM.
+These are recorded frame times replayed through the scheduler. They do
+not measure GPU presentation or physical key latency.
+
+One Linux cloud worker run observed the following. Age is measured from
+the event stamp to the frame handling it, or to blur dispatch if drained
+there. SDL stamps use whole milliseconds. Browser stamps begin at host
+dispatch. Each row includes two presses and two releases. SDL also sent
+an Up at focus loss, while Chromium released the button through blur.
+
+| Trace | Mode | Max frame gap ms | Steps | Skipped | Peak deferred | Max steps/frame | Key ages ms in order |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| X11 | Skip | 149 | 23 | 6 | 0 | 3 | 120, 0, 13, 13 |
+| X11 | Defer | 149 | 29 | 0 | 6 | 3 | 120, 0, 13, 13 |
+| Chromium | Skip | 127.3 | 28 | 4 | 0 | 3 | 121.3, 6.3, 1.3 |
+| Chromium | Defer | 127.3 | 32 | 0 | 4 | 3 | 121.3, 6.3, 1.3 |
+
+For manual Linux tracing, run `./run.sh timing > frames.bin`, focus
+the window, press K, wait for release processing and press Escape within
+512 observations. Run `./run.sh headless K4 defer < frames.bin > report.bin`
+or substitute skip. These are private binary test streams. The normal
+checked recording format is unchanged. See [the oracle](cli/timing_test.py)
+for the little-endian layouts.

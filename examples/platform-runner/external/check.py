@@ -13,6 +13,7 @@ import time
 import zlib
 
 from playwright.sync_api import sync_playwright
+from timing import verify_timing
 
 
 if not os.getenv("DISPLAY") or os.getenv("PULSE_DISPLAY") != os.environ["DISPLAY"]:
@@ -27,12 +28,13 @@ def validate(data):
     assert [row[4] for row in rows if row[3] == 1] == [14, 14]
 
 
-def record(path):
+def record(path, timing=False):
     x, xt = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
     x.XOpenDisplay.restype = c.c_void_p
     display = c.c_void_p(x.XOpenDisplay(None))
     assert display
-    app = sp.Popen(["./pulse-app","record","pulse.cfg",str(path.resolve())],
+    command = ["./pulse-app","timing"] if timing else ["./pulse-app","record","pulse.cfg",str(path.resolve())]
+    app = sp.Popen(command,
                    env={**os.environ,"SDL_VIDEODRIVER":"x11"}, stdout=sp.PIPE, stderr=sp.PIPE)
 
     def wait(pattern):
@@ -57,6 +59,26 @@ def record(path):
         x.XSync(display,0)
 
     try:
+        if timing:
+            window = wait("Timing")
+            focus(window)
+            wait("Timing Live")
+            x.XResizeWindow(display,window,612,242)
+            x.XSync(display,0)
+            key(ord("k"),(1,))
+            time.sleep(.32)
+            focus(1)
+            wait("Timing Paused")
+            key(ord("k"),(0,))
+            time.sleep(.25)
+            focus(window)
+            wait("Timing Live")
+            key(ord("k"))
+            time.sleep(.15)
+            key(0xff1b)
+            stdout,stderr = app.communicate(timeout=5)
+            assert app.returncode==0 and stdout,stderr
+            return list(struct.iter_unpack("<QiiiQ",stdout))
         window = wait("(?:Paused|Live)")
         focus(window)
         wait("Live · 0/0 · Beat [1-9]")
@@ -101,6 +123,7 @@ def replay(path, valid=True):
 with tempfile.TemporaryDirectory(dir=".") as tmp:
     folder = Path(tmp).resolve().relative_to(Path.cwd())
     native, web = folder/"native.bsic", folder/"web.bsic"
+    trace=record(native,timing=True)
     record(native)
     replay(native)
     malformed = folder/"invalid.bsic"
@@ -167,6 +190,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         page.wait_for_function("!document.querySelector('#download').disabled")
         assert page.is_disabled("#save")
         page.click("#stop")
+        verify_timing(page,trace)
         assert not errors,errors
         browser.close()
         server.shutdown()

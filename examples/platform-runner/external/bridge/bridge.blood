@@ -21,3 +21,6 @@ pub fn web_score(config:[u8],data:[u8],checked:i32,mut output:[u32]) -> i32 {
 
 @export("pulse_finish")
 pub fn web_finish(mut snapshot:[u8],used:u32) -> u32 { pulse.finish(mut snapshot,used) }
+
+@export("pulse_timing")
+pub fn timing(data:[u8],mode:i32,mut dst:[u8]) -> u32 { pulse.timing(data,mode,mut dst) }
