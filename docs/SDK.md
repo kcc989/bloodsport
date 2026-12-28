@@ -1,7 +1,8 @@
 # Use Bloodsport from another workspace
 
 For an editable project, use the [quickstart](QUICKSTART.md). It includes
-a minimal native app, a replay debugging exercise and two graphics builds.
+a minimal native app, replay debugging, [streaming](QUICKSTART.md#stream-a-route)
+and two graphics builds.
 
 Start with Linux x86-64 and [bootstrap Blood](../README.md). For a
 source-only install, run the following in a fresh checkout. No GPU, SDL,

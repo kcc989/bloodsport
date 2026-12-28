@@ -1,0 +1,5 @@
+Package {
+    name:"causeway"
+    deps:[Dep {name:"assets"}, Dep {name:"physics",allow_ffi:true}, Dep {name:"bloodsport.nav",allow_ffi:true}]
+    ffi:Ffi {symbols:["crossing"]}
+}
