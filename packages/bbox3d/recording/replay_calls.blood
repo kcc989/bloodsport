@@ -128,6 +128,7 @@ priv fn replay_call(mut w: World, mut shapes: GeometryTable, op: u8, mut r: Byte
         OP_BODY_SET_SLEEP_THRESHOLD => w.set_sleep_threshold(next_body_id(mut r, world)?, next_f32(mut r)?)?,
         OP_BODY_DISABLE => w.disable_body(next_body_id(mut r, world)?)?,
         OP_BODY_ENABLE => w.enable_body(next_body_id(mut r, world)?)?,
+        OP_BODY_SET_LOCKS => w.set_lock_bits(next_body_id(mut r, world)?, r.u32()?)?,
         OP_BODY_SET_FIXED_ROTATION => w.set_fixed_rotation(next_body_id(mut r, world)?, next_bool(mut r)?)?,
         OP_BODY_SET_BULLET => w.set_bullet(next_body_id(mut r, world)?, next_bool(mut r)?)?,
         OP_BODY_ENABLE_CONTACT_RECYCLING => w.enable_contact_recycling(next_body_id(mut r, world)?, next_bool(mut r)?)?,

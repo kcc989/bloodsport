@@ -119,7 +119,7 @@ pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifo
             c.inv_i_b = sims[index_b.to_u64()].inv_inertia_world
             sim_flags = sim_flags | sims[index_b.to_u64()].flags
         }
-        c.rolling_mass = c.inv_i_a.add(c.inv_i_b).invert()
+        c.rolling_mass = c.inv_i_a.add(c.inv_i_b).invert_free()
         let floor = if sim_flags & BODY_HAD_TIME_OF_IMPACT != 0 { TOI_RIGID_SEPARATION } else { -std.f32.MAX }
 
         let bounces = surface.restitution > 0.0

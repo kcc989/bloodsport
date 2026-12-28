@@ -140,7 +140,7 @@ pub fn MotorSolver.new(base: JointBase, joint: MotorJoint, step: JointStep) -> M
     if !(warm && !base.fixed_rotation && has_angular_spring(j)) { j.angular_spring_impulse = Vec3.ZERO }
     if !(warm && !base.fixed_rotation && j.max_velocity_torque > 0.0) { j.angular_velocity_impulse = Vec3.ZERO }
     MotorSolver {
-        base: base, j: j, angular_mass: base.inv_i_a.add(base.inv_i_b).invert(),
+        base: base, j: j, angular_mass: base.inv_i_a.add(base.inv_i_b).invert_free(),
         linear_spring: Softness.new(j.linear_hertz, j.linear_damping_ratio, step.h),
         angular_spring: Softness.new(j.angular_hertz, j.angular_damping_ratio, step.h),
     }

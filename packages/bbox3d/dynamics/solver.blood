@@ -127,7 +127,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
     if w.step.blocks.in_use { leave_threads(mut w) }
     lay_out_colors(mut w)
     prepare_joints(mut w, joint_step)
-    prepare_bodies(mut w.step.solver_bodies, mut w.step.motions, mut w.step.gyroscopes, w.sets[awake].sims, w.gravity, t.h)
+    prepare_bodies(mut w.step.solver_bodies, mut w.step.motions, mut w.step.gyroscopes, mut w.step.held, w.sets[awake].sims, w.gravity, t.h)
     let any_restitution = prepare_colors(mut w, warm)
     if prepare_overflow(mut w.step.overflow, mut w.step.overflow_manifolds, w.graph.colors[overflow].others, w.contact_surfaces, mut w.contact_sims, mut w.manifolds,
         w.sets[awake].sims, w.sets[fixed].sims, w.sets[awake].states, k, warm) { any_restitution = true }
@@ -165,6 +165,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
         }
 
         hooks.phase(.IntegratePositions)
+        hold_bodies(mut w.sets[awake].states[..], [], w.step.held)
         integrate_positions(mut w.sets[awake].states[..], t.h, w.max_linear_speed, t.inv_dt)
 
         hooks.phase(.Relax)
@@ -192,6 +193,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
         }
     }
 
+    hold_bodies(mut w.sets[awake].states[..], [], w.step.held)
     hooks.phase(.StoreImpulses)
     store_joints(mut w.joints, w.step.joints)
     w.step.hits.reset(w.contact_ids.capacity().to_u64())

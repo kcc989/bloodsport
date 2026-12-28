@@ -72,7 +72,7 @@ pub fn WeldSolver.new(base: JointBase, joint: WeldJoint, step: JointStep) -> Wel
     if !step.warm_starting { j.linear_impulse = Vec3.ZERO }
     if !step.warm_starting || base.fixed_rotation { j.angular_impulse = Vec3.ZERO }
     WeldSolver {
-        base: base, j: j, angular_mass: base.inv_i_a.add(base.inv_i_b).invert(),
+        base: base, j: j, angular_mass: base.inv_i_a.add(base.inv_i_b).invert_free(),
         linear_spring: if j.linear_hertz == 0.0 { base.softness } else { Softness.new(j.linear_hertz, j.linear_damping_ratio, step.h) },
         angular_spring: if j.angular_hertz == 0.0 { base.softness } else { Softness.new(j.angular_hertz, j.angular_damping_ratio, step.h) },
     }

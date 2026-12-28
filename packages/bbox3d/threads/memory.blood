@@ -10,7 +10,7 @@ pub fn SolverBlocks.byte_count(b: SolverBlocks) -> u64 {
         let block = j.view()
         n += std.mem.size_of<JointBlock>() + block.joints.byte_count() + bytes_of(block.loud)
     }
-    for c in b.bodies { n += bytes_of(c.motions) + bytes_of(c.gyroscopes) }
+    for c in b.bodies { n += bytes_of(c.motions) + bytes_of(c.gyroscopes) + bytes_of(c.held) }
     for places in b.contact_places { n += bytes_of(places) }
     for places in b.run_places { n += bytes_of(places) }
     n

@@ -95,6 +95,7 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
     let id = w.body_ids.alloc()
     let flags: u32 = 0
     if def.fixed_rotation { flags = flags | BODY_FIXED_ROTATION }
+    flags = flags | def.locks.bits()
     if def.is_bullet { flags = flags | BODY_IS_BULLET }
     if def.allow_fast_rotation { flags = flags | BODY_ALLOW_FAST_ROTATION }
     if def.body_type == .Dynamic { flags = flags | BODY_DYNAMIC }
@@ -108,7 +109,7 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
         flags: flags, body: id,
     })
     if set_index == AWAKE_SET {
-        w.sets[set].states.push(BodyState.new(def.linear_velocity, if def.fixed_rotation { Vec3.ZERO } else { def.angular_velocity }, flags))
+        w.sets[set].states.push(BodyState.new(free_velocity(flags, def.linear_velocity), free_turn(flags, def.angular_velocity), flags))
     }
 
     let at = id.to_u64()
@@ -127,6 +128,8 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
         push_body_def(mut out, def)
         out.push_u64_le(made.to_u64())
     })
+    // A definition has no place for them in a recording.
+    if def.locks.bits() != 0 { w.note(OP_BODY_SET_LOCKS, made.to_u64(), { mut out => out.push_u32_le(def.locks.bits()) }) }
     made
 }
 

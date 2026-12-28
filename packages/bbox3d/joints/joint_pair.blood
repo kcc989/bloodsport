@@ -43,7 +43,7 @@ pub fn JointBase.new(id: i32, sim: JointSim, body_a: Body, body_b: Body, sim_a: 
         frame_a: world_frame(sim_a, sim.local_frame_a), frame_b: world_frame(sim_b, sim.local_frame_b),
         delta_center: sim_b.center.sub(sim_a.center),
         softness: Softness.new(hertz, sim.constraint_damping_ratio, step.h),
-        fixed_rotation: sim_a.inv_inertia_world.add(sim_b.inv_inertia_world).det() < TINY,
+        fixed_rotation: sim_a.inv_inertia_world.add(sim_b.inv_inertia_world).is_fixed(),
         joint: id, slot: sim.slot,
     }
 }

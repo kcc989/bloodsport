@@ -213,7 +213,7 @@ pub fn SphericalSolver.new(base: JointBase, sim: JointSim, joint: SphericalJoint
         j.upper_twist_impulse = 0.0
     }
     SphericalSolver {
-        base: base, j: j, rotation_mass: if base.fixed_rotation { Matrix3.ZERO } else { inv_inertia.invert() },
+        base: base, j: j, rotation_mass: if base.fixed_rotation { Matrix3.ZERO } else { inv_inertia.invert_free() },
         swing_mass: swing_mass, twist_mass: twist_mass, spring: Softness.new(j.hertz, j.damping_ratio, step.h),
     }
 }

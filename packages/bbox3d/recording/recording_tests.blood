@@ -323,3 +323,23 @@ test "a body that is put to sleep before the first step of a recording sleeps" {
     let .Some(data) = w.stop_recording() else { return assert(false) }
     assert(is_good(data)?)
 }
+
+test "locks are in a recording, also those that a body is made with" {
+    let w = World.new(WorldDef {})?
+    w.start_recording()
+    let _ = w.create_hull(w.create_body(BodyDef {})?, ShapeDef {}, Hull.from_box(50.0, 1.0, 50.0))?
+    let ids: Vec<BodyId> = []
+    for i in 0..2 {
+        let id = w.create_body(BodyDef {
+            body_type: .Dynamic, position: Pos.new(0.2 * i.to_f32(), 3.0 + 1.2 * i.to_f32(), 0.0), linear_velocity: Vec3.new(1.0, 0.0, 1.0),
+            locks: Locks { linear_z: true, angular_x: i == 0 },
+        })?
+        let _ = w.create_hull(id, ShapeDef {}, Hull.from_box(0.5, 0.5, 0.5))?
+        ids.push(id)
+    }
+    run_steps(mut w, 30)?
+    w.set_locks(ids[1], Locks { linear_x: true, angular_y: true })?
+    run_steps(mut w, 30)?
+    let .Some(data) = w.stop_recording() else { return assert(false) }
+    assert is_good(data)?
+}

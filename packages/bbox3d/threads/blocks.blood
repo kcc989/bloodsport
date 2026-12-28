@@ -67,6 +67,7 @@ pub struct BodyBlock {
     start: u64 = 0, end: u64 = 0
     motions: Vec<BodyMotion> = []
     gyroscopes: Vec<WideGyroscope> = []
+    held: Vec<HeldBody> = []
 }
 
 /// The contacts and joints that found no color, which one thread solves in order, before the first color.

@@ -217,7 +217,7 @@ pub fn JointGroup.new(w: World, ids: [i32; 8], step: JointStep) -> (JointGroup, 
         first_arm_a: a.frame_p, first_arm_b: b.frame_p, delta_center: b.center.sub(a.center), joints: ids, slots: slots,
     }
     g.look(still_x8(), still_x8())
-    (g, JointFrames { q_a: a.frame_q, q_b: b.frame_q, can_turn: !(a.inv_inertia.add(b.inv_inertia).det() < splat_x8(TINY)) })
+    (g, JointFrames { q_a: a.frame_q, q_b: b.frame_q, can_turn: !a.inv_inertia.add(b.inv_inertia).is_fixed() })
 }
 
 /// As `JointBase.stiffen`, once the impulses are read.

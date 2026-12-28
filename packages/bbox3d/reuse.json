@@ -16,7 +16,8 @@
     "A tree walk for rays that skips boxes behind the nearest hit",
     "World.cast_ray_first, with hits from inside a shape and from behind a triangle",
     "Ball joints and hinges are stiffer while they carry little, and all joints are solved twice in a substep",
-    "Capsules whose middle lines cross exactly have a contact, so limbs do not stay stuck in each other"
+    "Capsules whose middle lines cross exactly have a contact, so limbs do not stay stuck in each other",
+    "Locks: a body can be kept from moving along, or turning about, any axes of the world"
   ],
   "tests": "blood test packages/bbox3d"
 }

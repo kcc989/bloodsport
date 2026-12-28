@@ -24,7 +24,7 @@ pub fn update_isotropic_inertia(mut w: World, body: i32) {
     let deviation = dx * dx + dy * dy + dz * dz + 2.0 * off_diagonal
     let tolerance = w.isotropic_inertia_tolerance
     let flags = w.bodies[at].flags
-    let differs = flags & BODY_FIXED_ROTATION == 0 && 2.0 * deviation > 3.0 * tolerance * tolerance * mean * mean
+    let differs = flags & (BODY_FIXED_ROTATION | BODY_ANGULAR_LOCKS) == 0 && 2.0 * deviation > 3.0 * tolerance * tolerance * mean * mean
     w.bodies[at].flags = if differs { flags | BODY_GYROSCOPIC_TORQUE } else { flags & ~BODY_GYROSCOPIC_TORQUE }
     sync_body_flags(mut w, body)
 }
@@ -34,7 +34,7 @@ pub fn update_inverse_inertia(mut sim: BodySim) {
         // It is symmetric, so its transpose will do.
         sim.inv_inertia_local = sim.inertia.invert_transposed()
         let rotation = Matrix3.from_quat(sim.transform.q)
-        sim.inv_inertia_world = rotation.mul(sim.inv_inertia_local).mul(rotation.transpose())
+        sim.inv_inertia_world = free_inertia(sim.flags, rotation.mul(sim.inv_inertia_local).mul(rotation.transpose()))
     } else {
         sim.inv_inertia_local = Matrix3.ZERO
         sim.inv_inertia_world = Matrix3.ZERO
@@ -115,8 +115,8 @@ pub fn update_body_mass(mut w: World, body: i32) {
         w.step.masses.push(m)
     }
     if mass > 0.0 {
-        w.sets[set].sims[i].inv_mass = 1.0 / mass
-        center = center.scale(w.sets[set].sims[i].inv_mass)
+        w.sets[set].sims[i].inv_mass = free_inverse_mass(b.flags, mass)
+        center = center.scale(1.0 / mass)
     }
     w.bodies[at].mass = mass
 
@@ -145,7 +145,7 @@ pub fn World.set_mass_data(mut w: World, id: BodyId, data: MassData) fails { Wor
     w.bodies[at].mass = data.mass
     let set = w.bodies[at].set_index.to_u64()
     let i = w.bodies[at].local_index.to_u64()
-    w.sets[set].sims[i].inv_mass = if data.mass > 0.0 { 1.0 / data.mass } else { 0.0 }
+    w.sets[set].sims[i].inv_mass = free_inverse_mass(w.bodies[at].flags, data.mass)
     w.sets[set].sims[i].inertia = data.inertia
     move_center(mut w, body, data.center)
     update_inverse_inertia(mut w.sets[set].sims[i])

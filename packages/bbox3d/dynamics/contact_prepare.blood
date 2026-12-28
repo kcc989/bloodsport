@@ -303,7 +303,7 @@ priv fn prepare_manifold_x8(mut c: WideContact, mut rest: WideRest, sides: WideS
     let point_counts = std.simd.i32x8.from_array(rest.point_counts)
     rest.rolling_mask = (rest.rolling_resistance > zero) & (std.simd.i32x8.from_array(rest.manifolds) != std.simd.i32x8.splat(NONE))
     rest.rolling_impulse = keep3_x8(rest.rolling_impulse.scale(warm), rest.rolling_mask)
-    rest.rolling_mass = if c.rolls { i_ab.invert() } else { SymMatrix3x8.zero() }
+    rest.rolling_mass = if c.rolls { i_ab.invert_free() } else { SymMatrix3x8.zero() }
 
     let dc = turn_b.center.sub(turn_a.center)
     let recycled = lanes_of(rest.recycled_lanes)
