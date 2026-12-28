@@ -12,6 +12,8 @@ pub(super) struct Transition {
     first: u32,
     second: u32,
     flags: u32,
+    left: u64,
+    right: u64,
 }
 
 impl EventHandler for Events {
@@ -49,6 +51,16 @@ impl Events {
             let b = key(event.collider2());
             s.transitions.push(Transition {
                 substep,
+                left: super::colliders::token(if a < b {
+                    event.collider1()
+                } else {
+                    event.collider2()
+                }),
+                right: super::colliders::token(if a < b {
+                    event.collider2()
+                } else {
+                    event.collider1()
+                }),
                 first: a.min(b),
                 second: a.max(b),
                 flags: u32::from(event.started())
@@ -57,7 +69,7 @@ impl Events {
             });
         }
         // Stable sorting retains Rapier's ordering for repeated transitions of one pair.
-        s.transitions[start..].sort_by_key(|t| (t.first, t.second));
+        s.transitions[start..].sort_by_key(|t| (t.first, t.second, t.left, t.right));
     }
 }
 
@@ -144,6 +156,7 @@ pub extern "C" fn bsp_detach(w: u32, key: u32) -> u32 {
 }
 
 pub(super) struct Sweep {
+    token: u64,
     body: u32,
     distance: f32,
     normal: Vector<Real>,
@@ -227,11 +240,18 @@ pub extern "C" fn bsp_query_shape(
         }
         let pos = Isometry::translation(x, y, z);
         let ball = Ball::new(radius);
+        let hull;
         let cuboid;
         let capsule;
         let valid = |v| (0.001..=10000.).contains(&v);
         let shape: &dyn Shape = match kind {
             0 => &ball,
+            3 => {
+                hull = std::mem::take(&mut s.geometry)
+                    .build(3, 1, 0., 0., 0., 0, 0)?
+                    .build();
+                hull.shape()
+            }
             1 if valid(b) && valid(c) => {
                 cuboid = Cuboid::new(vector![radius, b, c]);
                 &cuboid
@@ -261,7 +281,7 @@ pub extern "C" fn bsp_query_shape(
         }
         // The swept shape is contained in the hull of the two endpoint AABBs.
         // Inflate a little to retain tangencies at large world coordinates.
-        let start = point![x, y, z];
+        let start = pos * shape.compute_local_aabb().center();
         let end = if overlap == 0 { start + delta } else { start };
         let epsilon = 8. * f32::EPSILON * (1. + start.coords.amax() + delta.amax() + half.amax());
         let pad = half + Vector::repeat(epsilon);
@@ -273,7 +293,7 @@ pub extern "C" fn bsp_query_shape(
         #[cfg(not(test))]
         let scan = false;
         if scan {
-            candidates.extend(s.ids.values().map(|pair| pair.1));
+            candidates.extend(s.shapes.iter().map(|(h, _)| h));
         } else {
             s.query.colliders_with_aabb_intersecting_aabb(&bounds, |h| {
                 candidates.push(*h);
@@ -292,6 +312,7 @@ pub extern "C" fn bsp_query_shape(
             if overlap != 0 {
                 match intersection_test(&pos, shape, co.position(), co.shape()) {
                     Ok(true) => s.hits.push(Sweep {
+                        token: super::colliders::token(h),
                         body,
                         distance: 0.,
                         normal: Vector::zeros(),
@@ -310,6 +331,7 @@ pub extern "C" fn bsp_query_shape(
                     ShapeCastOptions::with_max_time_of_impact(1.),
                 ) {
                     Ok(Some(hit)) => s.hits.push(Sweep {
+                        token: super::colliders::token(h),
                         body,
                         distance: hit.time_of_impact * length,
                         normal: co.position().rotation * hit.normal1.into_inner(),
@@ -319,8 +341,12 @@ pub extern "C" fn bsp_query_shape(
                 }
             }
         }
-        s.hits
-            .sort_by(|a, b| a.distance.total_cmp(&b.distance).then(a.body.cmp(&b.body)));
+        s.hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.body.cmp(&b.body))
+                .then(a.token.cmp(&b.token))
+        });
         Some(i32::try_from(s.hits.len()).ok())
     })
     .unwrap_or(-1)
@@ -514,4 +540,17 @@ mod tests {
         println!("1025 bodies, 1 cold step, 1024 contact starts in {ns} ns");
         assert_eq!(bsp_close(w), 1);
     }
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_result_token(w: u32, index: u32, field: u32) -> u64 {
+    with(w, |s| {
+        Some(match field {
+            0 => s.ray_token,
+            1 => s.hits.get(index as usize)?.token,
+            2 => s.transitions.get(index as usize)?.left,
+            3 => s.transitions.get(index as usize)?.right,
+            _ => return None,
+        })
+    })
 }

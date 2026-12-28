@@ -2,6 +2,7 @@
 use rapier3d::prelude::*;
 mod capsule;
 mod checkpoint;
+mod colliders;
 mod debug;
 mod geometry;
 mod interaction;
@@ -37,6 +38,10 @@ struct World {
     transitions: Vec<Transition>,
     #[serde(skip)]
     hits: Vec<Sweep>,
+    #[serde(skip)]
+    contacts: Vec<colliders::PointSample>,
+    #[serde(skip)]
+    ray_token: u64,
     #[serde(skip)]
     lines: Vec<debug::Line>,
     #[serde(skip)]
@@ -194,9 +199,11 @@ pub extern "C" fn bsp_insert(
 #[no_mangle]
 pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
     with(w, |s| {
-        let (h, collider) = s.ids.remove(&key)?;
+        let (h, _) = s.ids.remove(&key)?;
         // Rapier reports stopped pairs on the following simulation step.
-        s.removed.insert(collider.into_raw_parts(), key);
+        for collider in s.bodies[h].colliders() {
+            s.removed.insert(collider.into_raw_parts(), key);
+        }
         s.bodies.remove(
             h,
             &mut s.islands,
@@ -251,16 +258,20 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn bsp_pair(w: u32, a: u32, b: u32) -> u32 {
     with(w, |s| {
-        let left = s.ids.get(&a)?.1;
-        let right = s.ids.get(&b)?.1;
-        if s.narrow.intersection_pair(left, right) == Some(true) {
-            return Some(3);
+        let mut sensor = false;
+        for &left in s.bodies[s.ids.get(&a)?.0].colliders() {
+            for &right in s.bodies[s.ids.get(&b)?.0].colliders() {
+                if s.narrow
+                    .contact_pair(left, right)
+                    .is_some_and(|p| p.has_any_active_contact)
+                {
+                    return Some(2);
+                }
+                sensor |= s.narrow.intersection_pair(left, right) == Some(true);
+            }
         }
-        if s.narrow
-            .contact_pair(left, right)
-            .is_some_and(|p| p.has_any_active_contact)
-        {
-            return Some(2);
+        if sensor {
+            return Some(3);
         }
         Some(1)
     })
@@ -357,6 +368,7 @@ pub extern "C" fn bsp_filtered_ray(
         let (h, hit) = s
             .query
             .cast_ray_and_get_normal(&s.bodies, &s.shapes, &ray, max, true, filter)?;
+        s.ray_token = colliders::token(h);
         s.normal = hit.normal;
         let t = hit.time_of_impact;
         Some(((s.shapes[h].user_data as u64) << 32) | u64::from(t.to_bits()))

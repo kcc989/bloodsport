@@ -1,6 +1,12 @@
 namespace physics
 
 pub extern service Solver {
+    fn child(w: u32, key: u32, shape: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, a: f32, b: f32, c: f32, sensor: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed: u32) -> u64 = "bsp_child"
+    fn collider_at(w: u32, key: u32, index: u32) -> u64 = "bsp_collider_at"
+    fn remove_child(w: u32, key: u32, token: u64) -> u32 = "bsp_remove_child"
+    fn contacts(w: u32, a: u32, left: u64, b: u32, right: u64) -> i32 = "bsp_contacts"
+    fn contact(w: u32, index: u32, field: u32) -> u32 = "bsp_contact"
+    fn token(w: u32, index: u32, field: u32) -> u64 = "bsp_result_token"
     fn part(w: u32, kind: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, qx: f32, qy: f32, qz: f32, qw: f32) -> u32 = "bsp_part"
     fn configure(w: u32, iterations: u32, pgs: u32, stabilize: u32, friction: u32, ccd: u32) -> u32 = "bsp_configure"
     fn setting(w: u32, index: u32) -> u32 = "bsp_setting"
@@ -10,7 +16,7 @@ pub extern service Solver {
     fn coordinate(w: u32, joint: u32) -> f32 = "bsp_coordinate"
     fn lines(w: u32, mask: u32, limit: u32) -> u32 = "bsp_lines"
     fn line(w: u32, i: u32, field: u32) -> u32 = "bsp_line"
-    fn bounds(w: u32, body: u32, field: u32) -> u32 = "bsp_bounds"
+    fn bounds(w: u32, body: u32, token: u64, field: u32) -> u32 = "bsp_shape_bounds"
     fn encode(w: u32) -> u32 = "bsp_encode"
     fn read_word(i: u32) -> u32 = "bsp_read_word"
     fn begin_bytes(n: u32) -> u32 = "bsp_begin_bytes"
@@ -100,6 +106,7 @@ priv fn excluded(f: Filter) -> u32 {
 }
 
 pub struct Hit {
+    pub collider: Collider
     pub normal: Vector = Vector {}
     pub body: Body
     pub distance: f32
@@ -175,7 +182,8 @@ pub fn World.filtered_ray(w: World, origin: Vector, direction: Vector, limit: f3
     let bits = Solver.ray(w.id, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit, filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
     if bits == 0 { return .None }
     let normal = Vector { x: Solver.normal(w.id, 0), y: Solver.normal(w.id, 1), z: Solver.normal(w.id, 2) }
-    .Some(Hit { normal, body: Body { id: (bits >> 32u64).to_u32() }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
+    let body = Body { id: (bits >> 32u64).to_u32() }
+    .Some(Hit { normal, body, collider: Collider { body, token: Solver.token(w.id, 0, 0) }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
 }
 
 pub struct Rotation {

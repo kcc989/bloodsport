@@ -39,7 +39,9 @@ impl World {
     pub(super) fn rekey(&mut self) -> Option<()> {
         for (old, (body, shape)) in std::mem::take(&mut self.ids) {
             let new = id()?;
-            self.shapes[shape].user_data = new.into();
+            for &h in self.bodies.get(body)?.colliders() {
+                self.shapes.get_mut(h)?.user_data = new.into();
+            }
             self.ids.insert(new, (body, shape));
             self.previous.insert(old, new);
         }

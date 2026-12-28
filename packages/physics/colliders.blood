@@ -1,0 +1,92 @@
+namespace physics
+
+@derive(Eq, Copy)
+pub struct Collider {
+    priv body: Body
+    priv token: u64
+}
+
+pub struct Attachment {
+    pub shape: Shape
+    pub offset: Vector = Vector {}
+    pub rotation: Rotation = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    pub material: Material = Material {}
+    pub sensor: bool = false
+    pub membership: u32 = 0xffffffff
+    pub mask: u32 = 0xffffffff
+}
+
+pub fn World.add_collider(w: World, body: Body, desc: Attachment) -> Option<Collider> needs { Solver } {
+    let p = desc.offset
+    let q = desc.rotation
+    let m = desc.material
+    let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
+    let fixed = match m.mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
+    let data = prepare(w, desc.shape)
+    if data.kind == 99 { return .None }
+    let d = data.dims
+    let token = Solver.child(w.id, body.id, data.kind, p.x, p.y, p.z, q.x, q.y, q.z, q.w,
+        d.x, d.y, d.z, if desc.sensor { 1u32 } else { 0u32 }, desc.membership, desc.mask,
+        data.rows, data.cols, m.friction, m.restitution, amount, fixed)
+    if token == 0 { return .None }
+    .Some(Collider { body, token })
+}
+
+/// Index zero is the original body collider. Other ordinals can change on removal.
+pub fn World.collider_at(w: World, body: Body, index: u32) -> Option<Collider> needs { Solver } {
+    let token = Solver.collider_at(w.id, body.id, index)
+    if token == 0 { return .None }
+    .Some(Collider { body, token })
+}
+
+pub fn World.remove_collider(w: World, child: Collider) -> bool needs { Solver } {
+    Solver.remove_child(w.id, child.body.id, child.token) != 0
+}
+
+pub struct Contact {
+    pub manifold: u32
+    pub normal: Vector
+    pub point: Vector
+    pub separation: f32
+    pub friction: f32
+    pub restitution: f32
+}
+
+/// Solver contacts in manifold order from the latest step. Normals point from a to b.
+pub fn World.contacts(w: World, a: Collider, b: Collider) -> Option<Vec<Contact>> needs { Solver } {
+    let n = Solver.contacts(w.id, a.body.id, a.token, b.body.id, b.token)
+    if n < 0 { return .None }
+    let points = Vec.with_capacity<Contact>(n.to_u64())
+    for i in 0u32..n.to_u32() {
+        points.push(Contact {
+            manifold: Solver.contact(w.id, i, 0)
+            normal: Vector {
+                x: std.f32.from_bits(Solver.contact(w.id, i, 1))
+                y: std.f32.from_bits(Solver.contact(w.id, i, 2))
+                z: std.f32.from_bits(Solver.contact(w.id, i, 3))
+            }
+            point: Vector {
+                x: std.f32.from_bits(Solver.contact(w.id, i, 4))
+                y: std.f32.from_bits(Solver.contact(w.id, i, 5))
+                z: std.f32.from_bits(Solver.contact(w.id, i, 6))
+            }
+            separation: std.f32.from_bits(Solver.contact(w.id, i, 7))
+            friction: std.f32.from_bits(Solver.contact(w.id, i, 8))
+            restitution: std.f32.from_bits(Solver.contact(w.id, i, 9))
+        })
+    }
+    .Some(move points)
+}
+
+/// Return each overlapping collider, even when multiple hits share a body.
+pub fn World.overlap_colliders(w: World, center: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Collider>> needs { Solver } {
+    let n = query(w, center, shape, Vector {}, filter, 1)
+    if n < 0 { return .None }
+    let hits = Vec.with_capacity<Collider>(n.to_u64())
+    for i in 0u32..n.to_u32() {
+        hits.push(Collider { body: Body { id: Solver.hit(w.id, i, 0) }, token: Solver.token(w.id, i, 1) })
+    }
+    .Some(move hits)
+}
+
+pub fn Collider.owner(collider: Collider) -> Body { collider.body }

@@ -71,7 +71,7 @@ fn decode(bytes: &[u8]) -> Option<World> {
         _ => return None,
     };
     if s.ids.len() != s.bodies.len()
-        || s.ids.len() != s.shapes.len()
+        || s.ids.len() > s.shapes.len()
         || s.links.len() != s.joints.len()
     {
         return None;
@@ -80,8 +80,15 @@ fn decode(bytes: &[u8]) -> Option<World> {
         let co = s.shapes.get(c)?;
         if co.parent() != Some(h)
             || co.user_data != u128::from(key)
-            || s.bodies.get(h)?.colliders() != [c]
+            || s.bodies.get(h)?.colliders().first() != Some(&c)
         {
+            return None;
+        }
+    }
+    for (h, co) in s.shapes.iter() {
+        let key = u32::try_from(co.user_data).ok()?;
+        let parent = s.ids.get(&key)?.0;
+        if co.parent() != Some(parent) || !s.bodies[parent].colliders().contains(&h) {
             return None;
         }
     }

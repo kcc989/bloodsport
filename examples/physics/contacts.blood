@@ -1,0 +1,41 @@
+namespace drop_demo
+
+priv fn contacts(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let floor = w.add(physics.Description {
+        motion: .Fixed, position: physics.Vector { y: -0.5 }
+        shape: .Box { half: physics.Vector { x: 4.0, y: 0.5, z: 4.0 } }
+    }).get()?
+    let body = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { y: 0.49 }
+        shape: .Box { half: physics.Vector { x: 0.5, y: 0.5, z: 0.5 } }
+    }).get()?
+    let child = w.add_collider(body, physics.Attachment {
+        shape: .Ball { radius: 0.2 }, offset: physics.Vector { y: -0.55 }, sensor: true,
+        material: physics.Material { mass: .Density { value: 0.0 } }
+    }).get()?
+    if !w.step(0.01, 1) || w.pair(body, floor) != .Contact { return false }
+    let events = w.events()
+    if events.len() != 2 { return false }
+    let left = w.collider_at(floor, 0).get()?
+    let right = w.collider_at(body, 0).get()?
+    let patch = w.contacts(left, right).get()?
+    let reverse = w.contacts(right, left).get()?
+    if patch.len() < 2 || patch[0].normal.y < 0.99 || reverse[0].normal.y > -0.99 { return false }
+    if patch[0].separation >= 0.0 || patch[0].friction != 0.5 { return false }
+    let hull = physics.QueryShape.Convex { points: [
+        physics.Vector { x: 2.0 }, physics.Vector { x: 3.0 }, physics.Vector { x: 2.0, z: 1.0 }, physics.Vector { x: 2.0, y: 1.0 }
+    ] }
+    let casts = w.sweep(physics.Vector { y: 3.0 }, hull, physics.Vector { y: -4.0 }, physics.Filter {}).get()?
+    if casts.len() != 1 || casts[0].collider.owner() != floor { return false }
+    let bytes = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(bytes).get()?
+    let valid = try {
+        let restored = copy.body_at(1).get()?
+        let probe = copy.collider_at(restored, 1).get()?
+        copy.collider_info(probe).get()?.sensor && !copy.remove_collider(child) && copy.remove_collider(probe)
+    } catch { std.NotFound {} => false }
+    if !copy.close() || !valid || !w.remove_collider(child) || !w.step(0.01, 1) { return false }
+    let stopped = w.events()
+    if stopped.len() == 0 || stopped[0].right != child || !stopped[0].removed { return false }
+    w.remove(body) && w.remove(floor)
+}
