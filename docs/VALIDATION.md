@@ -33,18 +33,37 @@ The verification environment used Debian 13, Blood 0.0.25, Clang and LLD
 19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3 with npm 11.19.1,
 Playwright 1.62.0, Pillow 13.0.0 and Chromium 156.0.8078.79 at
 `/usr/bin/chromium`. Install the Rust `wasm32-unknown-unknown` target.
-Extract [wgpu-native 29.0.1.1](../examples/draw/README.md#native-offscreen-check)
-and check its SHA-256 against the linked instructions. The native Vulkan
+The optional `scripts/wgpu.sh` installer verifies the
+[wgpu-native 29.0.1.1 checksum](../examples/draw/README.md#native-offscreen-check).
+Pass an existing release zip as its only argument for offline installation. The native Vulkan
 loader needs an ICD. The tested software path used Chromium's SwiftShader.
 
+For a Debian 13 development host, install the following system packages
+with your package manager. Ensure Node 22+ with npm and rustup are on PATH
+separately. The Rust commands below set the version for this shell. The
+Python environment lives outside the checkout.
+
 ```sh
+sudo apt-get install build-essential git curl ca-certificates patch libdigest-sha-perl \
+  clang-19 lld-19 python3-venv libsdl2-dev libvulkan1 chromium unzip
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
+export RUSTUP_TOOLCHAIN=1.101.0
+python3 -m venv "$HOME/.venvs/bloodsport"
+. "$HOME/.venvs/bloodsport/bin/activate"
+python3 -m pip install playwright==1.62.0 Pillow==13.0.0
 scripts/bootstrap.sh
-export WGPU_HOME=/absolute/path/to/wgpu
+scripts/wgpu.sh
+export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
 export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
 scripts/full.sh
 ```
 
-Set the ICD path for the installed Vulkan driver. The first run downloads
+Use an installed Vulkan ICD if the Chromium package omits SwiftShader.
+`scripts/full.sh` does not require a native window. A real desktop or virtual
+display is needed for the separate SDL window tests. The bootstrap script
+also recognizes Linux arm64 and macOS arm64 compiler archives. The native
+integration commands and installer here target Linux x86-64 only. The first run downloads
 the pinned Detour checkout and Cargo dependencies. Run from a clean tree
 with the Blood cache outside the repository. For individual commands below,
 use `export PATH="$PWD/.tools/blood:$PATH"` and the same host environment.
@@ -54,7 +73,7 @@ Each browser test uses a disposable local fixture.
 
 | Area | Reproduce from the root | Scope and limits |
 | --- | --- | --- |
-| Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. This does not establish independent distribution. |
+| Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle route, Bloodshot poses, deformation and caller-owned draw records. No crowd simulation. |
 | Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
@@ -64,7 +83,8 @@ Each browser test uses a disposable local fixture.
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |
 | Skinned mesh | `examples/skin/build.sh` and `python3 examples/skin/check_web.py` | Native skinning and a 10,280-vertex indexed WebGPU fixture. Browser pixel checks use software Vulkan. |
 | Rig batches | `examples/rig-view/build.sh`, `examples/rig-view/native.sh`, then `python3 examples/rig-view/check_web.py --compare` | Lit 1, 10 and 50 instance poses with shadows. Compares native readback with browser scene pixels. |
-| Independent projects | `python3 tools/cli/test_projects.py` | CLI creates each template outside the SDK checkout, then checks, tests and benchmarks it. The native example has no replay dependency. |
+| Independent projects | `python3 tools/cli/test_projects.py` | CLI creates the minimal and observable templates outside the SDK checkout, then checks, tests and benchmarks it. The native example has no replay dependency. |
+| Graphics and physics starters | `python3 tools/cli/test_portable.py` | Build native and web exports in temporary projects. Check exported native symbols and Chromium canvas response to input. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |
 | Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM, offline Web Audio gain and stop, and a streamed buffer test that intentionally exercises underruns. No speakers or latency measurement. |
 | Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native Rapier and Chromium WASM replay. Paired runs check repeatability within each target. No cross-platform bitwise guarantee. |
