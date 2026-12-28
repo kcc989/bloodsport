@@ -1,7 +1,7 @@
 namespace importer
 
 @derive(std.Json)
-priv struct Request { node:u64,part:u64,clip:Option<u64>,channels:bool=false }
+priv struct Request { node:u64,part:u64,clip:Option<u64>,channels:bool=false,budget:u64=8388608 }
 
 priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,bloodshot.Error} {
     let glb=std.sys.Fs.read("source.glb")?
@@ -11,8 +11,8 @@ priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,b
     let pick=bloodshot.SkinSelection {node:key.node,part:key.part,clip:key.clip}
     let pair=assets.cook_skin(glb.view_of(),pick)?
     let m=assets.skin_manifest(glb.view_of(),pick,pair)
-    let surface=if key.channels { assets.cook_skin_channels(glb.view_of(),m,8388608)? }
-        else { assets.cook_skin_material(glb.view_of(),m,8388608)? }
+    let surface=if key.channels { assets.cook_skin_channels(glb.view_of(),m,key.budget)? }
+        else { assets.cook_skin_material(glb.view_of(),m,key.budget)? }
     let a=std.bytes.Bytes.new()
     let b=std.bytes.Bytes.new()
     a.push_str(std.json.encode(m))

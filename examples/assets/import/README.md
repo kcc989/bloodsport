@@ -32,7 +32,7 @@ and a `request.json` such as the following for either pinned asset.
 
 The node is a skinned mesh **node index**, independent of the mesh index.
 Use null for a rest pose. The example takes a trusted local GLB and gives
-material preparation an 8 MiB binary budget. This does not cap the source
+material preparation an 8 MiB default binary budget. This does not cap the source
 file or total process memory. The example writes individual files atomically,
 so publish the directory only after a successful exit.
 
@@ -258,3 +258,59 @@ flat normal, white ORM or black emission changed 19,953, 27,023 and
 5,045 first-pose pixels respectively by more than two levels. These
 checks demonstrate channel use on a software backend. They do not
 establish hardware performance or conformance to a reference PBR renderer.
+
+## Authored normal and ORM maps on a skinned garment
+
+Use the lit dependencies above and the original
+[Alien GLB](https://github.com/BabylonJS/Assets/blob/45ed004fdd76b7291b6ce89c511554ecd1ca1eb5/meshes/alien.glb)
+from Babylon.js Assets. The [source repository](https://github.com/BabylonJS/Assets/blob/45ed004fdd76b7291b6ce89c511554ecd1ca1eb5/README.md)
+licenses this sample under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The two captures below are adapted from that work under the same license.
+They isolate and reframe the garment, regenerate tangents and apply the
+SDK lighting. The repository here includes the captures and test code.
+Download the GLB separately. The runner verifies its SHA-256 offline.
+
+```sh
+mkdir -p target/assets
+curl -fL https://raw.githubusercontent.com/BabylonJS/Assets/45ed004fdd76b7291b6ce89c511554ecd1ca1eb5/meshes/alien.glb -o target/assets/alien.glb
+examples/assets/import/render.sh --authored
+```
+
+| Clip 0 at 3.94 seconds | Clip 0 at 5.13 seconds |
+| --- | --- |
+| ![Garment and turned collar](render/import-lit-alien-0.png) | ![Garment with collar turned back](render/import-lit-alien-1.png) |
+
+The app selects the collar, clasp and shirt, nodes 1, 2 and 5. Each uses
+skin 1 and material 0. Only the collar visibly moves in this selection.
+To cook the shirt alone, use this request with the same source file.
+
+```json
+{"node":5,"part":0,"clip":0,"channels":true,"budget":16777216}
+```
+
+The 16 MiB preparation budget covers the binary chunk. Each 2048×2048
+image takes another 16 MiB decoded. The viewer retains CPU and GPU copies
+and stages candidate buffers for rollback. Allow additional working memory.
+The three original PNGs supply base color, packed ORM and normals. No
+emissive texture is present. The file specifies no samplers, so the
+profile uses linear repeat at level zero. All three textures use UV0.
+The [fixture tests](render/authored.py) change just the normal channel
+to use UV1, nearest magnification, mip filtering or clamp addressing in
+separate negative cases. Each incompatible cook must fail.
+
+Clip 0 also animates morph weights on the excluded head. Skin selection
+checks references on other nodes' weight tracks and skips those tracks
+because they do not affect joint transforms. It retains the TRS tracks.
+Clip duration here follows the retained TRS keys. This import does not
+validate or export the other meshes' morph payloads. Selecting the head
+with this clip still fails in the skin-only API. Use the separate
+[morph path](../../animation/morph/README.md) for weight animation.
+
+The test checks all 2,953 sampled vertices against a float64 cubic
+quaternion and inverse-bind calculation. The largest position error
+was below 2×10⁻⁸ model units. The browser checks the complete normalized
+position, normal and UV streams against native within 10⁻⁵ and repeats
+the draw after rejected uploads. Both 384×384 captures matched native
+SwiftShader byte for byte. Across poses, 884 pixels changed by more
+than 12 levels. Neutralizing normals or ORM alone changed 14,515 or
+29,985 first-pose pixels by more than two levels respectively.

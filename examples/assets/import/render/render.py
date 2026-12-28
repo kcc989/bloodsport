@@ -36,6 +36,9 @@ def scene(name,nodes,clip,times):
     if lit:
         from lighting import validate_fixture,capture_lit
         validate_fixture(doc,nodes)
+    if name=="alien":
+        from authored import check_rejections,verify_images,verify_pose
+        check_rejections(source,doc)
     Path("source.glb").write_bytes(source)
     scene_dir=web/name
     scene_dir.mkdir()
@@ -44,7 +47,8 @@ def scene(name,nodes,clip,times):
     topology=[]
     start=0
     for node in nodes:
-        Path("request.json").write_text(json.dumps(dict(node=node,part=0,clip=clip,channels=name=="MappedKnight")))
+        Path("request.json").write_text(json.dumps(dict(node=node,part=0,clip=clip,channels=name in ("MappedKnight","alien"),
+                                                    budget=16777216 if name=="alien" else 8388608)))
         run(["./cook"],check=True,stdout=-1)
         prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][0]
         n=doc["accessors"][prim["attributes"]["POSITION"]]["count"]
@@ -59,6 +63,8 @@ def scene(name,nodes,clip,times):
         assert material["has_uv0"]==("TEXCOORD_0" in prim["attributes"])
         # This fixture batches only identical material bindings.
         identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided","maps")]
+        if name=="alien":
+            verify_images(source,doc,material)
         if parts:
             assert identity==shared
         else:
@@ -86,6 +92,8 @@ def scene(name,nodes,clip,times):
             assert np.isfinite(v).all() and ids.max()<n
             if not material["has_uv0"]:
                 assert not v[:,6:].any()
+            if name=="alien":
+                verify_pose(source,doc,prim,t,v)
             frames[row].append(v)
         topology.append(ids+start)
         start+=n
@@ -120,7 +128,10 @@ def scene(name,nodes,clip,times):
              center=center.tolist(),scale=scale,camera=camera,tint=shared[0],samples=samples)
     print(name, "vertices",start,"image",width,height,"bounds",low,high,flush=True)
     ids=np.concatenate(topology)
-    diffuse=capture(job,frames,ids,rgba)
+    if name=="alien":
+        job["reference"]=[v.ravel().tolist() for v in frames]
+    if not material["maps"]:
+        diffuse=capture(job,frames,ids,rgba)
     if lit:
         maps=deliver(lib,material,first,scene_dir,cook,inputs)
         shaded=capture_lit(lib,job,frames,ids,rgba,first,material,maps)
@@ -135,15 +146,18 @@ def scene(name,nodes,clip,times):
     return [(job,diffuse)]
 
 
-jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
-if lit:
-    fixture()
-    mapped=scene("MappedKnight",range(50,56),48,[.05,.31])
-    for a,b in zip(jobs[-1][1],mapped[0][1],strict=True):
-        changed=(np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)>12).sum()
-        print("mapped vs original",changed)
-        assert changed>500
-    jobs.extend(mapped)
+if os.environ.get("AUTHORED")=="1":
+    jobs=scene("alien",[1,2,5],0,[3.94,5.13])
+else:
+    jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
+    if lit:
+        fixture()
+        mapped=scene("MappedKnight",range(50,56),48,[.05,.31])
+        for a,b in zip(jobs[-1][1],mapped[0][1],strict=True):
+            changed=(np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)>12).sum()
+            print("mapped vs original",changed)
+            assert changed>500
+        jobs.extend(mapped)
 copyfile(Path(__file__).with_name("view.js"),web/"view.js")
 (web/"index.html").write_text('<link rel="icon" href="data:,"><canvas width="384" height="384"></canvas>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:

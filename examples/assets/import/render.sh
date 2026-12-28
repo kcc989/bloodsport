@@ -9,10 +9,12 @@ blood=$(realpath "$blood")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/sdk.tar.gz
+export AUTHORED=0
 case "${1:-}" in
+    --authored) export LIT_BASE_LEVEL=1 AUTHORED=1 ;;
     --lit-base-level) export LIT_BASE_LEVEL=1 ;;
     "") export LIT_BASE_LEVEL=0 ;;
-    *) echo "Usage: $0 [--lit-base-level]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--lit-base-level|--authored]" >&2; exit 2 ;;
 esac
 src=$root/examples/assets/import
 python3 scripts/sdk.py "$kit" --with-hosts
@@ -21,10 +23,15 @@ if ((LIT_BASE_LEVEL)); then args+=(--gfx-adapter lit); fi
 python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${args[@]}" > "$stage/members.json"
 python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${args[@]}" > "$stage/audit.json"
 cp -R "$src"/{native,reader,render} "$stage/"
-cp "$root"/target/{Knight.glb,assets/RiggedSimple.glb} "$stage/"
 cd "$stage"
-echo '60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168  Knight.glb'|sha256sum -c -
-grep RiggedSimple "$src/samples.sha256"|sha256sum -c -
+if ((AUTHORED)); then
+    cp "$root"/target/assets/alien.glb .
+    echo 'c692788ae784fbf942af51c335c1a74ec8528c95c1c7b14cde4375cb18ee38bc  alien.glb' | sha256sum -c -
+else
+    cp "$root"/target/{Knight.glb,assets/RiggedSimple.glb} .
+    echo '60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168  Knight.glb'|sha256sum -c -
+    grep RiggedSimple "$src/samples.sha256"|sha256sum -c -
+fi
 cp render/draw.blood reader/
 sed -i 's/"inspect_skin"/"inspect_skin","draw_skin","publish_base","publish_map"/' reader/package.blood
 python3 - <<'PY'
