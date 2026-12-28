@@ -21,6 +21,19 @@ For a complete example, [Probe](../examples/probe/README.md) builds
 an independent application from a selected installation and compares
 native and browser results.
 
+## Choose an independent application
+
+The [service examples](../scripts/conformance/SERVICES.md) build outside
+the checkout. Each selects only the dependencies it uses. Choose one
+row to keep the toolchain small, or run all four against a single archive.
+
+| Application | Requested roots | Application owns |
+| --- | --- | --- |
+| [Cooked rig](../examples/assets/client/reader/main.blood) | assets, animation | File transport, cancellation, asset budget and sample times |
+| [Pilot](../scripts/conformance/pilot) | bloodsport.nav, physics | Velocity policy, clock and contacts |
+| [Edges](../scripts/conformance/edges) | input, gfx | FIFO storage, event order and triangle positions |
+| [Audio](../examples/audio/main.blood) | bloodsport.audio | Mixing schedule, WAV encoding and playback test |
+
 ## Install selected packages
 
 From the SDK checkout, use the archive above and a fresh destination
@@ -60,16 +73,15 @@ upgrade, install into a sibling directory, compare locks, change the member
 paths and run your app tests. Package versions alone do not guarantee API
 or binary compatibility. Kits predating format 1 need repacking.
 
-## Opt into graphics, physics and navigation hosts
+## Opt into host adapters
 
 Follow the [Glider walkthrough](../examples/glider/README.md) to build
 and compare two independent applications from one archive. The
 [indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
 tests recreating the device with a retained transform hierarchy packet.
 
-To build an external client that uses the Rapier solver and WebGPU
-triangle, indexed or compute passes, add `--with-hosts` at pack time. This produces a format 2
-source archive. It requires explicit package selection on install.
+Add `--with-hosts` at pack time for graphics, Web Audio, Detour steering or
+Rapier. This produces a format 2 source archive. It requires explicit package selection on install.
 
 ```sh
 external=$(mktemp -d)
@@ -91,7 +103,10 @@ libraries. For ABI and execution checks run the conformance examples.
 
 This selects four Blood members including the internal `bloodshot`
 dependency. The installed lock also names every selected adapter source
-and records its SHA-256. Selecting only `input` installs neither host.
+and records its SHA-256. Selecting only `input` installs no hosts.
+Selecting `bloodsport.audio` adds the Web Audio modules and stream processor
+under `backends/audio-web`. The default kit includes the mixer without
+browser modules.
 New graphics kits include the [command adapters](../scripts/conformance/README.md#compute-and-rendering-commands).
 Older format 2 kits retain their original adapter sets. Check the locked
 paths before using a new host API. Both `physics` and `bloodsport.nav`
@@ -136,8 +151,9 @@ are available through the optional host kit.
 The kit uses committed HEAD, even with local edits. It records the exact
 revision in SOURCE.txt and the payload hashes in SHA256SUMS. Use a fresh
 output path. The checksums detect accidental changes and do not authenticate
-a third-party archive. The kit omits examples, optional helpers, native
-libraries, device adapters, tools and compiler. It is a local evaluation
+a third-party archive. The kit omits examples, optional extras, compiled
+libraries, system drivers, tools and compiler. Format 2 includes selected
+adapter sources only. It is a local evaluation
 proof. No project-wide license for redistribution has been selected.
 See [upstream notices](REUSE.md) before copying sources.
 
