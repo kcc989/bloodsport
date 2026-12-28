@@ -54,7 +54,8 @@ before parsing.
 | Skin | GLB and external JSON + one BIN, inverse binds, interleaved joints and normalized or float weights | Up to four influences, one selected primitive per result |
 | Animation | GLB and external JSON + one BIN, translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, separate morph API |
 | [Morphs](../animation/morph/README.md) | GLB, dense position, normal and tangent deltas plus weights | One node and primitive, optional skeletal pose |
-| Unsupported | Multiple buffers, compression extensions, sparse morphs | No general glTF validation or extension fallback |
+| Prepared input | Sparse morphs, sparse JOINTS_0 and WEIGHTS_0, two external buffers | Explicit budget, dense expansion at preparation |
+| Unsupported | Compression extensions, sparse matrices | No general glTF validation or extension fallback |
 
 ## Sources and validation
 
@@ -84,8 +85,8 @@ are modified. Source bytes and other accessors remain unchanged. Without a buffe
 positions initially contain zeros. Expansion is capped at 1,048,576
 vertices for this case. The verifier applies three explicit substitutions
 to the pinned glTF excerpt for the omitted view, stream parameter and zero
-position read. It verifies all remaining extracted bytes. Sparse normals,
-sparse skin data and other sparse attributes remain unsupported.
+position read. It verifies all remaining extracted bytes. For sparse normals,
+skin attributes or morph data, use the optional preparation API below.
 
 [SimpleSparseAccessor](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/SimpleSparseAccessor)
 by Marco Hutter, 2017, from the same pinned collection. Its legal section
@@ -174,3 +175,29 @@ skeleton samples from each of five clips on native and WASM targets.
 It also submits truncated JSON, mismatched URIs and short buffers to
 the native loader. Texture resolution is separate. This does not cover
 multiple buffers, sparse skin attributes or morph channels.
+
+### Preparing sparse and multi-buffer inputs
+
+Use `assets.prepare_glb(data,binary_budget)` or
+`assets.prepare_gltf(json,ranges,bytes,binary_budget)` before selecting
+primitives. Each `bloodshot.BufferRange { uri, start, length }` maps an exact
+URI to a caller-authorized slice of the input byte array. Ranges may appear
+in any order. No file or network resolution occurs. Each declared URI must
+match exactly one supplied range. Trailing bytes past the declared length
+are ignored. Views are checked against their own buffer before concatenation.
+
+The owned result supports `mesh(mesh,part)`, `skin(node,part,clip)`,
+`morph(node,part,clip)` and `morph_skin(node,part,clip)`. A call to
+`material(node,part)` describes the primitive with identity placement.
+Use `image_bytes(range)` on the same prepared asset for embedded content.
+Each selection decodes its owned result. Keep these results for playback.
+
+The binary budget includes alignment and all expanded sparse rows. It
+excludes JSON metadata, temporary allocations, decoded meshes and caller
+storage. Limit source bytes separately. This path accepts up to 256 buffers
+and 1 GiB resolved binary, with at most 1,048,576 elements per sparse
+accessor. Supported expansion layouts are float32 scalar, VEC3, VEC4 and
+unsigned byte or short VEC4. The selected loader still checks its attribute
+semantics. Sparse index streams must be strictly increasing and in range.
+Both implicit zero bases and existing vertex data are supported. Each
+accessor receives an independent packed view. Original input stays intact.

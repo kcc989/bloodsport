@@ -76,5 +76,43 @@ export async function check() {
   if(error) throw error;
   document.querySelector("#stats").textContent=n+" poses · Peak GPU error "+gpuError.toExponential(2);
   window.closeDemo = ()=>{targets.forEach(t=>t.close());device.destroy();};
-  return {wasmError,gpuError,n,adapter:adapter.info.architecture};
+  return {prepared:await comparePrepared(app,samples),wasmError,gpuError,n,adapter:adapter.info.architecture};
+}
+
+async function comparePrepared(app,samples) {
+  const read = async name=>new Uint8Array(await (await fetch(name)).arrayBuffer());
+  const expected = new Float32Array((await read("expected.bin")).buffer);
+  const base = await read("base.bin"), patch = await read("patch.bin");
+  const joined = new Uint8Array(base.length+patch.length);
+  joined.set(base);joined.set(patch,base.length);
+  const results = [];
+  for(const path of ["bound.glb","sparse.glb","split.gltf"]) {
+    const owned = [];
+    const alloc = bytes=>{
+      const p = app.blood_alloc(bytes.byteLength,16)>>>0;
+      if(!p) throw Error("Allocation failed");
+      owned.push([p,bytes.byteLength]);
+      new Uint8Array(app.memory.buffer,p,bytes.byteLength).set(new Uint8Array(bytes.buffer));
+      return p;
+    };
+    try {
+      const data = await read(path), split = path==="split.gltf";
+      const input = alloc(data), bin = split?alloc(joined):input;
+      const times = alloc(new Float32Array(samples)), out = alloc(new Float32Array(expected.length));
+      const costs = [];
+      for(let i=0;i<11;i++) {
+        const start = performance.now();
+        for(let j=0;j<25;j++) if(!app.prepared(input,data.length,bin,split?joined.length:0,BigInt(split?base.length:0),65536n,
+            times,samples.length,out,expected.length)) throw Error("Preparation rejected "+path);
+        costs.push((performance.now()-start)*1000/25);
+      }
+      const values = new Float32Array(app.memory.buffer,out,expected.length);
+      const error = values.reduce((m,x,i)=>Math.max(m,Math.abs(x-expected[i])),0);
+      if(!(error<2e-6)) throw Error("Prepared pose mismatch "+path);
+      results.push({path,error,medianUs:costs.sort((a,b)=>a-b)[5]});
+    } finally {
+      for(const [p,n] of owned) app.blood_free(p,n);
+    }
+  }
+  return results;
 }

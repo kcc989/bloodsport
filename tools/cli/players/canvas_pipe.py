@@ -20,6 +20,7 @@ SCHEMA = "terrain.contacts.v2"
 # Each Step handler and observation runs synchronously up to the first await.
 # toBlob snapshots the bitmap at invocation. New input can proceed during PNG encoding.
 CAPTURE = """async ([index, body, surface, steps, push]) => {
+    const begin = performance.now();
     if ((window.captureIndex ?? -1) !== index) throw Error("out of order input");
     window.captureIndex = index + 1;
     if (push) {
@@ -33,16 +34,25 @@ CAPTURE = """async ([index, body, surface, steps, push]) => {
     const frame = Number(document.querySelector("#stats").textContent.split(" ")[1]);
     const values = window.terrainRead([body, surface]);
     const canvas = document.querySelector("canvas");
+    const stepped = performance.now();
+    // Depth two favors latency. Retain one immediate PNG while the next input arrives.
+    if (window.immediatePNG) {
+        const png = canvas.toDataURL("image/png").split(",")[1];
+        if (!png || png.length > 11184812) throw Error("invalid canvas PNG");
+        return [frame, values, png, [stepped-begin, performance.now()-stepped, 0]];
+    }
+    let encoded;
     const png = await new Promise((resolve, reject) => {
         canvas.toBlob(blob => {
             if (!blob || blob.size > 8388608) return reject(Error("invalid canvas PNG"));
+            encoded = performance.now();
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result.split(",")[1]);
             reader.onerror = () => reject(Error("canvas read failed"));
             reader.readAsDataURL(blob);
         }, "image/png");
     });
-    return [frame, values, png];
+    return [frame, values, png, [stepped-begin,encoded-stepped,performance.now()-encoded]];
 }"""
 
 
@@ -58,9 +68,12 @@ async def capture(page, index, text):
     action = json.loads(text)
     body, surface, steps = decode(command(action))
     start = monotonic_ns()
-    frame, values, png = await page.evaluate("arg => window.captureTerrain(arg)",
+    frame, values, png, phases = await page.evaluate("arg => window.captureTerrain(arg)",
                                              [index, body, surface, steps, action.startswith("push-")])
-    return observation(frame, values[0], values[1:], True), b64decode(png, validate=True), start
+    raw = b64decode(png, validate=True)
+    if not 0 < len(raw) <= 8388608:
+        raise ValueError("invalid PNG length")
+    return observation(frame, values[0], values[1:], True), raw, start, phases
 
 
 async def pump(page, depth, metadata):
@@ -98,16 +111,19 @@ async def pump(page, depth, metadata):
                 await producer
                 break
             index, text, task = entry
-            values, png, start = await task
+            values, png, start, phases = await task
             (folder / f"{index:04d}.png").write_bytes(png)
-            samples.append(dict(tick=index, through_write_ns=monotonic_ns()-start))
+            samples.append(dict(tick=index, sim_frame=values["sim.frame"],
+                                action_ms=phases[0], canvas_encode_ms=phases[1],
+                                blob_conversion_ms=phases[2], through_write_ns=monotonic_ns()-start,
+                                png_bytes=len(png), png_sha256=hashlib.sha256(png).hexdigest()))
             previous = publish(SCHEMA, index, previous, text, values, metadata)
             free.release()
     finally:
         pipe.close()
         producer.cancel()
     (folder / "profile.json").write_text(json.dumps(dict(format="bloodsport.canvas-pipeline.1",
-        scope="action through ordered PNG write", depth=depth, samples=samples)) + "\n")
+        scope="action through ordered PNG write", depth=depth, readback=metadata["readback"], samples=samples)) + "\n")
 
 
 async def run(depth):
@@ -125,10 +141,13 @@ async def run(depth):
             await page.wait_for_function("typeof window.terrainRead === 'function'")
             # Prime PNG encoding and transfer with the initial state, without any input or step.
             await page.evaluate("() => { window.captureTerrain = " + CAPTURE + " }")
+            await page.evaluate("enabled => { window.immediatePNG = enabled }", depth == 2)
             initial = await page.evaluate("() => window.captureTerrain([-1,2,0,0,false])")
             if initial[0] != 0:
                 raise ValueError("warm-up advanced simulation")
-            metadata = dict(provenance(browser.version), renderer="Chromium sandbox canvas, SwiftShader requested", pipeline=depth)
+            metadata = dict(provenance(browser.version), renderer="Chromium sandbox canvas",
+                            pipeline=depth, readback="toDataURL" if depth == 2 else "toBlob",
+                            driver_request="SwiftShader", source="terrain canvas")
             metadata["sha256"].pop("browser.py")
             metadata["sha256"]["canvas_pipe.py"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
             await pump(page, depth, metadata)

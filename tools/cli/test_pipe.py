@@ -33,6 +33,16 @@ class Canvas(unittest.TestCase):
         record = ["record", "--adapter", WEB, "--suite", SUITE, "--fps", "30"]
         self.call(*record, "--frames", "30", "--output", "serial")
         self.call(*record, "--frames", "30", "--pipeline", "3", "--output", "live")
+        self.call(*record, "--frames", "30", "--pipeline", "2", "--output", "buffered")
+        for name, method in (("live", "toBlob"), ("buffered", "toDataURL")):
+            profile = self.read(name + "/profile.json")
+            self.assertEqual(profile["readback"], method)
+            self.assertEqual(self.read(name + "/trace.json")["provenance"]["readback"], method)
+            for index, row in enumerate(profile["samples"]):
+                self.assertEqual(row["sim_frame"], (index+1)*2)
+                self.assertGreaterEqual(row["canvas_encode_ms"], 0)
+                png = (self.root / name / f"{index:04d}.png").read_bytes()
+                self.assertEqual(row["png_sha256"], hashlib.sha256(png).hexdigest())
         live = self.read("live/sequence.json")
         self.assertEqual((live["mode"], live["pipeline"], live["distinct_frames"]), ("live", 3, 30))
         self.assertEqual(live["late_frames"], sum(r["received_ns"] > (i+1)*10**9//30
@@ -54,7 +64,7 @@ class Canvas(unittest.TestCase):
         self.assertEqual(offline["mode"], "offline")
         self.assertFalse({"all_slots_met", "distinct_per_second", "late_frames", "requested_fps"} & offline.keys())
         self.assertNotIn("deadline_ns", offline["frames"][0])
-        for other in ("serial", "offline"):
+        for other in ("serial", "offline", "buffered"):
             self.assertEqual(self.read(other + "/trace.json")["ticks"], self.read("live/trace.json")["ticks"])
             self.assertEqual([row["rgba_sha256"] for row in self.read(other + "/sequence.json")["frames"]],
                              [row["rgba_sha256"] for row in live["frames"]])

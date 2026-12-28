@@ -472,7 +472,17 @@ and verifies the solver is still at frame zero. It uses the same browser
 rendering flags as the sequential recorder.
 
 Use `--pipeline 2`, `3` or `4` for the maximum number of unacknowledged
-inputs. Simulation steps and numeric observations happen in order. Canvas
+inputs. Depth two uses immediate PNG encoding on the application canvas
+and overlaps transfer with controller work. Try it first for low latency.
+Depths three and four queue asynchronous Blob encodes for throughput.
+Measure both on your host. The terrain trace records the requested driver
+and actual readback method. Each `profile.json` sample links the simulation
+frame to the PNG digest and byte count. Browser phase durations in ms cover
+the input handler, canvas encode and any Blob conversion. The host interval
+in ns includes the ordered file write. These times overlap and cannot be
+summed. Only the controller's live deadlines determine cadence.
+
+Simulation steps and numeric observations happen in order. Canvas
 snapshots are taken before advancing again. PNG encoding and transfer can
 overlap the next step. The player writes each PNG before acknowledging its
 input, even if a later encoding finishes first. The controller waits for
