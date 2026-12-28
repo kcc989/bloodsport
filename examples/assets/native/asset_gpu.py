@@ -52,12 +52,20 @@ def draw_surface(bind, frames, packet, shadow_size, color, out, normal=None, orm
     check("asset_draw_surface", LENIENT, shader(), raw(bind), frames, packet, shadow_size, *maps, raw(out))
 
 
-def draw_mesh(poses, indices, camera, tint, color):
+def draw_mesh(poses, indices, camera, tint, color, size=(384, 384)):
     """Gives an image for each pose. The vertices have eight floats."""
-    out = np.empty((len(poses), 384, 384, 4), np.uint8)
-    check("asset_draw_mesh", LENIENT, shader("mesh"), b"".join(p.tobytes() for p in poses), len(poses),
+    out = np.empty((len(poses), size[1], size[0], 4), np.uint8)
+    check("asset_draw_mesh", LENIENT, *size, shader("mesh"), b"".join(p.tobytes() for p in poses), len(poses),
           np.ascontiguousarray(indices, np.uint32).reshape(-1), np.array(camera, np.float32), np.array(tint, np.float32),
           raw(color), color.shape[1], color.shape[0], raw(out))
+    return out
+
+
+def morph_skin(packet, bind, joints, weights, offsets, vertices):
+    """Gives the computed vertex buffer: four floats for each vertex, and then eight."""
+    out = np.empty(12*vertices, np.float32)
+    joints, weights, offsets = [np.frombuffer(a, np.float32) for a in (joints, weights, offsets)]
+    check("asset_morph_skin", LENIENT, shader(), bytes(packet), bytes(bind), joints, weights, offsets, vertices, raw(out))
     return out
 
 

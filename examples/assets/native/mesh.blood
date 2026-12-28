@@ -1,13 +1,13 @@
 /// Draws textured poses with backends/gfx-web/mesh.wgsl, as the browser's mesh target does.
 namespace asset_gpu
 
-/// Draws one image of 384 by 384 pixels for each pose. A vertex has 32 bytes: the position, the normal and the texture coordinates.
+/// Draws one image for each pose. A vertex has 32 bytes: the position, the normal and the texture coordinates.
 @export("asset_draw_mesh")
-pub fn draw_mesh(is_lenient: u32, shader: [u8], poses: [u8], count: u32, indices: [u32], camera: [f32], tint: [f32], color: [u8], width: u32, height: u32, mut out: [u8], mut why: [u8]) -> u32 {
+pub fn draw_mesh(is_lenient: u32, wide: u32, high: u32, shader: [u8], poses: [u8], count: u32, indices: [u32], camera: [f32], tint: [f32], color: [u8], width: u32, height: u32, mut out: [u8], mut why: [u8]) -> u32 {
     provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         finish(try {
-            expect(count != 0 && poses.len() % count.to_u64() == 0 && out.len() == 384 * 384 * 4 * count.to_u64(), "the poses do not fit")?
-            let c = open_capture(384, 384, is_lenient != 0, bgpu_types.Features {})?
+            expect(count != 0 && poses.len() % count.to_u64() == 0 && out.len() == 4 * (wide * high * count).to_u64(), "the poses do not fit")?
+            let c = open_capture(wide, high, is_lenient != 0, bgpu_types.Features {})?
             let done = try { mesh(c, text(shader)?, poses, indices, camera, tint, map(color, width, height), mut out)? }
             c.close()
             done?
@@ -16,7 +16,7 @@ pub fn draw_mesh(is_lenient: u32, shader: [u8], poses: [u8], count: u32, indices
 }
 
 /// The device frees all of this when it closes.
-priv fn filled(d: bgpu.Device, bytes: [u8], usage: u64) -> bgpu.Buffer needs { bgpu.Gpu, std.Log } {
+fn filled(d: bgpu.Device, bytes: [u8], usage: u64) -> bgpu.Buffer needs { bgpu.Gpu, std.Log } {
     let b = d.create_buffer(size: bytes.len(), usage: usage | bgpu_types.BufferUsages.COPY_DST)
     d.write_buffer(b, 0, bytes)
     b
@@ -36,7 +36,7 @@ priv fn mesh(c: gfx_native.Capture, shader: str, poses: [u8], indices: [u32], ca
         fragment: .Some(bgpu.FragmentState { module, entry_point: "shade", targets: move targets }),
         depth_stencil: .Some(bgpu_types.DepthStencilState { format: .Depth24Plus, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }),
     )
-    let depth = d.create_view(d.create_texture(size: bgpu_types.Extent3d { width: 384, height: 384 }, format: .Depth24Plus, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let depth = d.create_view(d.create_texture(size: bgpu_types.Extent3d { width: c.texture().width(), height: c.texture().height() }, format: .Depth24Plus, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
     let size = bgpu_types.Extent3d { width: color.width, height: color.height }
     let texture = d.create_texture(size: size, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST)
     d.write_texture(texture.as_image_copy(), color.texels, bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(4 * color.width) }, size)
@@ -47,7 +47,7 @@ priv fn mesh(c: gfx_native.Capture, shader: str, poses: [u8], indices: [u32], ca
         bgpu.BindGroupEntry { binding: 3, resource: .Sampler(d.create_sampler()) }
     ])
     let index_buffer = filled(d, bgpu.bytes_of(indices), bgpu_types.BufferUsages.INDEX)
-    let image = 384u64 * 384 * 4
+    let image = 4 * (c.texture().width() * c.texture().height()).to_u64()
     let count = out.len() / image
     let row = poses.len() / count
     let vertices = d.create_buffer(size: row, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST)

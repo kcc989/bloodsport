@@ -19,8 +19,7 @@ examples/animation/playback.sh --native  # include native Vulkan compute readbac
 examples/animation/playback.sh --serve   # http://127.0.0.1:8031/
 ```
 
-For native compute use Python wgpu 0.31.1. The recorded run used
-`WGPU_BACKEND_TYPE=Vulkan` and
+For native compute run `scripts/bgpu.sh` first. The recorded run used
 `VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json`.
 The tests request WebGPU timestamp queries. The interactive page only
 requires the storage limits in [litTarget](../../../backends/gfx-web/lit.js).
