@@ -2,5 +2,5 @@ Package {
     name: "demo"
     entry: "demo.main"
     caps: [.Clock, .Stdio]
-    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "assets" }]
+    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "assets" }, Dep { name: "gfx" }]
 }

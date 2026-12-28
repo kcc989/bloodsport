@@ -49,5 +49,24 @@ priv fn measure_strip(count: u64) needs { std.sys.Clock, std.sys.Stdio }
         assert vertices[6*i+2] == poses[2*i+1].tip
         assert xy[12*i+9] == vertices[6*i+4].y.to_f32()
     }
-    std.sys.Stdio.write_out("strip rigs=$count mean_ns_per_frame=$ns checksum=$checksum\n")?
+    // Expand the final frame into the graphics package's binding-4 layout.
+    let output = [gfx.Triangle { xy: [0.0; 6], ink: [0.0; 12] }; 200]
+    let written = 0u64
+    for i in 0..count {
+        for face in triangles {
+            let record = gfx.Triangle { xy: [0.0; 6], ink: [1.0; 12] }
+            let indices = [face.a, face.b, face.c]
+            for corner in 0..3 {
+                let offset = 12*i + 2*indices[corner]
+                record.xy[2*corner] = 8.0f32 + 12.0f32 * xy[offset]
+                record.xy[2*corner+1] = 120.0f32 - 12.0f32 * xy[offset+1]
+            }
+            let submitted = gfx.submit(mut output[written..written+1], 640u32, 240u32, record)
+            assert submitted == 1
+            written += submitted.to_u64()
+        }
+    }
+    assert written == 4*count && output[0].xy[0] == 8.0f32
+    assert output[written-1].xy[1] == 120.0f32 - 12.0f32 * xy[count*12-3]
+    std.sys.Stdio.write_out("strip rigs=$count triangles=$written mean_ns_per_frame=$ns checksum=$checksum\n")?
 }

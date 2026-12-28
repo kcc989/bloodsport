@@ -8,9 +8,9 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 python3 backends/bloodshot-core/verify.py
 cp -R backends/bloodshot-core "$stage/bloodshot"
-cp -R packages/animation packages/assets "$stage/"
+cp -R packages/animation packages/assets packages/gfx "$stage/"
 cp -R examples/animation "$stage/demo"
-echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot", "assets", "animation", "demo"] }' > "$stage/workspace.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot", "assets", "animation", "gfx", "demo"] }' > "$stage/workspace.blood"
 cd "$stage"
 "$blood" check
 "$blood" test
