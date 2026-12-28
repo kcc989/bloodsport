@@ -193,7 +193,7 @@ and marked_route continue to reject partial results.
 Surface bakes use BSN2. The BSN1 body is followed by one little-endian u32
 per triangle with area in the low 16 bits and flags in the high 16 bits.
 Native restore and obstacle changes preserve this data. Browser recipe
-loading currently accepts BSN1 only. The stacked surface regression in
+loading accepts BSN1 and BSN2. The stacked surface regression in
 detail_tests.blood exercises both floors, area costs and all crossing modes.
 
 ### Replanning in a shared intersection

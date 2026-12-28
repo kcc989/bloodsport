@@ -40,9 +40,9 @@ if library := os.environ.get("BS_NAV_RECIPE_LIB"):
     build.argtypes = [c.c_uint32, c.POINTER(c.c_uint8), c.c_size_t]
     build.restype = c.c_uint32
     buf = (c.c_uint8 * 512)()
-    for blocked in (0, 1):
+    for blocked in (0, 1, 2):
         size = build(blocked, buf, len(buf))
-        assert size == 232 + 24*blocked
+        assert size == (232, 256, 376)[blocked]
         recipes.append(buf[:size])
 
 with sync_playwright() as runner:

@@ -165,3 +165,26 @@ The maximum observed coordinate difference was 0.000023. Projection counts
 differed (3,696 native, 3,728 browser). The fixture checks coordinate
 tolerance and clearance independently. Times are single runs with different
 trajectories and warmup, so they do not isolate the cost of collision response.
+
+### Layered surfaces and route metadata
+
+The same portable.sh run also rebuilds a 376-byte BSN2 native recipe.
+The staged generator associates ordered vertex index triples with their
+area after Recast slope classification, then assigns polygon flags. Avoid
+repeating a triple with different tags. Cache keys include surface data.
+Changing a tag rebuilds every tile, while changing only boxes stays local.
+
+Pass two XYZ triples to Mesh.detail. Crossing mode 0 selects turns, 1 adds
+area changes and 2 includes every portal. Supply up to 64 area costs from
+1 to 10000, indexed by area. Omitted costs reset to 1 on every call.
+Allocate three f32 coordinates and three u32 metadata words per corner.
+Metadata carries Detour flags, entered area and off-mesh ID in that order.
+A positive count means complete. For a result below -10000 decode the
+partial count as -10000 minus the result. Its last corner lies on the
+last reachable polygon. Plain search and marked still return zero for
+disconnected routes. Short output returns -2 without writing either array.
+
+Chromium 156 verified four area corners across a strip, a detour at cost
+20 or with the strip excluded, a rising ramp above that floor and partial
+termination on the lower floor. The 16,384-node query budget allows four
+entry states for each of the 4,096 polygons admitted by recipe loading.

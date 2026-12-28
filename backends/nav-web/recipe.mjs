@@ -1,9 +1,9 @@
-// Read the native BSN1 geometry recipe. Never deserialize native Detour bytes.
+// Read the native BSN1/BSN2 geometry recipe. Never deserialize native Detour bytes.
 import { UnsignedCharArray } from "recast-navigation";
 import { generateTiledNavMesh } from "./recipe-generator.mjs";
 
 function requireValid(ok) {
-  if (!ok) throw new RangeError("Invalid BSN1 navigation recipe");
+  if (!ok) throw new RangeError("Invalid BSN1/BSN2 navigation recipe");
 }
 
 export function bakeRecipe(bytes) { return bake(bytes, null); }
@@ -39,11 +39,12 @@ function bake(bytes, state) {
     return x;
   }
   const point = () => ({ x: scalar(), y: scalar(), z: scalar() });
-  requireValid(word() === 0x314e5342);
+  const version = word(), tagged = version === 0x324e5342;
+  requireValid(tagged || version === 0x314e5342);
   const n = word(), ni = word(), links = word(), boxes = word();
   requireValid(n >= 9 && n <= 49152 && n%3 === 0 && ni >= 3 && ni <= 49152 &&
     ni%3 === 0 && links <= 256 && boxes <= 256 &&
-    bytes.length === 48 + 4*(n+ni) + 40*links + 24*boxes);
+    bytes.length === 48 + 4*(n+ni) + 40*links + 24*boxes + (tagged ? 4*(ni/3) : 0));
   const cs = scalar(), ch = scalar(), walkableSlopeAngle = scalar();
   const tileSize = word(), walkableHeight = word(), walkableClimb = word(), walkableRadius = word();
   requireValid(cs >= 1/32 && cs <= 8 && ch >= 1/32 && ch <= 8 &&
@@ -74,14 +75,32 @@ function bake(bytes, state) {
     ids.add(userId);
     return { startPosition, endPosition, radius, flags, bidirectional: !!both, userId };
   });
-  const prefix = state && new Uint8Array(bytes.subarray(0, pos));
-  if (state) prefix.fill(0, 16, 20); // Ignore the variable blocker count.
-  const reuse = state?.prefix?.length === pos && prefix.every((v,i) => v === state.prefix[i]);
+  const geometryEnd = pos;
   const blockers = Array.from({length:boxes}, () => {
     const low = [scalar(), scalar(), scalar()], high = [scalar(), scalar(), scalar()];
     requireValid(low.every((v,i) => v < high[i]));
     return { low, high };
   });
+  const tagsStart = pos;
+  const permissions = new Uint16Array(63), areas = new Map();
+  if (tagged) {
+    // ChunkyTriMesh reorders triangles but preserves each ordered index triple.
+    for (let i = 0; i < ni; i += 3) {
+      const tag = word(), area = tag & 65535, flags = tag >>> 16;
+      const key = indices.subarray(i, i+3).join(",");
+      requireValid(area < 63 && flags && (!permissions[area] || permissions[area] === flags));
+      requireValid(!areas.has(key) || areas.get(key) === area);
+      permissions[area] = flags;
+      areas.set(key, area);
+    }
+  } else permissions[0] = 1;
+  const prefix = state && new Uint8Array(geometryEnd + pos - tagsStart);
+  if (state) {
+    prefix.set(bytes.subarray(0, geometryEnd));
+    prefix.fill(0, 16, 20); // Ignore the variable blocker count.
+    prefix.set(bytes.subarray(tagsStart), geometryEnd);
+  }
+  const reuse = state && state.prefix?.length === prefix.length && prefix.every((v,i) => v === state.prefix[i]);
   const next = new Map();
   let rasterized = 0;
   function buildTile(tile, build) {
@@ -106,6 +125,7 @@ function bake(bytes, state) {
   }
   const result = generateTiledNavMesh(xyz, indices, {
     cs, ch, walkableSlopeAngle, tileSize, walkableHeight, walkableClimb, walkableRadius,
+    areas: tagged ? areas : null, permissions,
     buildTile: state ? buildTile : undefined, offMeshConnections, blockers, minRegionArea: 0, mergeRegionArea: 0, maxSimplificationError: 0.1,
   });
   if (!result.success) throw new Error(result.error);
