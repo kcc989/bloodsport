@@ -26,7 +26,8 @@ path requests 600 per mode at 1440p on a non-fallback Apple WebGPU adapter.
 
 Open `summary.md` in the output directory. The script checks that the
 isolated CPU and browser runs use the same compiled artifacts. It compares
-the final solver bytes and both captures across the four read strategies.
+the final solver bytes, the exact data sent to the GPU and both captures
+across the four read strategies.
 Use **Browser simulation** for the 4 ms target and **Synchronized** to
 inspect total measured latency. This includes waiting for timestamp
 readback and cannot establish display FPS. **GPU passes** takes the p95
@@ -61,8 +62,9 @@ working tree. The build hashes all web artifacts and stores the SDK revision
 and archive digest in `build.json`. The runner verifies these inputs, starts
 a loopback server, requires the requested backend and saves `report.json`,
 `state.bin`, `start.png` and `end.png` per mode. Compare runs scalar, spatial, bulk and
-vectors. It requires identical saves and decoded pixels at each endpoint
-before writing `comparison.json`. Use `--mode scalar` (default),
+vectors. It requires identical saves, GPU inputs and decoded pixels at each
+endpoint before writing `comparison.json`. Apple GPUs get a small
+[pixel allowance](#pixel-differences-on-apple-gpus). Use `--mode scalar` (default),
 `--mode spatial`, `--mode vectors` or `--mode bulk` for a single run. Frame counts from 3 to 1,100 are supported with a
 ten-minute browser limit. A short run checks functionality only.
 
@@ -128,7 +130,9 @@ scale. The bound applies to this fixed mesh and clip only.
 Each run writes its report, two PNGs and solver save. The parent
 `selection.json` is written only after identical solver saves across all
 three policies and exact decoded RGB matches between `all` and `compact`
-at both endpoints. It records how many pixels changed for `tiered`.
+at both endpoints. On Apple GPUs `all` and `compact` can differ within the
+[pixel allowance](#pixel-differences-on-apple-gpus), and `tiered` must exceed
+it. It records how many pixels changed for `tiered`.
 The report separates step, body reads, visibility, pose, command submission,
 three timestamped WebGPU passes and synchronized wall time. The simulation
 timer includes animation preparation. Only the endpoint frames are captured.
@@ -193,7 +197,7 @@ within one preset. Only the two 1440p configurations exercise the target size.
 
 ## Apple Silicon hardware run
 
-This local entry point is **unverified on macOS**. Use a clean native arm64
+Use a clean native arm64
 shell on an Apple Silicon Mac, local Google Chrome with WebGPU timestamp
 queries, Git, Node 22+, Xcode command line tools, Python 3.12, rustup and a current
 stable Rust. Set up the Python environment once, then run from the root.
@@ -215,6 +219,22 @@ sets SwiftShader flags. Check the chip name before comparing with the M4 Pro
 target. Browser WebGPU timing precision may be reduced. This measures a
 synchronized Chrome workload. Native Metal and display cadence require
 separate tests. Results stay local.
+
+### Pixel differences on Apple GPUs
+
+The flat shading takes each normal from the screen derivatives of the
+world position. On an M4 Pro these derivatives are not exactly repeatable
+where triangles meet inside a character. A probe sent identical data to 16
+fresh devices. Vertices and shadow maps always matched, but the first color
+image differed at no more than a few hundred of 3,686,400 pixels, and a few
+later images differed too. With a fixed normal in place of the derivatives every image
+matched. A warm-up frame does not prevent this.
+
+The runner therefore hashes the camera, vertices and joint matrices sent to
+the GPU for both captures. These hashes must match exactly in all modes, on
+every host. Captures must also match exactly on SwiftShader. On Apple GPUs
+at most one pixel in 1,000 can differ from the scalar capture.
+`comparison.json` records the counts in `pixels_from_scalar`.
 
 ## What is timed
 

@@ -25,19 +25,21 @@ def table(folder, apple):
     cpu = read("cpu.json")
     run = read("measurement/comparison.json")
     require(cpu["build"] == run["build"] == read("project/build.json"), "mixed builds")
+    pixels = max(n for row in run["pixels_from_scalar"].values() for n in row.values())
     backend = "Apple GPU" if apple else "SwiftShader software"
     lines = [
         "# Crossing · 50 bodies and 50 characters",
         "",
         f'{backend}, Chromium {run["browser"]}, {run["quality"]}, {run["count"]} measured frames per mode.',
-        f'SDK `{run["build"]["revision"]}`. The four modes matched both captures and the final solver save.',
+        f'SDK `{run["build"]["revision"]}`. The four modes sent identical data to the GPU and ended with the same solver save.',
+        f"Pixels that differ from scalar, at most: {pixels} in one capture.",
         "",
         "| Mode | Node CPU | Browser simulation | Encode and submit | GPU passes | Synchronized | Calls per tick |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for mode in MODES:
         data = read(f"measurement/{mode}/report.json")
-        for key in ("build", "adapter", "browser", "quality", "state_sha256", "warmup"):
+        for key in ("build", "adapter", "browser", "quality", "state_sha256", "inputs_sha256", "warmup"):
             require(data[key] == run[key], "mixed reports for " + key)
         stats = summarize(data, run["count"], apple, run["quality"], mode)
         require(stats == run[mode], "stale summary")

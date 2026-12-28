@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 import unittest
 
+from PIL import Image
+
 from repeat import MODES, combine
-from run import PROFILES, summarize
+from run import PROFILES, changed, noise_limit, summarize
 from suite import p95_passes
 
 
@@ -20,6 +22,19 @@ class ReportTest(unittest.TestCase):
                 dict(skin_ms=1, shadow_ms=1, color_ms=7)] * 7
         rows.append(dict(skin_ms=9, shadow_ms=9, color_ms=9))
         self.assertEqual(p95_passes(rows), 9)
+
+    def test_pixel_limits(self):
+        left = Image.new("RGBA", (100, 50), (10, 20, 30, 255))
+        right = left.copy()
+        self.assertEqual(changed(left, right), 0)
+        right.putpixel((3, 4), (10, 21, 30, 255))
+        right.putpixel((5, 6), (10, 20, 30, 254))
+        self.assertEqual(changed(left, right), 2)
+        # Software captures stay exact. Apple allows one pixel per thousand.
+        self.assertEqual(noise_limit(left, False), 0)
+        self.assertEqual(noise_limit(left, True), 5)
+        with self.assertRaisesRegex(ValueError, "image formats"):
+            changed(left, right.convert("RGB"))
 
     def test_summary(self):
         self.assertEqual(summarize(self.data, 60, False), self.data["summary"])
