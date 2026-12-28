@@ -1,0 +1,29 @@
+namespace stream_web
+
+pub extern service Files {
+    fn pull(slot:u32, limit:u64, mut dst:[u8]) -> i64 = "bs_local_pull"
+}
+
+@export("bs_local_load")
+pub fn load(manifest:[u8], mut out:[u32]) -> i32 needs { Files } {
+    let session = try { skin_stream.open(manifest)? } catch { _ => return -2 }
+    let scratch = std.bytes.Bytes.zeroed(65536)
+    let result = 1i32
+    for slot in 0u64..2u64 {
+        while true {
+            let n = Files.pull(slot.to_u32(),session.size(slot),mut scratch.slice_mut(0,65536))
+            let state = platform.transfer_result(n,65536)
+            if state is .Chunk(used) {
+                if session.chunk(slot,scratch.view_of()[0..used]) { continue }
+                result = -1
+            } else {
+                result = session.end(slot,state)
+            }
+            break
+        }
+        if result != 1 { break }
+    }
+    if result == 1 { result = session.decode(mut out) }
+    session.close()
+    result
+}

@@ -1,0 +1,4 @@
+Package {
+    name:"stream_native", entry:"stream_native.main", caps:[.Clock,.Stdio]
+    deps:[Dep {name:"skin_stream"}, Dep {name:"platform"}, Dep {name:"platform_native",allow_ffi:true}]
+}

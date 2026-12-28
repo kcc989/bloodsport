@@ -1,0 +1,65 @@
+namespace skin_stream
+
+/// Application policy for one cooked pair. The asset catalog owns staged data.
+pub struct Session {
+    priv catalog: assets.Catalog
+    priv handles: [assets.Handle;2]
+    priv sizes: [u64;2]
+}
+
+pub fn open(manifest:[u8]) -> Session fails { bloodshot.Error, assets.CatalogError } {
+    let m = assets.read_manifest(manifest)?
+    let c = assets.skin_catalog(m, 16777216u64, 65536u64)?
+    let mesh = c.load(0)?
+    let clip = c.load(1)?
+    Session { catalog:move c, handles:[mesh,clip], sizes:[m.mesh_bytes,m.clip_bytes] }
+}
+
+pub fn Session.size(s:Session, slot:u64) -> u64 {
+    if slot > 1 { return 0 }
+    s.sizes[slot]
+}
+
+pub fn Session.chunk(mut s:Session, slot:u64, bytes:[u8]) -> bool {
+    if slot > 1 { return false }
+    if s.catalog.request(s.handles[slot]) is .Some(range) {
+        return s.catalog.supply(range,bytes)
+    }
+    false
+}
+
+/// Only transport EOF permits advancing to the next file.
+pub fn Session.end(mut s:Session, slot:u64, state:platform.Transfer) -> i32 {
+    if slot > 1 { return -1 }
+    let h = s.handles[slot]
+    if state is .Cancelled {
+        let cancelled = s.catalog.cancel(h)
+        return -8
+    }
+    if s.catalog.request(h) is .Some(range) {
+        let missing = s.catalog.missing(range)
+    }
+    if state is .TooLarge { return -9 }
+    if !(state is .Complete) { return -1 }
+    if s.catalog.status(h) == .Corrupt { return -10 }
+    if s.catalog.status(h) == .Ready { return 1 }
+    -3
+}
+
+pub fn Session.decode(s:Session, mut out:[u32]) -> i32 {
+    if out.len < 3 { return -1 }
+    let rig = try { s.catalog.skin(s.handles[0],s.handles[1])? } catch { _ => return -11 }
+    let info = assets.skin_metadata(rig)
+    out[0] = info.vertices.to_u32()
+    out[1] = info.joints.to_u32()
+    out[2] = info.tracks.to_u32()
+    1
+}
+
+pub fn Session.close(move s:Session) {
+    for h in s.handles {
+        let cancelled = s.catalog.cancel(h)
+        assert s.catalog.release(h)
+    }
+    assert s.catalog.reserved() == 0
+}

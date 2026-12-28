@@ -1,0 +1,61 @@
+namespace stream_native
+
+priv fn load(root:platform_native.AssetRoot, key:[u8], slot:u64, mut session:skin_stream.Session, stop:bool)
+    -> i32 needs { platform_native.AssetFiles, std.sys.Clock } {
+    let .Started(request) = platform_native.begin_read(root,key,session.size(slot))
+        else { return session.end(slot,.Rejected { reason:.Failed }) }
+    let scratch = std.bytes.Bytes.zeroed(65536)
+    let result = -1i32
+    while true {
+        let state = platform_native.poll_read(request,mut scratch.slice_mut(0,65536))
+        if state is .Pending {
+            std.sys.Clock.sleep(std.time.nanos(1000000))
+            continue
+        }
+        if state is .Chunk(used) {
+            if !session.chunk(slot,scratch.view_of()[0..used]) { break }
+            if stop {
+                let cancelled = platform_native.cancel_read(request)
+                result = session.end(slot,.Cancelled)
+                break
+            }
+            continue
+        }
+        result = session.end(slot,state)
+        break
+    }
+    if !platform_native.close_read(move request) { return -1 }
+    result
+}
+
+priv fn inspect(root:platform_native.AssetRoot, mut out:[u32], stop:bool)
+    -> i32 needs { platform_native.AssetFiles, std.sys.Clock } {
+    let bytes = std.bytes.Bytes.zeroed(4096)
+    let .Ready(n) = platform_native.read_asset(root,b"manifest.json",mut bytes.slice_mut(0,4096))
+        else { return -2 }
+    let session = try { skin_stream.open(bytes.view_of()[0..n])? } catch { _ => return -2 }
+    let status = load(root,b"mesh.bmas",0,mut session,stop)
+    if status == 1 { status = load(root,b"clip.bmas",1,mut session,false) }
+    if status == 1 { status = session.decode(mut out) }
+    session.close()
+    status
+}
+
+pub enum Error { Open, Load, Close }
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let options = std.sys.Stdio.read_all_bytes(16)?
+    let restart = std.bytes.eq(options.view_of(),b"restart")
+    provide { platform_native.AssetFiles } {
+        let .Opened(root) = platform_native.open_assets(".") else { fail Error.Open }
+        let out = [0u32;3]
+        let status = inspect(root,mut out,restart)
+        if restart && status == -8 { status = inspect(root,mut out,false) }
+        if !platform_native.close_assets(move root) { fail Error.Close }
+        if status != 1 {
+            std.sys.Stdio.write_out("Load failed ($status)\n")?
+            fail Error.Load
+        }
+        if restart { std.sys.Stdio.write_out("Cancelled and restarted\n")? }
+        std.sys.Stdio.write_out("${out[0]} vertices · ${out[1]} joints · ${out[2]} tracks\n")?
+    }
+}
