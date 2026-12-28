@@ -1,7 +1,8 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
-#if defined(__APPLE__) && defined(BS_EXPERIMENTAL_APPLE_REPLACE)
+// POSIX-only Darwin headers hide O_NOFOLLOW and silently disable rooted reads.
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #endif
 #define _POSIX_C_SOURCE 200809L
@@ -59,11 +60,8 @@ static int check_read_version(int fd, const struct stat *before) {
     struct stat after;
     if (fstat(fd, &after)) return -1;
     if (after.st_size != before->st_size) return -12;
-#if defined(__APPLE__) && defined(_DARWIN_C_SOURCE)
+#if defined(__APPLE__)
     struct timespec a = before->st_mtimespec, b = after.st_mtimespec;
-#elif defined(__APPLE__)
-    struct timespec a = {before->st_mtime, before->st_mtimensec};
-    struct timespec b = {after.st_mtime, after.st_mtimensec};
 #else
     struct timespec a = before->st_mtim, b = after.st_mtim;
 #endif
@@ -292,9 +290,7 @@ int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity) {
 }
 int32_t bs_files_cancel(uint32_t token) { (void)token; return -6; }
 int32_t bs_files_release(uint32_t token) { (void)token; return -6; }
-#endif
 
-#if !defined(BS_PROJ_NOFOLLOW) || !BS_PROJ_NOFOLLOW
 int64_t bs_files_begin_at(uint32_t id, const uint8_t *name, size_t len, uint64_t limit, uint64_t start) {
     if (!start) return bs_files_begin(id, name, len, limit);
     return -6;

@@ -39,7 +39,7 @@ flags=(-target x86_64-windows-gnu -O2 -std=c23 -Wall -Werror -I"$sdl/include" -I
 "$zig" cc "${flags[@]}" platform-only/tests/windows_files.c files.obj -o "$out/files.exe"
 file "$out/files.exe"
 objdump -p "$out/files.exe" > "$out/files.exe.imports"
-for symbol in GetFileInformationByHandle MultiByteToWideChar ReadFile DuplicateHandle; do
+for symbol in GetFileInformationByHandle MultiByteToWideChar SetFilePointerEx ReadFile DuplicateHandle; do
     grep -wq "$symbol" "$out/files.exe.imports"
 done
 "$zig" cc -target x86_64-windows-gnu ir/*.ll.obj window.obj files.obj "$sdl/lib/libSDL2.dll.a" \

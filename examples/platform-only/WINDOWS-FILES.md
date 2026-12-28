@@ -43,6 +43,13 @@ Cancellation wakes a waiting producer and suppresses late output. Release
 every request, even after cancellation. Release joins the worker and can
 wait for in-flight OS calls. The API provides no file writes.
 
+`begin_read_at(root,key,limit,start)` checks the whole file against the
+limit before validating the unsigned offset. Past EOF yields InvalidOffset
+and exact EOF completes without data. The worker uses `SetFilePointerEx`
+on the same synchronous handle it checked and reports an I/O failure if
+the returned position differs. No prefix is read or verified. Verify the
+assembled content before use. A zero start retains the original read path.
+
 Bloodshot's pinned `src/project_posix.h` contains the POSIX read helpers.
 No corresponding Windows handle-relative implementation was found there.
 The [Windows adapter](../../backends/platform-native/files_windows.h) uses
@@ -66,7 +73,8 @@ to a trusted local NTFS working directory. Run the following in PowerShell.
 The script creates a disposable tree with a junction and hard link to a
 sibling fixture. It tests normal and undersized reads, invalid names,
 missing files, directory and link rejection, async limit errors,
-cancellation, restart, root lifetime, stale tokens and 164001 ordered
+cancellation, unaligned restart, exact and past EOF, maximum unsigned
+offset, whole-file limit precedence, root lifetime, stale tokens and 164001 ordered
 bytes. Expect a success message and exit code zero. Failure to create
 either link invalidates the smoke test. The script removes its fixture
 after unlinking the junction.
