@@ -1,6 +1,6 @@
 // Pass timestamps are meaningful only when the adapter exposes TimestampQuery.
 // Copy six ticks after the frame. Map outside the measured render passes.
-static void measure_passes(Capture c, LitPass *pass) {
+static WGPUBuffer begin_ticks(Capture c, LitPass *pass, double *scale) {
   bool supported = wgpuDeviceHasFeature(c.device, WGPUFeatureName_TimestampQuery);
   WGPUBuffer resolve = NULL;
   double period = 0;
@@ -17,6 +17,20 @@ static void measure_passes(Capture c, LitPass *pass) {
     CHECK(resolve && pass->timestamps && isfinite(period) && period>0 && limits.readback>=48);
   }
   printf("timestamp_ns_per_tick %.9g\n", period);
+  *scale=period;
+  return resolve;
+}
+
+static void end_ticks(LitPass *pass,WGPUBuffer resolve) {
+  if (resolve) wgpuBufferRelease(resolve);
+  if (pass->timestamps) wgpuQuerySetRelease(pass->timestamps);
+  pass->timestamps = NULL;
+}
+
+static void measure_passes(Capture c, LitPass *pass) {
+  double period;
+  WGPUBuffer resolve=begin_ticks(c,pass,&period);
+  bool supported=resolve!=NULL;
   for (unsigned n=1; n<=50; n=(n==1 ? 10 : n*5)) {
     for (unsigned frame=0; frame<25; ++frame) {
       gfx_LitView view;
@@ -49,7 +63,5 @@ static void measure_passes(Capture c, LitPass *pass) {
       puts("");
     }
   }
-  if (resolve) wgpuBufferRelease(resolve);
-  if (pass->timestamps) wgpuQuerySetRelease(pass->timestamps);
-  pass->timestamps = NULL;
+  end_ticks(pass,resolve);
 }

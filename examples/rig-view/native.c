@@ -37,6 +37,7 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 }
 
 #include "timer.h"
+#include "reuse.h"
 #include "compact.h"
 #include "dense.h"
 #include "spot.h"
@@ -44,6 +45,7 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 #include "full.h"
 
 int main(int argc, char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--reuse")) { load_rig(); return reuse_bench(); }
   if (argc==2 && !strcmp(argv[1],"--full")) { load_rig(); return full_bench(); }
   if (argc==2 && !strcmp(argv[1],"--many")) { load_rig(); return many_bench(); }
   if (argc==2 && !strcmp(argv[1],"--spot")) { load_rig(); return spot_bench(); }

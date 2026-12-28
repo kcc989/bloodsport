@@ -187,15 +187,16 @@ function session() {
       } catch (error) { label.textContent=error.message; }
     },options);
     status();
-    let pausedFrame=null, probeRedraw=false;
+    const incremental=gpu && !studio && !morph && !params.has("full");
+    let previous=null, lastFrame=null, probeRedraw=false;
     function pump(ms) {
       try {
         if (playing) tick = Math.floor(ms * 0.06) % frames;
         const w = canvas.clientWidth, h = canvas.clientHeight, n = (gpu ? 0 : nv * count) + 4;
-        // The scene is deterministic while paused. No GPU work is needed
-        // until an input, material, camera or viewport changes.
-        const key=playing?null:[w,h,tick,count,x,pan,shadows,flags].join("/");
-        if (key!==null && pausedFrame===key) {
+        // A high refresh display can repeat a simulation step. No GPU work
+        // is needed until an input, pose, camera or viewport changes.
+        const key=playing && !incremental ? null : [w,h,tick,count,x,pan,shadows,flags].join("/");
+        if (key!==null && lastFrame===key) {
           if (probeRedraw) {
             target.redraw(new Uint8Array(app.memory.buffer,view,64));
             probeRedraw=false;
@@ -203,7 +204,7 @@ function session() {
           request=requestAnimationFrame(pump);
           return;
         }
-        pausedFrame=null;
+        lastFrame=null;
         const args = [bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan];
         if (morph ? app.rig_morph_batch(...args,curves,240,weights,100) : app.rig_batch(...args)) {
           let bytes = paint ? app.rig_finish(view,1,lighting,1,flags) : studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
@@ -224,13 +225,22 @@ function session() {
           const mem = app.memory.buffer;
           if (directions && !paint) new Float32Array(mem,view+92,1)[0]=2;
           const visible = new Uint32Array(mem, view + 100, 1)[0];
-          target.submit(w, h, new Uint8Array(mem, flags&262144 ? full : grouped ? receiver : projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
+          // With every actor visible, tick determines the complete palette
+          // and count determines the fixed floor and directional light.
+          const transforms=gpu ? new Uint8Array(mem,joints,visible*nj*48) : null;
+          const eligible=incremental && visible===count && w && h;
+          const same=eligible && previous && previous.w===w && previous.h===h &&
+            previous.count===count && previous.shadows===shadows;
+          if (same && previous.tick===tick) target.redraw(new Uint8Array(mem,view,64));
+          else if (same && previous.x===x && previous.pan===pan) target.repose(transforms);
+          else target.submit(w, h, new Uint8Array(mem, flags&262144 ? full : grouped ? receiver : projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
-            gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
+            transforms,
             morph ? new Float32Array(mem,weights,visible*2) : null);
+          previous=eligible ? {tick,count,w,h,x,pan,shadows} : null;
           if (w && h) {
-            pausedFrame=key;
-            probeRedraw=key!==null && params.has("probe");
+            lastFrame=key;
+            probeRedraw=!playing && params.has("probe");
           }
         } else if (w && h) throw Error("Skinning failed");
         request = requestAnimationFrame(pump);

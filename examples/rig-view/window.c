@@ -26,6 +26,7 @@ int main(void) {
   wgpuSurfaceCapabilitiesFreeMembers(caps);
 
   LitPass pass = {0};
+  RigHistory history = {0};
   bool playing = true, shadows = true, quit = false, configure = true, dirty = true;
   bool shadow_key = false, rebuild=false;
   float orbit = 0.36f, pan = 0;
@@ -127,7 +128,7 @@ int main(void) {
       CHECK(prepare(&constants, tick, count, w, h, orbit, shadows, pan));
       WGPUTextureView output = wgpuTextureCreateView(frame.texture, NULL);
       WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
-      CHECK(encode(&pass, c, enc, output, &constants));
+      CHECK(rig_present(&history,&pass,c,enc,output,&constants,tick,count));
       WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
       wgpuQueueSubmit(c.queue, 1, &cmd);
       wgpuCommandBufferRelease(cmd);

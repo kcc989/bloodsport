@@ -762,6 +762,19 @@ static inline bool lit_record(LitPass *p,WGPUCommandEncoder enc,LitDraw draw,WGP
   return true;
 }
 
+// Replace only the joint palette. Caller preserves the entire layout,
+// receiver data, camera, lights, material table and any morph weights.
+// As with lit_record, submit the encoder before reusing this slot.
+static inline bool lit_repose(LitPass *p,WGPUQueue queue,WGPUCommandEncoder enc,WGPUTextureView target,
+                              const void *palette,size_t bytes) {
+  if (!p || !p->can_redraw || !queue || queue!=p->upload_queue || !enc || !target ||
+      !p->skin || !palette || !bytes || bytes>p->frame_limit ||
+      bytes!=48ull*p->retained.instances*p->joints) return false;
+  wgpuQueueWriteBuffer(queue,p->palette,0,palette,bytes);
+  p->frame_bytes=bytes;
+  return lit_record(p,enc,p->retained,target);
+}
+
 // Reuse the last recorded geometry, materials and shadow map. The application
 // guarantees the camera move preserves visibility, LOD and transparency order.
 static inline bool lit_redraw(LitPass *p,WGPUQueue queue,WGPUCommandEncoder enc,WGPUTextureView target,
