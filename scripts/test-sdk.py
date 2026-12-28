@@ -40,11 +40,38 @@ install(archive, "math", ["bs_math"])
 install(archive, "hierarchy", ["bs_scene"])
 install(archive, "sound", ["bloodsport.audio"])
 install(archive, "bad", ["physics"], "package unavailable")
+install(archive, "unavailable", ["bs_clock"], "--with-extras")
+extras = stage / "extras.tar.gz"
+subprocess.run([sys.executable, sdk, extras, "--with-extras"], check=True)
+for name in ("clock", "action", "world", "replay"):
+    install(extras, name, ["bs_" + name])
+    assert (stage / name / "extras/replay/LICENSE.bloodshot").exists() == (name == "replay")
+    assert not (stage / name / "packages").exists()
+subprocess.run([sys.executable, sdk, extras, "--install", stage / "ordinary"], check=True)
+assert not (stage / "ordinary/extras").exists()
+combined = stage / "combined.tar.gz"
+subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"], check=True)
+graph["sensing"] = dict(path="packages/physics/sensing", version="0.1.0",
+                        deps=["bs_action", "physics"], caps=[], allow_ffi=False)
+check(graph)
+try:
+    check({**graph, "input": {**graph["input"], "deps": ["sensing"]}})
+except ValueError as error:
+    assert "optional component" in str(error)
+else:
+    raise AssertionError("transitive optional dependency allowed")
+install(combined, "sensors", ["sensing"])
+install(combined, "body", ["physics"])
+assert not (stage / "body/extras").exists()
+install(extras, "no-solver", ["sensing"], "--with-hosts")
+install(combined, "timed", ["bs_clock", "gfx"])
+assert not (stage / "timed/extras/world").exists()
 extended = stage / "hosts.tar.gz"
 repeat = stage / "repeat-hosts.tar.gz"
 for path in (extended, repeat):
     subprocess.run([sys.executable, sdk, path, "--with-hosts"], check=True)
 assert extended.read_bytes() == repeat.read_bytes()
+install(extended, "no-actions", ["sensing"], "--with-extras")
 install(extended, "implicit", [], "require explicit")
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
@@ -82,6 +109,8 @@ assert (scene / "backends/gfx-wgpu/list.h").is_file()
 assert (scene / "backends/gfx-wgpu/commands.h").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
+assert (scene / "backends/gfx-web/lit.js").is_file()
+assert (scene / "backends/gfx-web/lit.wgsl").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
          "--package", "physics", "--package", "gfx"]
 assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())
@@ -106,6 +135,18 @@ except ValueError as error:
     assert "unpackaged graphics import" in str(error)
 else:
     raise AssertionError("missing readback adapter accepted")
+for suffix in ("js", "wgsl"):
+    partial = changed.copy()
+    partial.pop("backends/gfx-web/lit." + suffix)
+    try:
+        hosts(partial)
+    except ValueError as error:
+        assert "incomplete graphics host" in str(error)
+    else:
+        raise AssertionError("incomplete lit adapter accepted")
+# Retain archives from before the lit adapter was an option.
+partial.pop("backends/gfx-web/lit.js")
+assert "backends/gfx-web/lit.js" not in hosts(partial)["gfx"]
 changed["backends/physics-rapier/Cargo.lock"] += b"# drift"
 changed["SHA256SUMS"] = hashes(changed)
 with tarfile.open(repeat, "w:gz") as tar:

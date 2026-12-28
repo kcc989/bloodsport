@@ -18,6 +18,9 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [07dfc1f](https://github.com/kcc989/bloodsport/commit/07dfc1fa4afd5c901e1371af9352845c78fa3cfb) | [Optional packages](SDK.md#select-helpers-independently) and Crossing smoke check | Isolated clock, action, replay and world installations executed 3, 7, 2 and 5 tests. The browser build matched all eight Crossing artifact digests from 3daeaed and passed three timed frames. Node checked 1,200 steps and 2,460,000 joint translations. |
+| [eae68e8](https://github.com/kcc989/bloodsport/commit/eae68e8908bddbaa058763ea9b5ef6b14651c91e) | `scripts/check-sdk.sh` and [sensing client](../scripts/conformance/sensing.sh) | Portable and host archive pairs were byte-identical within each format. All 11 clock and action tests and the WASM boundary checks passed. Two sensing tests passed. All 507 native scans matched the analytic oracle and Chromium reproduced the traces within 1e-5. |
+| [3daeaed](https://github.com/kcc989/bloodsport/commit/3daeaedd562148a27f59c1edeb6e3d75b53f5d01) | [Crossing](../scripts/conformance/crowd) | 50 animated instances with 50 dynamic bodies at 1440p. Across 60 measured frames the p95 simulation was 1.950 ms. The synchronized frame took 989.635 ms at p95 on SwiftShader. |
 | [12be504](https://github.com/kcc989/bloodsport/commit/12be50412915c6e915b7cbe082a896a5f4372004) | [Default CI including reuse and audio checks](https://github.com/kcc989/bloodsport/actions/runs/52231852231) | Passed in 72 s. |
 | [305b63d](https://github.com/kcc989/bloodsport/commit/305b63dc5749d5f570b65fc58101c2f39845a538) | [Audio and Pilot clients](../scripts/conformance/SERVICES.md) | Both used host archive `1fa9c1bbfe303d979da3ead2994ccfb7f2a8a3b26a56d740bf7d755c25313f4e`. All 15 audio tests, native PCM and Web Audio passed. Native and browser trajectories matched with 45 contact steps for direct travel and zero for steering. |
 | [967da34](https://github.com/kcc989/bloodsport/commit/967da34dff080c2ad14e7ed4e78b81fd13445775) | `scripts/full.sh` | Passed in 572 s. Default Blood checks passed 167 tests (24 executed, 143 cached). The final workspace pass executed all 223 tests with no skips or refusals. All 12 Rust tests passed. |
@@ -164,10 +167,12 @@ Firefox are outside this matrix.
 Prioritize the following [specification targets](SPEC.md#12-acceptance-criteria-and-performance-targets)
 when validating a release candidate.
 
-1. Measure the same integrated 50-character, 50-body workload at 1440p
-   on a physical GPU. Report CPU and GPU timing, allocation counts and
-   host calls separately. The current rig and solver runs use different
-   scenes. SwiftShader timings cannot establish the Apple M4 Pro target.
+1. Run [Crossing on Apple Silicon](../scripts/conformance/crowd#apple-silicon-hardware-run)
+   and separately measure native presentation at 1440p with one and
+   50 characters. The integrated software test meets the 4 ms simulation
+   threshold on its recorded run. It misses the frame budget and leaves
+   the Apple M4 Pro target unverified. The 201 scalar solver calls per tick
+   are a candidate for batching if profiling shows bridge overhead.
 2. Combine resize and loss recovery with a hardware soak and measure
    driver allocations. The [lifetime tests](../scripts/conformance/LIFETIME.md)
    track repeated creation and release at a fixed size. The indexed test
@@ -178,3 +183,13 @@ when validating a release candidate.
    visible feedback latency or sustained capture rate.
 4. Exercise the source kits on additional platforms and audit native
    dependencies before distribution. Original SDK licensing is undecided.
+
+## Which evidence applies to a release
+
+| Spec area | Evidence available | Remaining check |
+| --- | --- | --- |
+| Independent composition | [Service clients](../scripts/conformance/SERVICES.md), [optional helpers](SDK.md#select-helpers-independently) and [custom world](../examples/custom-world) | Repeat selected installations on other operating systems. |
+| Physics and replay | Same-backend 10,000-step runs, checkpoint restoration and sensor queries | Confirm the intended shipping backend, version and settings. |
+| Character motion | [Two-rig foot tests](../examples/animation/lock) and [Crossing](../scripts/conformance/crowd) | Report attachment and planted-foot RMS on representative clips. The crowd uses cached poses and spherical colliders. |
+| Rendering and cleanup | Browser pass timestamps, [teardown](../scripts/conformance/LIFETIME.md) and device recreation | Measure physical driver memory and end-to-end presentation. |
+| Input, capture and iteration | Input edges and recorded trajectories, sampled images and CI times | Measure input-to-display latency, distinct capture rate and warm tuning reload under the same load. |

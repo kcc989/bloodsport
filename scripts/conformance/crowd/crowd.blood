@@ -1,0 +1,90 @@
+namespace rig_view
+
+// The host reserves opaque storage. Only the application interprets it.
+@repr(C)
+pub struct Runner {
+    world: u32
+    body: u32
+    floor: u32
+    delta: [f32; 3]
+}
+
+@export("crowd_size")
+pub fn crowd_size() -> u32 { (std.mem.size_of<Runner>()*50).to_u32() }
+
+@export("crowd_allocs")
+pub fn crowd_allocs() -> u64 { std.perf.heap_allocs() }
+
+priv fn lane(k: u64) -> f32 { ((k%10).to_f32()-4.5)*2.2 }
+priv fn row_z(k: u64) -> f32 { ((k/10).to_f32()-2.0)*2.6 }
+
+// Use the same scalar solver interface as Relay. The application owns
+// one fixed floor and 50 frictionless dynamic balls with gravity.
+@export("crowd_open")
+pub fn crowd_open(mut runners: [Runner]) -> u32 {
+    if runners.len != 50 || runners[0].world != 0 { return 0 }
+    provide { physics.Solver } {
+        let w = physics.Solver.create(0.0,-9.81,0.0)
+        if w == 0 { return 0 }
+        let floor = physics.Solver.insert(w,0,1,0.0,-0.5,0.0,20.0,0.5,80.0,
+            0,0,1,1,0,0,0.0,0.0,1.0,0)
+        for i in 0..50 {
+            let body = physics.Solver.insert(w,1,0,lane(i),0.3,row_z(i),0.3,0.0,0.0,
+                0,0,1,1,0,0,0.0,0.0,1.0,0)
+            // Equal speeds within each lane keep the rows separated.
+            if floor == 0 || body == 0 ||
+                physics.Solver.velocity(w,body,0.0,0.0,2.0+lane(i)*0.01) == 0 {
+                let closed = physics.Solver.close(w)
+                runners[0].world = 0
+                return 0
+            }
+            runners[i] = Runner { world: w, body, floor, delta: [0.0; 3] }
+        }
+        1
+    }
+}
+
+@export("crowd_step")
+pub fn crowd_step(mut runners: [Runner], tick: u32, mut travel: [f32]) -> u32 {
+    if runners.len != 50 || travel.len < 50 || tick > 1200 { return 0 }
+    provide { physics.Solver } {
+        let w = runners[0].world
+        if physics.Solver.step(w,1.0/60.0,1) == 0 { return 0 }
+        for i in 0..50 {
+            let body = runners[i].body
+            if physics.Solver.pair(w,body,runners[i].floor) != 2 { return 0 }
+            let x = physics.Solver.component(w,body,0)
+            let y = physics.Solver.component(w,body,1)
+            let z = physics.Solver.component(w,body,2)
+            if !std.f32.is_finite(x+y+z) { return 0 }
+            travel[i] = z-row_z(i)
+            // Subtract camera travel and the starting grid in rig_batch.
+            runners[i].delta = [x-lane(i),y-0.3,travel[i]-(tick+1).to_f32()/30.0]
+        }
+        1
+    }
+}
+
+@export("crowd_place")
+pub fn crowd_place(runners: [Runner], mut joints: [gfx.Joint]) -> u32 {
+    if runners.len != 50 || joints.len != 50*41 { return 0 }
+    for i in 0..50 {
+        let d = runners[i].delta
+        for j in i*41..(i+1)*41 {
+            joints[j].x[3] += d[0]*0.21
+            joints[j].y[3] += d[1]*0.21
+            joints[j].z[3] += d[2]*0.21
+        }
+    }
+    1
+}
+
+@export("crowd_close")
+pub fn crowd_close(mut runners: [Runner]) -> u32 {
+    if runners.len != 50 { return 0 }
+    provide { physics.Solver } {
+        let result = physics.Solver.close(runners[0].world)
+        runners[0].world = 0
+        result
+    }
+}
