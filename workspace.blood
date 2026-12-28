@@ -18,6 +18,7 @@ Workspace {
         "examples/nav",
         "examples/physics",
         "examples/platform-only",
+        "examples/platform-only/replay",
         "examples/platformer",
         "examples/rig-view",
         "examples/skin",
