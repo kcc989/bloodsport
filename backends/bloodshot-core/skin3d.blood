@@ -60,24 +60,34 @@ priv struct BindingRoot {
 
 priv fn invalid(detail: str) -> Error { err(ErrorKind.Io, detail) }
 
+@derive(Copy, Eq)
+priv enum BindingRole { Data, Joints, Weights, Tangent }
+
 /// glb_stream treats SCALAR as an index and does not accept MAT4 or integer
-/// joint vectors. Accept only tightly packed skin and clip data in this subset.
-priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, joints: bool, size: u64)
+/// joint vectors. Only vertex attributes may use interleaved storage.
+priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, role: BindingRole, size: u64)
     -> GlbStream fails { Error } {
     if id >= doc.accessors.len() { fail invalid("skin: missing accessor") }
     let a = doc.accessors[id]
     if a.type != kind || a.bufferView >= doc.bufferViews.len() || a.count == 0 ||
-        a.count > 16777216 || a.normalized || a.sparse is .Some(_) {
+        a.count > 16777216 || a.sparse is .Some(_) {
         fail invalid("skin: expected dense accessor")
     }
-    let bytes = if joints && a.componentType == 5121 { 1u64 }
-        else if joints && a.componentType == 5123 { 2u64 }
-        else if !joints && a.componentType == 5126 { 4u64 }
+    let integer = a.componentType == 5121 || a.componentType == 5123
+    if a.normalized != (role == BindingRole.Weights && integer) ||
+        (integer && role != BindingRole.Joints && role != BindingRole.Weights) {
+        fail invalid("skin: invalid component normalization or role")
+    }
+    let bytes = if a.componentType == 5121 { 1u64 }
+        else if a.componentType == 5123 { 2u64 }
+        else if role != BindingRole.Joints && a.componentType == 5126 { 4u64 }
         else { fail invalid("skin: unsupported component type") }
     let v = doc.bufferViews[a.bufferView]
-    let step = bytes * width
-    if v.buffer != 0 || v.byteStride != 0 || v.byteOffset > size || v.byteLength > size-v.byteOffset ||
-        a.byteOffset > v.byteLength || a.count*step > v.byteLength-a.byteOffset ||
+    let packed = bytes * width
+    let step = if v.byteStride == 0 { packed } else { v.byteStride }
+    if (role == BindingRole.Data && v.byteStride != 0) || step < packed || step > 252 || step%4 != 0 ||
+        v.buffer != 0 || v.byteOffset > size || v.byteLength > size-v.byteOffset ||
+        a.byteOffset > v.byteLength || (a.count-1)*step+packed > v.byteLength-a.byteOffset ||
         a.byteOffset%4 != 0 || (a.byteOffset+v.byteOffset)%4 != 0 {
         fail invalid("skin: invalid bounds, stride or alignment")
     }
@@ -102,9 +112,9 @@ priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<Skin
         let step = sampler.interpolation == "STEP"
         let cubic = sampler.interpolation == "CUBICSPLINE"
         if !step && !cubic && sampler.interpolation != "LINEAR" { fail invalid("skin: invalid interpolation") }
-        let times = binding_stream(doc, sampler.input, "SCALAR", 1, false, bin.len)?
-        let values = if rotation { binding_stream(doc, sampler.output, "VEC4", 4, false, bin.len)? }
-            else { glb_stream(doc, sampler.output, "VEC3", bin.len)? }
+        let times = binding_stream(doc, sampler.input, "SCALAR", 1, BindingRole.Data, bin.len)?
+        let values = if rotation { binding_stream(doc, sampler.output, "VEC4", 4, BindingRole.Data, bin.len)? }
+            else { binding_stream(doc, sampler.output, "VEC3", 3, BindingRole.Data, bin.len)? }
         let stride = if cubic { 3u64 } else { 1u64 }
         if (cubic && times.count < 2) || times.count*stride != values.count {
             fail invalid("skin: mismatched sample counts")
@@ -182,7 +192,7 @@ priv fn skin_joints(doc: GlbRoot, bin: [u8], skin: BindingSkin) -> Vec<SkinJoint
     for _ in 0..doc.nodes.len() { seen.push(false) }
     let start: Option<u64> = .None
     if skin.inverseBindMatrices is .Some(id) {
-        let stream = binding_stream(doc, id, "MAT4", 16, false, bin.len)?
+        let stream = binding_stream(doc, id, "MAT4", 16, BindingRole.Data, bin.len)?
         if stream.count != skin.joints.len() { fail invalid("skin: inverse bind count mismatch") }
         start = .Some(stream.start)
     }
@@ -241,24 +251,28 @@ priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, par
     let nodes = skin_nodes(doc)?
     let joints = skin_joints(doc, bin, meta.skins[skin_id])?
     let mesh = glb_triangles(doc, bin, doc.meshes[mesh_id].primitives[part])?
-    let ids = if a.JOINTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, true, bin.len)? }
+    let ids = if a.JOINTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, BindingRole.Joints, bin.len)? }
         else { fail invalid("skin: missing JOINTS_0") }
-    let weights = if a.WEIGHTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, false, bin.len)? }
+    let weights = if a.WEIGHTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, BindingRole.Weights, bin.len)? }
         else { fail invalid("skin: missing WEIGHTS_0") }
     if ids.count != mesh.positions.len() || ids.count != weights.count { fail invalid("skin: attribute count mismatch") }
     let influences: Vec<Influence> = []
     for i in 0..ids.count {
         let row = Influence { joints: [0u64; 4], weights: [0.0f32; 4] }
         let total = 0.0f32
+        let encoded = 0u64
         for k in 0..4 {
             let j = glb_uint(bin, ids.start+i*ids.step+k*ids.bytes, ids.bytes)
-            let w = glb_float(bin, weights.start+i*16+k*4, 4)?
+            let at = weights.start+i*weights.step+k*weights.bytes
+            let w = glb_float(bin, at, weights.bytes)?
+            if weights.bytes < 4 { encoded += glb_uint(bin,at,weights.bytes) }
             if j >= joints.len() || w < 0.0 || w > 1.0 { fail invalid("skin: invalid vertex influence") }
             row.joints[k] = j
             row.weights[k] = w
             total += w
         }
-        if (total-1.0).abs() > 0.0001 { fail invalid("skin: weights must sum to one") }
+        if (weights.bytes == 1 && encoded != 255) || (weights.bytes == 2 && encoded != 65535) ||
+            (total-1.0).abs() > 0.0001 { fail invalid("skin: weights must sum to one") }
         influences.push(row)
     }
     let tracks: Vec<SkinTrack> = []
@@ -277,7 +291,7 @@ priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, par
     let order = skin_order(doc, nodes.view_of())?
     let tangents: Vec<[f32; 4]> = []
     if a.TANGENT is .Some(id) {
-        let stream = binding_stream(doc, id, "VEC4", 4, false, bin.len)?
+        let stream = binding_stream(doc, id, "VEC4", 4, BindingRole.Tangent, bin.len)?
         if stream.count != ids.count { fail invalid("skin: tangent count mismatch") }
         for i in 0..stream.count {
             let axis = glb_vec(bin, stream, i)?
