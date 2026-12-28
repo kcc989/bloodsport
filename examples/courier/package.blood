@@ -1,0 +1,14 @@
+Package {
+    name: "courier"
+    entry: "courier.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "headless" }
+        Dep { name: "bloodsport.nav", allow_ffi: true }
+        Dep { name: "bloodshot" }
+        Dep { name: "animation" }
+        Dep { name: "gfx" }
+    ]
+}

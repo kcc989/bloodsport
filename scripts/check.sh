@@ -12,9 +12,10 @@ mkdir -p target
 "$blood" check
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
-    examples/{animation,audio,custom-world,draw,hello,nav,platformer} extras \
+    examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer} extras \
     packages/{animation,assets,audio,gfx,input,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
+"$blood" run courier.main
 "$blood" run demo.main
 "$blood" build audio_demo.main -o target/mix
 (cd target && ./mix && python3 ../examples/audio/check.py output.wav)
