@@ -25,6 +25,7 @@ export async function preview(module) {
   const device = await adapter.requestDevice();
   const context = canvas.getContext("webgpu");
   let list, mesh, material, request, closed = false, count = 0, frames = 0;
+  let firstFrame;
   let clip, lastTick = -1, previous, elapsed = 0n, playing = true;
   function play(value) {
     previous = undefined;
@@ -71,6 +72,11 @@ export async function preview(module) {
       list.encode(encoder,target,context.getCurrentTexture().createView(),
         new Float32Array(memory,ptr,24),new Uint32Array(memory,ptr+96,16),[mesh],[material]);
       device.queue.submit([encoder.finish()]);
+      if (firstFrame) {
+        canvas.dataset.submitted = JSON.stringify({revision:canvas.dataset.revision,
+          ms:performance.now()-firstFrame});
+        firstFrame = undefined;
+      }
       canvas.dataset.tick = tick;
       canvas.dataset.frames = ++frames;
       request = requestAnimationFrame(frame);
@@ -90,14 +96,29 @@ export async function preview(module) {
       get active() { return !closed; },
       begin() { return closed ? 0n : app.bs_local_begin(batch,1); },
       cancel(ticket) { if (!closed) app.bs_local_cancel(batch,1,ticket); },
-      publish(nextClip,indices,ticket,manifest,latest) {
+      same(manifest) {
+        if (closed || !clip) return false;
+        new Uint8Array(app.memory.buffer,first,manifest.length).set(manifest);
+        return app.bs_local_same(batch,1,live,4096,first,manifest.length)===1;
+      },
+      retain(ticket,manifest,latest) {
         if (closed) return -15;
+        const memory = new Uint8Array(app.memory.buffer);
+        memory.set(manifest,first);
+        memory.set(latest,last);
+        return app.bs_local_retain(batch,1,ticket,first,manifest.length,last,latest.length,live,4096);
+      },
+      publish(nextClip,indices,ticket,manifest,latest,timing) {
+        if (closed) return -15;
+        const stamp = performance.now();
         const next = list.mesh(nextClip.sample(0),indices);
+        timing.upload = performance.now()-stamp;
         const memory = new Uint8Array(app.memory.buffer);
         memory.set(manifest,first);
         memory.set(latest,last);
         const result = app.bs_local_commit(batch,1,ticket,first,manifest.length,last,latest.length,live,4096);
         if (result !== 1) { next.close(); return result; }
+        firstFrame = timing.start;
         canvas.dataset.revision = app.bs_local_revision(batch,1).toString();
         document.querySelector("#revision").textContent = "Revision " + canvas.dataset.revision;
         clip?.close();

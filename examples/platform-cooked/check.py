@@ -201,7 +201,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
               await writer.close();
             }
           };
-          await stage(document.querySelector("#files").files);
+          window.original = Array.from(document.querySelector("#files").files);
+          await stage(original);
         }""")
         select([work / "variant" / f.name for f in files])
         page.evaluate('window.variant = Array.from(document.querySelector("#files").files)')
@@ -218,28 +219,63 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         before = quarter()
         trace = [int(canvas.get_attribute("data-revision"))]
 
+        def stats():
+            return json.loads(page.locator("#timing").get_attribute("data-stats"))
+
         def poll(message, drift=False):
             page.locator("#load").click()
             if drift:
                 page.wait_for_function("document.querySelector('progress').value>0")
                 page.evaluate("stage([variant[0]])")
             expect(message)
+            print("Browser timing",message,stats())
             trace.append(int(canvas.get_attribute("data-revision")))
             if message != expected:
                 assert capture().tobytes() == before.tobytes()
 
-        poll("Unchanged")
+        burst = page.locator("#burst")
+        for _ in range(3):
+            burst.uncheck()
+            poll("Unchanged")
+            assert not stats()["reuse"] and stats()["pulls"]==19
+            burst.check()
+            poll("Unchanged")
+            assert stats()["reuse"] and stats()["upload"]==0 and stats()["pulls"]==19
+        page.evaluate("stage([variant[1]])")
+        poll("Content mismatch")
+        assert stats()["reuse"] and stats()["upload"]==0
+        page.evaluate("stage([original[1]])")
         poll("Source changed", True)
+        assert stats()["reuse"] and stats()["upload"]==0
+        burst.uncheck()
         page.evaluate("stage([variant[1]])")
         poll("Content mismatch")
         page.evaluate("stage([variant[2]])")
         interrupt()
         trace.append(int(canvas.get_attribute("data-revision")))
         assert capture().tobytes() == before.tobytes()
-        poll(expected)
-        after = quarter()
+        def replacement(restore):
+            edited = page.evaluate("""async restore => {
+              await stage(restore ? original : [variant[2]]); return performance.now();
+            }""", restore)
+            page.wait_for_timeout(50)
+            poll(expected)
+            wait = stats()["start"]-edited
+            assert wait >= 50 and not stats()["reuse"]
+            page.wait_for_function("""() => {
+              const data = document.querySelector("canvas").dataset;
+              return JSON.parse(data.submitted).revision===data.revision;
+            }""")
+            submit = json.loads(canvas.get_attribute("data-submitted"))["ms"]
+            print("Browser budget",stats()["budget"],"poll wait",wait,"edit to submit",wait+submit)
+            return quarter()
+        burst.check()
+        after = replacement(False)
         changed = sum(ImageChops.difference(before,after).convert("L").histogram()[16:])
         print("WebGPU replacement changed pixels", changed, "revisions", trace)
+        burst.uncheck()
+        after = replacement(True)
+        assert after.tobytes()==before.tobytes()
         assert changed > 300 and trace == json.loads((work/"revisions.json").read_text())
         assert page.evaluate("picks") == 1
         page.evaluate("""() => {
@@ -305,7 +341,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
             assert page.locator("progress").evaluate("p=>p.value===0")
     select()
     page.locator("#load").click()
-    expect(expected)
+    expect("Unchanged" if render else expected)
     assert not errors, errors
     assert set(requests) <= {origin + name for name in ("", "inspect.js", "host.js", "reader.wasm", "preview.js", "list.wgsl", "list.js", "favicon.ico")}, requests
     browser.close()

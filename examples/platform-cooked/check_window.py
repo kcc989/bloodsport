@@ -135,8 +135,8 @@ def install(folder, name):
     tmp.replace(Path("sandbox",name))
 
 
-def reload_as(title, during=None):
-    key(ord("r"))
+def reload_as(title, during=None, trigger="r"):
+    key(ord(trigger))
     wait_for("Loading | C cancel")
     if during:
         during()
@@ -149,9 +149,14 @@ try:
     x.XSync(d, 0)
     key(ord("2"))
     old = capture()
-    reload_as("Unchanged")
+    for trigger in "rvrvrv":
+        reload_as("Unchanged", trigger=trigger)
+        assert old.tobytes() == capture().tobytes()
+    install("variant","mesh.bmas")
+    reload_as("Rejected", trigger="v")
     assert old.tobytes() == capture().tobytes()
-    reload_as("Rejected", lambda: install("variant","manifest.json"))
+    install("cooked","mesh.bmas")
+    reload_as("Rejected", lambda: install("variant","manifest.json"), "v")
     assert old.tobytes() == capture().tobytes()
     install("variant","mesh.bmas")
     reload_as("Rejected")  # New manifest and mesh, old clip
@@ -159,19 +164,41 @@ try:
     install("variant","clip.bmas")
     reload_as("Cancelled", lambda: key(ord("c")))
     assert old.tobytes() == capture().tobytes()
-    reload_as("Ready")
+    install("variant","clip.bmas")
+    edited=time.monotonic_ns()
+    time.sleep(.05)
+    reload_as("Ready", trigger="v")
     key(ord("2"))
     new = capture()
     new.save("native-reloaded.png")
     delta = sum(ImageChops.difference(old,new).convert("L").histogram()[16:])
     assert delta > 300, delta
     print("Native replacement changed pixels", delta)
+    for name in ("mesh.bmas","clip.bmas","manifest.json"):
+        install("cooked",name)
+    restored=time.monotonic_ns()
+    time.sleep(.05)
+    reload_as("Ready")
+    key(ord("2"))
+    assert capture().tobytes()==old.tobytes()
     key(0xff1b)
     report = proc.communicate(timeout=10)[0]
     print(report)
     assert proc.returncode == 0 and "Rejected (-13)" in report and "Rejected (-10)" in report
     trace = [int(i) for i in re.findall(r"Revision (\d+)", report)]
-    assert trace == [1,1,1,1,1,2], trace
+    assert trace == [1]*11+[2,3], trace
+    rows = [dict(part.split("=") for part in line.split()) for line in re.findall(r"Timing (.+)",report)]
+    assert len(rows)==len(trace) and rows[1]["reuse"]=="0"
+    for row in rows[2:7:2]+rows[7:9]:
+        assert row["reuse"]=="1" and float(row["upload"])==0
+    assert all(row["pulls"]=="19" for row in rows[1:7])
+    assert all(row["reuse"]=="0" for row in rows[1:7:2])
+    present = [float(n) for n in re.findall(r"First present ([0-9.]+) ms",report)]
+    assert len(present)==3
+    for row,stamp,latency in zip(rows[-2:],(edited,restored),present[-2:]):
+        wait=(int(row["start"])-stamp)/1e6
+        assert wait>=50 and row["reuse"]=="0"
+        print("Native budget",row["budget"],"poll wait",wait,"edit to present",wait+latency)
     Path("revisions.json").write_text(json.dumps(trace))
 finally:
     if proc.poll() is None:
