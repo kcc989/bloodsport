@@ -48,7 +48,7 @@ static void save(unsigned i,const char *ext,unsigned size) {
 }
 static void submit(unsigned phase,unsigned reset,unsigned steps,unsigned selected,unsigned light,unsigned gain,unsigned mode) {
   unsigned n=helios_plan(ops,80,data,8256,phase,reset,steps,selected,light,gain,mode);
-  CHECK(n && gfx_issue(&ctx,ops,n,data,reset?sizeof data:256,code,11,phase==1?c.view:NULL));
+  CHECK(n && gfx_issue(&ctx,ops,n,data,reset?sizeof data:256,code,11,(phase==1 || phase>=4)?c.view:NULL));
 }
 int main(void) {
   c=capture_open(640,384);
@@ -76,11 +76,34 @@ int main(void) {
     CHECK(capture_buffer(c,gfx_buffer_source(&ctx,46),0,bytes,sizeof bytes,sizeof bytes));
     save(i,"pairs",sizeof bytes);
   }
+  // Replay the same cases through retained passes. No readback in the timer.
   for(unsigned i=0;i<10;i++) {
+    const unsigned *p=cases[i];
+    unsigned phase=(i==0 || i==4 || i==5)?1:4;
+    submit(phase,1,p[0],p[1],p[2],p[3],p[4]);
+    CHECK(capture_rgba8(c,c.texture,bytes,983040,sizeof bytes));
+    save(i,"reuse",983040);
+    if(i==0) {
+      submit(5,0,0,2,100,0,2);
+      CHECK(capture_rgba8(c,c.texture,bytes,983040,sizeof bytes));
+      save(3,"grade",983040);
+    }
+  }
+  for(unsigned i=0;i<13;i++) {
+    // Alternating order, identical projected poses for both measured variants.
+    for(unsigned j=0;j<2;j++) {
+      unsigned phase=((i+j)%2)?4:1;
+      submit(1,1,i+2,2,100,65,2);
+      wgpuDevicePoll(c.device,true,NULL);
+      uint64_t start=monotonic_ns();
+      submit(phase,0,1,2,100,65,2);
+      wgpuDevicePoll(c.device,true,NULL);
+      if(i) printf("helios phase %u %.3f ms\n",phase,(monotonic_ns()-start)*.000001);
+    }
     uint64_t start=monotonic_ns();
-    submit(1,!i,i?1:4,2,100,65,2);
+    submit(5,0,0,2,100,i*10,2);
     wgpuDevicePoll(c.device,true,NULL);
-    if(i) printf("helios %.3f ms\n",(monotonic_ns()-start)*.000001);
+    if(i) printf("helios phase 5 %.3f ms\n",(monotonic_ns()-start)*.000001);
   }
   submit(3,1,0,0,0,0,0);
   CHECK(!ctx.live);

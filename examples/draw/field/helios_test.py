@@ -12,6 +12,9 @@ def verify(page,out,base):
         return raw(i,"rgba",np.uint8,(384,640,4))[:,:,:3].astype(int)
     def linear(i):
         return raw(i,"pairs","<f2",(384,640,2,4)).astype(np.float32)
+    for i in range(10):
+        assert (out/f"helios-{i}.reuse").read_bytes()==(out/f"helios-{i}.rgba").read_bytes()
+    assert (out/"helios-3.grade").read_bytes()==(out/"helios-3.rgba").read_bytes()
     ids=raw(0,"ids",np.uint8,(384,640,4))
     assert np.all(ids[:,:,1:3]==0) and np.all(ids[:,:,3]==255)
     ids=ids[:,:,0]
@@ -66,6 +69,27 @@ def verify(page,out,base):
     def slider(name,value):
         page.locator("#"+name).evaluate("(e,v)=>{e.value=v;e.dispatchEvent(new Event('input'));}",value)
 
+    page.add_init_script("""{
+      const request=GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice=async function(...args){
+        const device=await request.apply(this,args);
+        window.heliosDevice=device;
+        return device;
+      };
+      window.frameCost=[0,0,0];
+      for(const [proto,method,index] of [
+          [GPUCommandEncoder.prototype,"beginRenderPass",0],
+          [GPUCommandEncoder.prototype,"beginComputePass",1],
+          [GPUQueue.prototype,"writeBuffer",2]]) {
+        const fn=proto[method];
+        proto[method]=function(...args){
+          frameCost[index]+=index===2?args[4]:1;
+          return fn.apply(this,args);
+        };
+      }
+    }""")
+    def cost():
+        return page.evaluate("()=>{const old=frameCost;window.frameCost=[0,0,0];return old}")
     page.goto(base+"helios.html")
     page.get_by_text("1.000 s · 44 resources",exact=True).wait_for(timeout=10000)
     capture(0)
@@ -73,8 +97,10 @@ def verify(page,out,base):
         canvas.click(position={"x":x,"y":y})
         page.wait_for_function("i=>document.querySelector('#pick').value==i",arg=selected,timeout=5000)
         if selected<2: capture(selected+1)
+    cost()
     slider("gain",0)
     capture(3)
+    assert cost()==[1,0,16]
     slider("gain",65)
     slider("light",0)
     capture(4)
@@ -87,14 +113,36 @@ def verify(page,out,base):
     slider("gain",0)
     capture(7)
     page.locator("#reset").click()
+    cost()
     for _ in range(7): page.locator("#step").click()
     capture(8)
+    assert cost()==[7*8,7*3,7*96]
     slider("time",24)
     capture(9)
     release(12)  # eleven permanent plus one ID read
+    # Repeat with the uncached route, then destroy a real browser device.
+    page.goto(base+"helios.html?full")
+    page.get_by_text("1.000 s · 44 resources",exact=True).wait_for(timeout=10000)
+    cost()
+    page.locator("#step").click()
+    assert cost()==[9,3,256]
+    for _ in range(6): page.locator("#step").click()
+    capture(8)
+    page.evaluate("heliosDevice.destroy()")
+    page.get_by_text("GPU device lost. Reload to rebuild the scene.",exact=True).wait_for(timeout=5000)
+    assert page.locator("main").evaluate("e=>e.inert")
+    release(11)
+    # A fresh device requires a full initialization and fresh attachments.
     page.goto(base+"helios.html?measure")
     page.wait_for_function("()=>window.timings && !document.querySelector('main').inert",timeout=30000)
-    print("helios browser median ms",median(page.evaluate("window.timings")))
+    samples=page.evaluate("window.timings")
+    assert all(len(samples[str(i)])==12 for i in (1,4,5))
+    stats=page.evaluate("window.profile")
+    for key,label in [("1","full"),("4","retained"),("5","grade")]:
+        v=samples[key]
+        assert np.isclose(stats["wallMs"][label]["p50"],median(v))
+        assert np.isclose(stats["wallMs"][label]["p95"],np.percentile(v,95))
+    print("helios browser",stats)
     sample=page.evaluate("window.inspectFrame()")
     expected=raw(0,"pairs","<u2",(-1,8))[::512].flatten()
     assert np.array_equal(sample,expected)
