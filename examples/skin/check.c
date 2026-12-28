@@ -1,0 +1,48 @@
+#define _POSIX_C_SOURCE 200809L
+#include "skin.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <time.h>
+
+enum { N = 10280, M = 61440 };
+static uint8_t bytes[1 << 20];
+static gfx_Vertex vertices[50*N];
+static uint32_t indices[M];
+
+static double milliseconds(void) {
+    struct timespec t;
+    assert(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
+    return t.tv_sec*1000.0 + t.tv_nsec*1e-6;
+}
+
+int main(void) {
+    FILE *f = fopen("web/coil.glb", "rb");
+    assert(f);
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    assert(feof(f));
+    fclose(f);
+    float sum;
+    assert(!skin_batch(bytes,n,0,1,1,vertices,N-1,indices,M,&sum,1));
+    assert(!skin_batch(bytes,n,NAN,1,1,vertices,N,indices,M,&sum,1));
+    assert(skin_batch(bytes,n,0,1,1,vertices,N,indices,M,&sum,1));
+    assert(indices[M-1] == N-1 && indices[0] == 0);
+    assert(fabsf(vertices[0].position[0]+2.0f) < 0.00001f);
+    float rest = vertices[2560].position[1];
+    assert(skin_batch(bytes,n,1,1,1,vertices,N,indices,M,&sum,1));
+    assert(vertices[2560].position[1] > rest+0.3f);
+    for (int i = 0; i < N; ++i) {
+        float *a = vertices[i].normal;
+        assert(fabsf(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]-1.0f) < 0.0001f);
+    }
+    int counts[] = {1,10,50};
+    for (int k=0; k<3; ++k) {
+        int count = counts[k];
+        double start = milliseconds();
+        assert(skin_batch(bytes,n,0,60,count,vertices,N*count,indices,M,&sum,1));
+        double elapsed = milliseconds()-start;
+        assert(isfinite(sum) && !blood_last_trap_code());
+        if (count>1) assert(vertices[0].position[0] != vertices[N*(count-1)].position[0]);
+        printf("instances=%d ms/frame=%.3f checksum=%.6f\n",count,elapsed/60,sum);
+    }
+}
