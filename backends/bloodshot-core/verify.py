@@ -49,13 +49,14 @@ def extract(name, *ranges):
         sys.exit(f"Source excerpt changed: {name}")
 
 
-extract("asset_cache", (25, 25), (28, 30), (33, 45), (55, 79), (124, 127), (168, 222))
+extract("codec", (3, 3), (24, 28))
+extract("asset_cache", (25, 25), (28, 31), (33, 45), (55, 79), (124, 127), (168, 222))
 extract("bones", (1, len(sources["bones"])))
 extract("math3", (6, 26), (158, 200))
 extract("skin_glb", (6, 228))
 extract("skin", (8, 8), (259, 280))
 extract("transform3d", (3, 17), (64, 72), (108, 143))
-extract("mesh3d", (3, 3), (28, 37), (202, 206))
+extract("mesh3d", (3, 3), (10, 10), (28, 37), (202, 206))
 extract("gltf3d", (7, 7), (11, 30), (39, 140), (314, 425), (451, 478), (538, 606))
 extract("scene3d", (4, 7))
 extract("puppet", (1, len(sources["puppet"])))
@@ -83,3 +84,9 @@ if "".join(sources["gltf3d"][398:412]) not in (here / "sparse.blood").read_text(
     sys.exit("Source excerpt changed: normal reconstruction after sparse positions")
 if scene.count("".join(sources["gltf3d"][175:179])) != 2:
     sys.exit("Source excerpt changed: external and embedded image signatures")
+
+# Remove disk access. Keep Bloodshot's interleaved layout and validation.
+mesh_cache = (here / "mesh_cache.blood").read_text()
+for start, end in [(249, 290), (298, 337)]:
+    if "".join(sources["asset_cache"][start-1:end]) not in mesh_cache:
+        sys.exit("Source excerpt changed: BMAS mesh codec")

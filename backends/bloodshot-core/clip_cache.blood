@@ -1,0 +1,223 @@
+namespace bloodshot
+
+/// An ordinary BMAS mesh and a BMAS blob carrying lossless skin channels.
+pub struct CookedPair { pub mesh:Vec<u8>, pub clip:Vec<u8> }
+
+priv fn put_axis(mut out:std.bytes.Bytes, v:V3) {
+    for x in [v.x,v.y,v.z] { out.push_u32_le(x.to_bits()) }
+}
+
+priv fn put_frame(mut out:std.bytes.Bytes, frame:Transform3D) {
+    for v in [frame.x,frame.y,frame.z,frame.origin] { put_axis(mut out,v) }
+}
+
+/// Only the validated GLB reader constructs the input. Preserve original IDs
+/// and write nodes in evaluation order so parents are validated in one pass.
+pub fn cook_selection(data:[u8], key:SkinSelection) -> CookedPair fails { Error } {
+    let rig = read_skin(data,key.node,key.part,key.clip)?
+    let mesh = encode_mesh(rig.mesh)?
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"CLP1")
+    out.push_bytes(std.crypto.sha256(mesh.view_of()))
+    for n in [rig.nodes.len(),rig.joints.len(),rig.influences.len(),rig.tangents.len(),rig.tracks.len()] {
+        out.push_u32_le(n.to_u32())
+    }
+    for i in rig.order {
+        let node = rig.nodes[i]
+        out.push_u32_le(i.to_u32())
+        out.push_u32_le(if node.parent is .Some(p) { (p+1).to_u32() } else { 0u32 })
+        out.push_u32_le(if node.matrix { 1u32 } else { 0u32 })
+        if node.matrix { put_frame(mut out,node.local) }
+        else {
+            put_axis(mut out,node.local.origin)
+            put_axis(mut out,node.scale)
+            let q = node.rotation
+            for x in [q.x,q.y,q.z,q.w] { out.push_u32_le(x.to_bits()) }
+        }
+    }
+    for joint in rig.joints {
+        out.push_u32_le(joint.node.to_u32())
+        put_frame(mut out,joint.inverse_bind)
+    }
+    for row in rig.influences {
+        for j in row.joints { out.push_u32_le(j.to_u32()) }
+        for w in row.weights { out.push_u32_le(w.to_bits()) }
+    }
+    for row in rig.tangents { for x in row { out.push_u32_le(x.to_bits()) } }
+    for track in rig.tracks {
+        out.push_u32_le(track.node.to_u32())
+        out.push_u32_le(if track.rotation { 1u32 } else if track.scale { 2u32 } else { 0u32 })
+        out.push_u32_le(if track.step { 1u32 } else if track.slopes.len() > 0 { 2u32 } else { 0u32 })
+        out.push_u32_le(track.keys.len().to_u32())
+        for k in track.keys {
+            out.push_u32_le(k.time.to_bits())
+            put_axis(mut out,k.value)
+            out.push_u32_le(k.w.to_bits())
+        }
+        for s in track.slopes {
+            for x in s.incoming { out.push_u32_le(x.to_bits()) }
+            for x in s.outgoing { out.push_u32_le(x.to_bits()) }
+        }
+    }
+    let clip = bmas_encode(.Blob,0u32,0u32,0u32,0u32,out.view_of())?
+    CookedPair { mesh:move mesh, clip:std.bytes.Bytes.into_vec(move clip) }
+}
+
+priv fn word(data:[u8], mut at:u64) -> u64 fails { Error } {
+    codec_need(data,at,4,"clip")?
+    let value = std.bytes.load_u32_le(data,at)
+    at += 4
+    value.to_u64()
+}
+
+priv fn scalar_key(data:[u8], mut at:u64) -> f32 fails { Error } {
+    codec_need(data,at,4,"clip")?
+    let value = glb_float(data,at,4)?
+    at += 4
+    value
+}
+
+priv fn axis_key(data:[u8], mut at:u64) -> V3 fails { Error } {
+    let x = scalar_key(data,mut at)?
+    let y = scalar_key(data,mut at)?
+    let z = scalar_key(data,mut at)?
+    v3(x,y,z)
+}
+
+priv fn frame_key(data:[u8], mut at:u64) -> Transform3D fails { Error } {
+    let x = axis_key(data,mut at)?
+    let y = axis_key(data,mut at)?
+    let z = axis_key(data,mut at)?
+    let origin = axis_key(data,mut at)?
+    Transform3D { x,y,z,origin }
+}
+
+priv fn four(data:[u8], mut at:u64) -> [f32;4] fails { Error } {
+    let row = [0.0f32;4]
+    for k in 0..4 { row[k] = scalar_key(data,mut at)? }
+    row
+}
+
+priv fn read_channels(data:[u8], mut at:u64, count:u64, mut rig:SkinAsset) fails { Error } {
+    for i in 0..count {
+        let node = word(data,mut at)?
+        let kind = word(data,mut at)?
+        let interpolation = word(data,mut at)?
+        let n = word(data,mut at)?
+        if node >= rig.nodes.len() || rig.nodes[node].matrix || kind > 2 || interpolation > 2 ||
+            n == 0 || (interpolation == 2 && n < 2) { fail invalid("clip: invalid track") }
+        codec_need(data,at,n*(if interpolation == 2 { 52u64 } else { 20u64 }),"keyframes")?
+        let track = SkinTrack { node, rotation:kind==1, scale:kind==2, step:interpolation==1, keys:[] }
+        if kind == 0 {
+            if rig.nodes[node].translation_track is .Some(_) { fail invalid("clip: duplicate translation") }
+            rig.nodes[node].translation_track = .Some(i)
+        } else if kind == 1 {
+            if rig.nodes[node].rotation_track is .Some(_) { fail invalid("clip: duplicate rotation") }
+            rig.nodes[node].rotation_track = .Some(i)
+        } else {
+            if rig.nodes[node].scale_track is .Some(_) { fail invalid("clip: duplicate scale") }
+            rig.nodes[node].scale_track = .Some(i)
+        }
+        for k in 0..n {
+            let time = scalar_key(data,mut at)?
+            let value = axis_key(data,mut at)?
+            let w = scalar_key(data,mut at)?
+            if time < 0.0 || (k > 0 && time <= track.keys[k-1].time) ||
+                (kind == 1 && (value.dot(value)+w*w-1.0).abs() > 0.001) ||
+                (kind != 1 && w != 0.0) { fail invalid("clip: invalid key") }
+            track.keys.push(SkinKey { time,value,w })
+            rig.duration = std.f32.max(time,rig.duration)
+        }
+        if interpolation == 2 {
+            for k in 0..n {
+                let incoming = four(data,mut at)?
+                let outgoing = four(data,mut at)?
+                track.slopes.push(SkinSlopes { incoming,outgoing })
+            }
+        }
+        rig.tracks.push(move track)
+    }
+}
+
+/// Restore the same typed rig used by the GLB importer. Reject corrupt counts
+/// before allocating, and do not trust the payload digest to imply valid data.
+pub fn decode_pair(mesh_bytes:[u8], clip:[u8]) -> SkinAsset fails { Error } {
+    let hdr = if bmas_verify(clip,.Blob) is .Some(h) { h } else { fail invalid("clip: corrupt BMAS") }
+    if hdr.dim0 != 0 || hdr.dim1 != 0 || hdr.dim2 != 0 || hdr.format != 0 || hdr.payload_len < 56 ||
+        !std.bytes.eq(clip[64..68],b"CLP1") || !std.bytes.eq(clip[68..100],std.crypto.sha256(mesh_bytes)) {
+        fail invalid("clip: version or mesh mismatch")
+    }
+    let at = 100u64
+    let n = word(clip,mut at)?
+    let joints = word(clip,mut at)?
+    let vertices = word(clip,mut at)?
+    let tangents = word(clip,mut at)?
+    let tracks = word(clip,mut at)?
+    if n == 0 || joints == 0 || joints > n || vertices == 0 || tracks > n*3 ||
+        (tangents != 0 && tangents != vertices) { fail invalid("clip: invalid dimensions") }
+    codec_need(clip,at,52*n+52*joints+32*vertices+16*tangents+36*tracks,"clip tables")?
+    let mesh = if decode_mesh(mesh_bytes) is .Some(m) { m } else { fail invalid("clip: bad mesh") }
+    if mesh.positions.len() != vertices { fail invalid("clip: vertex count") }
+    let rig = SkinAsset { mesh:move mesh, nodes:[], order:[], joints:[], influences:[], tangents:[], tracks:[] }
+    let seen:Vec<bool> = []
+    for i in 0..n {
+        rig.nodes.push(SkinNode { local:Transform3D {} })
+        seen.push(false)
+    }
+    for i in 0..n {
+        let id = word(clip,mut at)?
+        let parent = word(clip,mut at)?
+        let flag = word(clip,mut at)?
+        if id >= n || seen[id] || parent > n || (parent > 0 && !seen[parent-1]) || flag > 1 {
+            fail invalid("clip: invalid hierarchy")
+        }
+        seen[id] = true
+        rig.order.push(id)
+        let node = SkinNode { local:Transform3D {}, matrix:flag==1 }
+        if parent > 0 { node.parent = .Some(parent-1) }
+        if node.matrix { node.local = frame_key(clip,mut at)? }
+        else {
+            let origin = axis_key(clip,mut at)?
+            let scale = axis_key(clip,mut at)?
+            let q = axis_key(clip,mut at)?
+            let w = scalar_key(clip,mut at)?
+            if (q.dot(q)+w*w-1.0).abs() > 0.001 { fail invalid("clip: non-unit rotation") }
+            node.local = Transform3D.quaternion(q,w).scaled(scale.x,scale.y,scale.z)
+            node.local.origin = origin
+            node.scale = scale
+            node.rotation = RigidQuat { x:q.x,y:q.y,z:q.z,w }
+        }
+        rig.nodes[id] = node
+    }
+    for i in 0..joints {
+        let node = word(clip,mut at)?
+        if node >= n || !seen[node] { fail invalid("clip: invalid or repeated joint") }
+        seen[node] = false
+        let inverse_bind = frame_key(clip,mut at)?
+        rig.joints.push(SkinJoint { node,inverse_bind })
+    }
+    for i in 0..vertices {
+        let ids = [0u64;4]
+        for k in 0..4 {
+            ids[k] = word(clip,mut at)?
+            if ids[k] >= joints { fail invalid("clip: invalid joint ID") }
+        }
+        let weights = four(clip,mut at)?
+        let sum = 0.0f32
+        for w in weights {
+            if !glb_unit(w) { fail invalid("clip: invalid weight") }
+            sum += w
+        }
+        if (sum-1.0).abs() > 0.0001 { fail invalid("clip: invalid weight sum") }
+        rig.influences.push(Influence { joints:ids, weights })
+    }
+    for i in 0..tangents {
+        let t = four(clip,mut at)?
+        let axis = v3(t[0],t[1],t[2])
+        if (axis.dot(axis)-1.0).abs() > 0.001 || t[3].abs() != 1.0 { fail invalid("clip: invalid tangent") }
+        rig.tangents.push(t)
+    }
+    read_channels(clip,mut at,tracks,mut rig)?
+    if at != clip.len { fail invalid("clip: trailing data") }
+    rig
+}

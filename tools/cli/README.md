@@ -787,7 +787,7 @@ content scale. The native runner uses the existing wgpu triangle pass and
 Bloodshot shader on an offscreen RGBA8 attachment. It does not capture a
 desktop compositor or use an external adapter.
 
-`--pixels` additionally requires identical decoded RGBA8 bytes for success.
+By default `--pixels` additionally requires identical decoded RGBA8 bytes for success.
 No mask, numeric coordinate tolerance or edge allowance changes this check.
 Inspect `browser.png`, `native.png`, `diff.png` and `manifest.json` in the new
 diagnostic directory. Red marks interior changes, orange marks shared edges.
@@ -874,3 +874,25 @@ authenticate an untrusted archive. Local evaluation only, subject to the
 
 `python3 tools/cli/test_repro_kit.py` checks isolated workflows, extraction,
 repeatable ZIP bytes, digest failures, redaction canaries and unsafe inputs.
+
+### Raster comparison modes
+
+`reproduce --pixels DIR` defaults to `--raster-mode exact`. The optional
+`--raster-mode bounded` accepts a difference only with identical submitted
+record hashes, unchanged alpha, RGB deltas of at most one level, and at
+most one changed pixel per 4000 surface pixels (rounded down globally).
+All other assertion and observation checks still apply. The CLI retains
+strict `pixel_match` and reports `raster_accepted` separately. The rendered
+diff and measurements always show every changed pixel.
+
+At launch tick 77, replaying the same record using native wgpu with
+[SwiftShader](evidence/pixels/physics/swift.json) matched Chromium
+SwiftShader byte for byte. Switching only the native Vulkan implementation
+to [llvmpipe](evidence/pixels/physics/llvm.json) yielded 22 changes in
+126720 pixels. Eleven occurred away from contrast edges. Both accepted
+the explicit bounded mode (budget 31). Only SwiftShader passed exact mode.
+The driver choice affected this result. This experiment does not isolate
+which interpolation or conversion stage rounded differently or establish
+a hardware tolerance. To repeat on Linux set `VK_DRIVER_FILES` to the
+chosen Vulkan ICD manifest before each native replay. Chromium's bundled
+SwiftShader may need `BS_ALLOW_NONCOMPLIANT=1` for this test.

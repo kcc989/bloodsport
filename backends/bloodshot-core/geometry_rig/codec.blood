@@ -1,0 +1,7 @@
+namespace bloodshot
+
+priv fn codec_need(data: [u8], off: u64, n: u64, what: str) fails { Error } {
+    if off > data.len() || n > data.len() - off {
+        fail err(ErrorKind.Cache, "codec: truncated $what")
+    }
+}

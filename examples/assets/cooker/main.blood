@@ -1,0 +1,22 @@
+namespace cooker
+
+@derive(std.Json)
+priv struct Request { node:u64, part:u64, clip:Option<u64> }
+
+pub fn main() needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,bloodshot.Error } {
+    let source = std.sys.Fs.read("input.glb")?
+    let json = std.sys.Fs.read("request.json")?
+    let req = try { std.json.decode_bytes<Request>(json.view_of())? }
+        catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid selection" } }
+    let key = bloodshot.SkinSelection { node:req.node,part:req.part,clip:req.clip }
+    let pair = assets.cook_skin(source.view_of(),key)?
+    let manifest = assets.skin_manifest(source.view_of(),key,pair)
+    let text = std.json.encode(manifest)
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    let rig = assets.load_manifest_skin(bytes.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+    std.sys.Fs.write_atomic("mesh.bmas",pair.mesh.view_of())?
+    std.sys.Fs.write_atomic("clip.bmas",pair.clip.view_of())?
+    std.sys.Fs.write_atomic("manifest.json",text)?
+    std.sys.Stdio.write_out("vertices=${rig.mesh.positions.len()} joints=${rig.joints.len()} tracks=${rig.tracks.len()} dependency=${manifest.dependency_sha256}\n")?
+}

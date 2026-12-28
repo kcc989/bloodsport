@@ -1,0 +1,91 @@
+namespace bloodshot
+
+/// Bloodshot BMAS v1 mesh without filesystem policy.
+pub fn encode_mesh(mesh:Mesh3D) -> Vec<u8> fails { Error } {
+    if mesh.positions.len() == 0 || mesh.indices.len() == 0 { fail invalid("mesh: empty geometry") }
+    let nv = mesh.positions.len()
+    let ni = mesh.indices.len()
+    if mesh.normals.len() != nv || mesh.uvs.len() != nv || ni % 3 != 0
+        || nv > SPAN_COUNT_MASK.to_u64() || ni > 0xFFFF_FFFFu64 {
+        fail err(ErrorKind.Verify, "asset cache: invalid Mesh3D attribute lengths or index count")
+    }
+    let max_payload = BMAS_MAX_BYTES - BMAS_HEADER_BYTES
+    if nv > max_payload / BMAS_VERTEX_BYTES {
+        fail err(ErrorKind.Io, "asset cache: Mesh3D exceeds 1 GiB limit")
+    }
+    let v_bytes = nv * BMAS_VERTEX_BYTES
+    if ni > (max_payload - v_bytes) / 4 {
+        fail err(ErrorKind.Io, "asset cache: Mesh3D exceeds 1 GiB limit")
+    }
+    for j in 0..ni {
+        if mesh.indices[j].to_u64() >= nv {
+            fail err(ErrorKind.Verify, "asset cache: Mesh3D index out of bounds")
+        }
+    }
+    let payload = std.bytes.Bytes.with_capacity(v_bytes + ni * 4)
+    for i in 0..nv {
+        let p = mesh.positions[i]
+        let nm = mesh.normals[i]
+        let uv = mesh.uvs[i]
+        if !std.f32.is_finite(p.x) || !std.f32.is_finite(p.y) || !std.f32.is_finite(p.z)
+            || !std.f32.is_finite(nm.x) || !std.f32.is_finite(nm.y) || !std.f32.is_finite(nm.z)
+            || !std.f32.is_finite(uv.u) || !std.f32.is_finite(uv.v) {
+            fail err(ErrorKind.Verify, "asset cache: Mesh3D contains non-finite vertex attribute")
+        }
+        payload.push_u32_le(p.x.to_bits())
+        payload.push_u32_le(p.y.to_bits())
+        payload.push_u32_le(p.z.to_bits())
+        payload.push_u32_le(nm.x.to_bits())
+        payload.push_u32_le(nm.y.to_bits())
+        payload.push_u32_le(nm.z.to_bits())
+        payload.push_u32_le(uv.u.to_bits())
+        payload.push_u32_le(uv.v.to_bits())
+    }
+    for j in 0..ni {
+        payload.push_u32_le(mesh.indices[j])
+    }
+    let encoded = bmas_encode(.Mesh, nv.to_u32(), ni.to_u32(), 0u32, 0u32, payload.view_of())?
+    std.bytes.Bytes.into_vec(move encoded)
+}
+
+pub fn decode_mesh(view:[u8]) -> Option<Mesh3D> {
+    let .Some(hdr) = bmas_verify(view, .Mesh) else { return .None }
+    if hdr.dim2 != 0u32 || hdr.format != 0u32 { return .None }
+    let nv = hdr.dim0.to_u64()
+    let ni = hdr.dim1.to_u64()
+    if nv > SPAN_COUNT_MASK.to_u64() || ni % 3 != 0 { return .None }
+    if nv > hdr.payload_len / BMAS_VERTEX_BYTES { return .None }
+    let v_bytes = nv * BMAS_VERTEX_BYTES
+    if hdr.payload_len - v_bytes != ni * 4 { return .None }
+
+    let positions = Vec.with_capacity<V3>(nv)
+    let normals = Vec.with_capacity<V3>(nv)
+    let uvs = Vec.with_capacity<UV3D>(nv)
+    for i in 0..nv {
+        let off = BMAS_HEADER_BYTES + i * BMAS_VERTEX_BYTES
+        let px = std.f32.from_bits(std.bytes.load_u32_le(view, off))
+        let py = std.f32.from_bits(std.bytes.load_u32_le(view, off + 4))
+        let pz = std.f32.from_bits(std.bytes.load_u32_le(view, off + 8))
+        let nx = std.f32.from_bits(std.bytes.load_u32_le(view, off + 12))
+        let ny = std.f32.from_bits(std.bytes.load_u32_le(view, off + 16))
+        let nz = std.f32.from_bits(std.bytes.load_u32_le(view, off + 20))
+        let u = std.f32.from_bits(std.bytes.load_u32_le(view, off + 24))
+        let v = std.f32.from_bits(std.bytes.load_u32_le(view, off + 28))
+        if !std.f32.is_finite(px) || !std.f32.is_finite(py) || !std.f32.is_finite(pz)
+            || !std.f32.is_finite(nx) || !std.f32.is_finite(ny) || !std.f32.is_finite(nz)
+            || !std.f32.is_finite(u) || !std.f32.is_finite(v) {
+            return .None
+        }
+        positions.push(v3(px, py, pz))
+        normals.push(v3(nx, ny, nz))
+        uvs.push(UV3D { u, v })
+    }
+    let indices = Vec.with_capacity<u32>(ni)
+    let i_base = BMAS_HEADER_BYTES + v_bytes
+    for j in 0..ni {
+        let idx = std.bytes.load_u32_le(view, i_base + j * 4)
+        if idx.to_u64() >= nv { return .None }
+        indices.push(idx)
+    }
+    .Some(Mesh3D { positions: move positions, normals: move normals, uvs: move uvs, indices: move indices })
+}

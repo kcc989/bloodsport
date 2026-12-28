@@ -1,0 +1,76 @@
+namespace assets
+
+pub fn cook_mesh(mesh:bloodshot.Mesh3D) -> Vec<u8> fails { bloodshot.Error } {
+    bloodshot.encode_mesh(mesh)?
+}
+
+pub fn load_mesh(bytes:[u8]) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    if bloodshot.decode_mesh(bytes) is .Some(m) { return m }
+    fail bloodshot.Error { kind:.Verify, detail:"invalid BMAS mesh" }
+}
+
+pub fn cook_skin(data:[u8], key:bloodshot.SkinSelection) -> bloodshot.CookedPair fails { bloodshot.Error } {
+    bloodshot.cook_selection(data,key)?
+}
+
+pub fn load_cooked_skin(mesh:[u8], clip:[u8]) -> bloodshot.SkinAsset fails { bloodshot.Error } {
+    bloodshot.decode_pair(mesh,clip)?
+}
+
+/// Paths are transport policy. This manifest binds one import selection to
+/// the complete source, cooker version, and both independently stored files.
+@derive(std.Json)
+pub struct SkinManifest {
+    pub schema:u32
+    pub node:u64
+    pub part:u64
+    pub clip:Option<u64>
+    pub source_sha256:str
+    pub dependency_sha256:str
+    pub mesh_sha256:str
+    pub clip_sha256:str
+    pub mesh_bytes:u64
+    pub clip_bytes:u64
+}
+
+priv fn digest(data:[u8]) -> str { std.enc.hex_32(std.crypto.sha256(data)) }
+
+priv fn selection_key(hash:str, node:u64, part:u64, clip:Option<u64>) -> str {
+    let selection = if clip is .Some(i) { "$node/$part/$i" } else { "$node/$part/rest" }
+    bloodshot.CacheKey.new("bloodsport.skin",1u32).tag(hash).tag(selection).hex()
+}
+
+pub fn skin_manifest(source:[u8], key:bloodshot.SkinSelection, pair:bloodshot.CookedPair) -> SkinManifest {
+    let hash = digest(source)
+    SkinManifest {
+        schema:1, node:key.node, part:key.part, clip:key.clip
+        dependency_sha256:selection_key(hash,key.node,key.part,key.clip)
+        source_sha256:hash, mesh_sha256:digest(pair.mesh.view_of()), clip_sha256:digest(pair.clip.view_of())
+        mesh_bytes:pair.mesh.len(), clip_bytes:pair.clip.len()
+    }
+}
+
+pub fn read_manifest(bytes:[u8]) -> SkinManifest fails { bloodshot.Error } {
+    if bytes.len > 4096 { fail bloodshot.Error { kind:.Verify,detail:"oversized manifest" } }
+    let m = try { std.json.decode_bytes<SkinManifest>(bytes)? }
+        catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid skin manifest" } }
+    if m.schema != 1 || m.mesh_bytes < 64 || m.clip_bytes < 120 || m.mesh_bytes > 1073741824 ||
+        m.clip_bytes > 1073741824 || m.source_sha256.len != 64 || m.mesh_sha256.len != 64 ||
+        m.clip_sha256.len != 64 || m.dependency_sha256 != selection_key(m.source_sha256,m.node,m.part,m.clip) {
+        fail bloodshot.Error { kind:.Verify,detail:"invalid skin dependency" }
+    }
+    m
+}
+
+pub fn current_skin(m:SkinManifest, source:[u8], key:bloodshot.SkinSelection) -> bool {
+    let hash = digest(source)
+    m.schema == 1 && hash == m.source_sha256 &&
+        selection_key(hash,key.node,key.part,key.clip) == m.dependency_sha256
+}
+
+pub fn load_manifest_skin(manifest:[u8], mesh:[u8], clip:[u8]) -> bloodshot.SkinAsset fails { bloodshot.Error } {
+    let m = read_manifest(manifest)?
+    if mesh.len != m.mesh_bytes || clip.len != m.clip_bytes || digest(mesh) != m.mesh_sha256 ||
+        digest(clip) != m.clip_sha256 { fail bloodshot.Error { kind:.Verify,detail:"skin artifact mismatch" } }
+    load_cooked_skin(mesh,clip)?
+}
