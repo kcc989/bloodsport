@@ -51,7 +51,7 @@ cd "$out/art"
 test ! -e sdk/extras
 test ! -e sdk/tools
 mkdir -p examples/mesh target/mesh/web texture bridge
-cp "$root"/examples/mesh/{main.blood,package.blood,cube.py,check_web.py,check.c} examples/mesh/
+cp "$root"/examples/mesh/{exports.blood,main.blood,package.blood,cube.py,check_web.py,check.c} examples/mesh/
 cp "$root"/examples/mesh/{app.js,index.html} sdk/backends/gfx-web/mesh.{wgsl,js} target/mesh/web/
 cp "$root"/examples/assets/texture/{main.blood,check.py,check.mjs} texture/
 cp "$root/examples/assets/texture/bridge.blood" bridge/

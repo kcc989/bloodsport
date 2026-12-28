@@ -4,6 +4,14 @@ cd "$(dirname "$0")/../.."
 blood=${BLOOD:-$PWD/.tools/blood/blood}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+if [ "$(uname -s)" = Darwin ]; then
+    # Blood runs the compiler with a sanitized environment. Put the Homebrew SDL2 folders in a wrapper.
+    sdl=${SDL_PREFIX:-$(brew --prefix sdl2)}
+    printf '#!/bin/sh\nexec "%s" "-I%s/include" "-L%s/lib" -Qunused-arguments "$@"\n' \
+        "$(command -v "${CC:-clang}")" "$sdl" "$sdl" >"$work/clang"
+    chmod +x "$work/clang"
+    export BLOOD_CC="$work/clang" CC="$work/clang"
+fi
 if [ "${1:-}" = "--installed" ]; then
     python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
     for action in install audit; do

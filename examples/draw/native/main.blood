@@ -1,4 +1,6 @@
 /// Draws two offscreen frames and checks them: `draw SHADER`. It writes center.rgba and moved.rgba.
+///
+/// `draw SHADER --stream` reads a count and then `x y` pairs from the standard input. It writes 0000.rgba, 0001.rgba and so on, and prints the time of each frame.
 namespace draw
 
 priv const WIDTH: u32 = 640
@@ -11,8 +13,10 @@ priv fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         try {
-            check_frames()?
-            std.sys.Stdio.write_out("Two frames verified\n")?
+            if (std.sys.Env.arg(1) ?? "") == "--stream" { draw_stream()? } else {
+                check_frames()?
+                std.sys.Stdio.write_out("Two frames verified\n")?
+            }
             0
         } catch {
             Failed { what } => {
@@ -24,7 +28,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
                 1
             }
             std.sys.IoError { .. } | std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("Failed: cannot read the shader")
+                std.sys.Stdio.eprintln("Failed: cannot read the shader or the input, or cannot write the output")
                 1
             }
         }
@@ -38,26 +42,86 @@ priv fn check_frames() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fail
     let capture = gfx_native.Capture.open(WIDTH, HEIGHT)?
     let pass = gfx_native.TrianglePass.open(capture.device, .Rgba8Unorm, shader)
     let done = try {
-        draw_at(capture, pass, 320, "center.rgba")?
-        draw_at(capture, pass, 160, "moved.rgba")?
+        check_at(capture, pass, 320, "center.rgba")?
+        check_at(capture, pass, 160, "moved.rgba")?
     }
     pass.close(capture.device)
     capture.close()
     done?
 }
 
-/// Draws with the pointer at `x`, half way down.
-priv fn draw_at(c: gfx_native.Capture, pass: gfx_native.TrianglePass, x: u32, path: str) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
-    let y = HEIGHT / 2
+priv fn draw_stream() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed, bgpu.Error, std.sys.IoError, std.Malformed } {
+    let shader = std.sys.Fs.read_text(std.sys.Env.arg(0) ?? "")?
+    let points = read_points()?
+    let capture = gfx_native.Capture.open(WIDTH, HEIGHT)?
+    let info = capture.adapter.get_info()
+    let kind = match info.device_type {
+        .Cpu => "cpu"
+        .DiscreteGpu => "discrete"
+        .IntegratedGpu => "integrated"
+        _ => "unknown"
+    }
+    let pass = gfx_native.TrianglePass.open(capture.device, .Rgba8Unorm, shader)
+    let done = try {
+        say("Adapter ${info.name}\nType $kind")?
+        for i in 0..points.len() {
+            let (x, y) = points[i]
+            let start = std.perf.now_ns()
+            let pixels = draw_at(capture, pass, x, y)?
+            let elapsed = std.perf.now_ns() - start
+            let name = ""
+            std.text.push_u64_pad_start(mut name, i, 4, std.text.Char('0'))
+            save("$name.rgba", pixels)?
+            say("Frame $i $x $y $elapsed")?
+        }
+    }
+    pass.close(capture.device)
+    capture.close()
+    done?
+}
+
+/// At most 256 points inside the image.
+priv fn read_points() -> Vec<(u32, u32)> needs { std.sys.Stdio } fails { Failed, std.sys.IoError, std.Malformed } {
+    let bytes = std.sys.Stdio.read_all_bytes(1 << 16)?
+    let input = std.slice.to_vec(bytes.view_of()).into_str()?
+    let words: Vec<u32> = []
+    for word in input.split_whitespace() { words.push(try { std.num.parse_u32(word)? } catch { _ => fail Failed { what: "$word is not a number" } }) }
+    expect(!words.is_empty() && words[0] > 0 && words[0] <= 256 && words.len() == 1 + 2 * words[0].to_u64(), "expected a count and that many points")?
+    let points: Vec<(u32, u32)> = []
+    for i in 0..words[0].to_u64() {
+        let (x, y) = (words[1 + 2 * i], words[2 + 2 * i])
+        expect(x < WIDTH && y < HEIGHT, "a point is outside the image")?
+        points.push((x, y))
+    }
+    points
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { Failed } {
+    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write the output" } }
+}
+
+priv fn save(path: str, pixels: Vec<u8>) needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.write(path, pixels)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}
+
+/// Draws with the pointer half way down, and checks that the triangle is only there.
+priv fn check_at(c: gfx_native.Capture, pass: gfx_native.TrianglePass, x: u32, path: str) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let pixels = draw_at(c, pass, x, HEIGHT / 2)?
+    let row = (HEIGHT / 2 * WIDTH * 4).to_u64()
+    let pointer = row + 4 * x.to_u64()
+    let empty = row + 4 * (480 - x).to_u64()
+    expect(pixels[0..4] == pixels[empty..empty + 4] && pixels[0..4] != pixels[pointer..pointer + 4], "the triangle is also at its other position")?
+    save(path, pixels)?
+}
+
+/// The image with the pointer at this pixel.
+priv fn draw_at(c: gfx_native.Capture, pass: gfx_native.TrianglePass, x: u32, y: u32) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { Failed } {
     let output = [gfx.Triangle.from_words([0; 16])]
     expect(frame(mut output, WIDTH, HEIGHT, x.to_f32(), y.to_f32()) == 1, "no draw")?
     let encoder = c.device.create_command_encoder()
     pass.encode(c.device, mut encoder, c.view(), output[0])
     let _ = c.device.submit([encoder.finish()])
     let pixels = try { c.read_rgba8(c.texture(), 4 << 20)? } catch { e => fail Failed { what: e.text() } }
-    let row = y.to_u64() * WIDTH.to_u64() * 4
-    expect(pixels[row + 4 * x.to_u64() + 1] > 100, "no triangle at the pointer")?
-    let empty = row + 4 * (480 - x).to_u64()
-    expect(pixels[0..4] == pixels[empty..empty + 4], "the triangle is also at its other position")?
-    try { std.sys.Fs.write(path, pixels)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+    expect(pixels[((y * WIDTH + x) * 4 + 1).to_u64()] > 100, "no triangle at the pointer")?
+    pixels
 }
