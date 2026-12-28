@@ -4,6 +4,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { bloodsport.nav.Detour } {
         authored()?
         tiled()?
+        steering()?
         let grid = bloodsport.nav.Grid { width: 3, height: 2 }
         let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
         let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
@@ -92,4 +93,40 @@ priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.I
     let mean = (std.perf.now_ns() - start) / 10000
     assert mesh.close()
     std.sys.Stdio.write_out("Baked 3 tiles in ${ns} ns, mean marked route ${mean} ns\n")?
+}
+
+/// Both queries see the same snapshot. The application applies movement.
+priv fn steering() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let east = bloodsport.nav.Point { x: 1.0, z: 0.0 }
+    let west = bloodsport.nav.Point { x: -1.0, z: 0.0 }
+    let settings = bloodsport.nav.Avoidance { speed: 1.0 }
+    let empty: Vec<bloodsport.nav.Segment> = []
+    let left = bloodsport.nav.Motion {
+        position: bloodsport.nav.Point { x: -2.0, z: 0.0 }
+        velocity: east, desired: east, radius: 0.35
+    }
+    let right = bloodsport.nav.Motion {
+        position: bloodsport.nav.Point { x: 2.0, z: 0.0 }
+        velocity: west, desired: west, radius: 0.35
+    }
+    let one: Vec<bloodsport.nav.Motion> = [left]
+    let t = std.perf.now_ns()
+    for _ in 0..100 {
+        one[0] = right
+        let .Some(l) = bloodsport.nav.avoid(left, one, empty, settings) else { assert false; return }
+        one[0] = left
+        let .Some(r) = bloodsport.nav.avoid(right, one, empty, settings) else { assert false; return }
+        left.velocity = l
+        right.velocity = r
+        left.position.x += l.x * 0.05
+        left.position.z += l.z * 0.05
+        right.position.x += r.x * 0.05
+        right.position.z += r.z * 0.05
+        let dx = left.position.x - right.position.x
+        let dz = left.position.z - right.position.z
+        assert dx*dx + dz*dz >= 0.49
+    }
+    let mean = (std.perf.now_ns() - t) / 100
+    assert left.position.x > 1.0 && right.position.x < -1.0
+    std.sys.Stdio.write_out("Two-disc avoidance and integration, mean step ${mean} ns\n")?
 }

@@ -80,3 +80,24 @@ ordinary travel. A nonzero ID identifies the link at its departure corner.
 The caller chooses how to reach the following corner. No movement or actor
 state is managed. The native demo crosses three tiles and checks every
 corner and link marker on 10000 routes.
+
+## Optional local steering
+
+`avoid(subject, neighbors, walls, settings)` asks DetourCrowd's adaptive
+velocity sampler for one XZ velocity. Pass snapshots from your application,
+including current and desired velocity and positive radius for each disc.
+Use the same position units throughout, velocities per second, speed cap
+0.001–8192 and prediction horizon 0.001–60 seconds. Provide up to 64 nearby
+discs and 64 directed wall segments. Omit the subject from neighbors.
+The adapter rejects coincident centers and zero-length walls. It returns
+None for invalid inputs or sampler failure.
+
+The caller selects neighbors, resolves existing overlaps, handles terrain
+and links, integrates motion and checks collisions. This is a local
+suggestion without a collision-free guarantee. The native helper allocates
+temporary Detour obstacle storage per query. It retains no handles or
+application state. This optional operation is native-only.
+
+The example queries two approaching discs from the same snapshot, advances
+both positions in Blood with a 50 ms step, and verifies separation and
+progress over 100 iterations. Timing includes the application-side update.

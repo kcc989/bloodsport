@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance, mut result: Point) -> i32 = "bs_detour_avoid"
     fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> u64 = "bs_detour_bake"
     fn tiles(key: u64) -> i32 = "bs_detour_tiles"
     fn create(xyz: [u16], triangles: [u16], flags: [u16]) -> u64 = "bs_detour_create"
