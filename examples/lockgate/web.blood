@@ -1,0 +1,40 @@
+namespace lockgate
+
+priv struct Routes {
+    key:u32
+    paths:Vec<i32>
+    input:Vec<f32>
+    out:Vec<f32>
+    info:Vec<nav_web.Passage>
+}
+
+priv fn paths(key:u32) -> Option<Routes> {
+    let info=nav_web.Passage {ax:0.0,ay:0.0,az:0.0,bx:0.0,by:0.0,bz:0.0,id:0,polygons:0}
+    .Some(Routes {key,paths:[],input:Vec.filled(3,0.0f32),out:Vec.filled(96,0.0f32),info:Vec.filled(1,info)})
+}
+
+priv fn plan(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
+    let costs:Vec<f32> = []
+    let id=nav_web.Browser.journey(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
+    if id<=0 { return false }
+    r.paths.push(id)
+    nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==71 && r.info[0].ax==13.0 && r.info[0].bx==17.0
+}
+
+priv fn aim(mut r:Routes,i:u64,p:bloodsport.nav.Position) -> Option<Waypoint> needs { nav_web.Browser } {
+    r.input[0]=p.x
+    r.input[1]=p.y
+    r.input[2]=p.z
+    let n=nav_web.Browser.follow(r.key,r.paths[i],r.input,mut r.out)
+    if n<=0 { return .None }
+    let j:u64=if n>1 {3} else {0}
+    .Some(Waypoint {pos:at(r.out[0],r.out[2]),target:at(r.out[j],r.out[j+2]),corners:n.to_u64()})
+}
+
+priv fn ack(r:Routes,i:u64) -> bool needs { nav_web.Browser } {
+    nav_web.Browser.ack(r.key,r.paths[i],71,0.2)==1
+}
+
+priv fn close(r:Routes) needs { nav_web.Browser } {
+    for id in r.paths { let _=nav_web.Browser.forget(r.key,id) }
+}

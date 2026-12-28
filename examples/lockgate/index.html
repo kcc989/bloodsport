@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lockgate · Bloodsport</title><link rel="icon" href="data:,">
+<script type="importmap">{"imports":{
+ "recast-navigation":"./node_modules/@recast-navigation/core/dist/index.mjs",
+ "@recast-navigation/core":"./node_modules/@recast-navigation/core/dist/index.mjs",
+ "@recast-navigation/generators":"./node_modules/@recast-navigation/generators/dist/index.mjs",
+ "@recast-navigation/wasm":"./node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm-compat.js"
+}}</script>
+<style>
+body{background:#101f2a;color:#ebf0d9;width:min(94%,1050px);margin:4vh auto;font:17px/1.5 system-ui}
+header,section{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+small,output{color:#94cdc5;font:14px monospace}h1{font:normal clamp(44px,6vw,78px) Georgia;margin:0}
+canvas{background:#12364a;border-radius:18px;width:100%;margin:1.25em 0;display:block}
+audio{width:min(460px,100%)}input{vertical-align:middle;accent-color:#f2c57c}
+button{background:#f2c57c;color:#151f29;border:none;border-radius:6px;padding:.6em 1em;font:inherit}
+#report{border-top:1px solid #36606a;padding:1em 0}b{color:#f2c57c}p{max-width:76ch}
+</style>
+<header><h1>Lockgate</h1><small>RAPIER 3D / DETOUR / BLOOD AUDIO</small></header>
+<p>Four rolling bodies approach a closed gate. Watch them steer around the central wall, then cross the bridge one at a time. The gold marker is your listening position.</p>
+<output id="status">Building the crossing…</output>
+<canvas width="1200" height="500" aria-label="Overhead replay with four moving balls, a wall, gate and bridge"></canvas>
+<section><audio controls preload="auto"></audio>
+<label>Listener X <input type="range" id="ear" min="0" max="24" value="12"></label>
+<label><input type="checkbox" id="flip">Face south</label>
+<button id="render" disabled>Remix</button></section>
+<p id="report"></p>
+<script type="module" src="./app.mjs"></script></html>

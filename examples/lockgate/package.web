@@ -1,0 +1,11 @@
+Package {
+    name:"lockgate"
+    caps:[.Fs]
+    ffi:Ffi { common: Link { ld_flags:["--allow-undefined","--export-memory"] }, symbols:["lockgate_*"] }
+    deps:[
+        Dep { name:"nav_web",allow_ffi:true }
+        Dep { name:"physics",allow_ffi:true }
+        Dep { name:"bloodsport.nav",allow_ffi:true }
+        Dep { name:"bloodsport.audio",caps:[.Fs] }
+    ]
+}
