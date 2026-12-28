@@ -1,0 +1,22 @@
+namespace skin_demo
+
+/// Consume a precomputed run list without temporary position or normal
+/// streams. Index bounds and UVs are invariant after the initial validation.
+@budget(max_heap_allocs: 0)
+priv fn pack_frame(asset: bloodshot.SkinAsset, runs: [animation.SkinRun],
+    palette: [bloodshot.Transform3D], mut vertices: [gfx.Vertex], mut tangents: [[f32;4]])
+    fails { animation.SkinError } {
+    for run in runs {
+        let map = animation.surface_map(run.row,palette)?
+        for i in run.first..run.end {
+            let p = map.model.point(asset.mesh.positions[i])
+            if !std.f32.is_finite(p.x) || !std.f32.is_finite(p.y) || !std.f32.is_finite(p.z) {
+                fail animation.SkinError.Geometry
+            }
+            let a = animation.surface_normal(map,asset.mesh.normals[i])?
+            tangents[i] = animation.surface_tangent(map,a,asset.tangents[i])?
+            let uv = asset.mesh.uvs[i]
+            vertices[i] = gfx.Vertex { position: [p.x,p.y,p.z], normal: [a.x,a.y,a.z], uv: [uv.u,1.0-uv.v] }
+        }
+    }
+}
