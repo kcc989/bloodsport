@@ -57,3 +57,12 @@ void probe_taps(const gfx_Command *ops,const void *data,uint32_t bytes,
     if (mixed) CHECK(capture_rgba8(device,gfx_color_source(&next,1),pixels,20,256));
     gfx_commands_close(&next);
 }
+
+void draw_quad(const gfx_Command *ops,const void *data,uint32_t bytes,const char *shader,unsigned char *out) {
+    GfxCommands next = {.device=device.device,.queue=device.queue,
+        .format=WGPUTextureFormat_RGBA8Unorm,.validate=validate_mips};
+    WGPUStringView code = {shader,strlen(shader)};
+    CHECK(gfx_issue(&next,ops,11,data,bytes,&code,1,NULL));
+    CHECK(capture_rgba8(device,gfx_color_source(&next,1),out,65536,65536));
+    gfx_commands_close(&next);
+}

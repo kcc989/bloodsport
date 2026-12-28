@@ -1,0 +1,48 @@
+namespace texture_bridge
+
+/// Expand the six indices into position/UV pairs for an isolated quad.
+priv fn quad(json:[u8],bin:[u8],encoded:[u8],id:u32,mut vertices:[f32]) -> u32 fails { bloodshot.Error } {
+    let uri = "TextureTransformTest.bin"
+    let parts = assets.load_external_scene(json,uri,bin,.None)?
+    for part in parts.view_of() {
+        if part.mesh!=id.to_u64() { continue }
+        if (part.material ?? 99)!=part.mesh || part.part!=0 { return 0 }
+        let ref = if part.external is .Some(r) { r } else { return 0 }
+        let expected = if id<3 { "UV.png" } else { "Arrow.png" }
+        let _ = assets.check_image(json,ref,expected,encoded)?
+        if !(ref.wrap_u is .Clamp) || !(ref.wrap_v is .Clamp) { return 0 }
+        let mesh = assets.load_external_mesh(json,uri,bin,assets.Primitive {mesh:part.mesh})?
+        if mesh.indices.len()!=6 || mesh.positions.len()!=4 { return 0 }
+        let coords = assets.cook_base_uv(part,mesh)?
+        for i in 0..6 {
+            let k = mesh.indices[i].to_u64()
+            let pos = mesh.positions[k]
+            vertices[i*4] = pos.x
+            vertices[i*4+1] = pos.y
+            vertices[i*4+2] = coords[k].u
+            vertices[i*4+3] = coords[k].v
+        }
+        return if id<3 { 256 } else { 128 }
+    }
+    0
+}
+
+@export("quad_plan")
+pub fn quad_plan(json:[u8],bin:[u8],encoded:[u8],id:u32,mut vertices:[f32],mut ops:[gfx.Command]) -> u32 {
+    if id>=6 || vertices.len!=24 || ops.len!=11 { return 0 }
+    let width = try { quad(json,bin,encoded,id,mut vertices)? } catch { _=>return 0 }
+    if width==0 { return 0 }
+    ops[0] = gfx.color_texture(1,128,128)
+    ops[1] = gfx.sampled_texture(2,gfx.MipChain {width,height:width,source:96,levels:1,format:.SRGB8})
+    ops[2] = gfx.sampler(3,gfx.SamplerDesc {linear:true})
+    ops[3] = gfx.buffer(6,gfx.BufferDesc {bytes:96,uniform:true})
+    ops[4] = gfx.upload(6,0,0,96)
+    ops[5] = gfx.pass_pipeline(4,gfx.PassPipeline {shader:0,offscreen:true})
+    ops[6] = gfx.typed_group(5,gfx.BindDesc {pipeline:4,resources:[2,3,6,0]},
+        [.Sample2D,.Sampler,.Uniform,.Empty])
+    ops[7] = gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1}})
+    ops[8] = gfx.render(gfx.Render {group:5,vertices:6})
+    ops[9] = gfx.end_pass()
+    ops[10] = gfx.finish()
+    width
+}

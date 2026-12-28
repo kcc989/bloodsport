@@ -10,12 +10,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R backends/bloodshot-core packages/assets packages/gfx "$stage/"
 mkdir "$stage/demo" "$stage/bridge"
-cp examples/assets/texture/bridge.blood "$stage/bridge/"
+cp examples/assets/texture/bridge.blood examples/assets/transform/quad.blood "$stage/bridge/"
 cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan","quad_plan"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -38,6 +38,8 @@ if [[ ${1:-} == --sample ]]; then
     cp "$root/target/assets/NormalTangentTest_Normal.png" .
     echo "9cebea6c513ddfb1f5f5c761c08bca1468d2283a3cd9772bba3a57e484862ead  NormalTangentTest_Normal.png" | sha256sum -c -
     python3 assets/cook_texture.py NormalTangentTest_Normal.png normal
+fi
+if [[ ${1:-} == --sample || ${1:-} == --transform ]]; then
     "$blood" build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
     wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
     export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -47,5 +49,20 @@ if [[ ${1:-} == --sample ]]; then
     mkdir web
     cp "$root/backends/platform-web/host.js" web/
     cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/{variants.js,variants.wgsl,levels.js,sampling.js,sampling.wgsl,card.wgsl} web/
+    if [[ ${1:-} == --transform ]]; then
+        cp "$root"/examples/assets/transform/{quad.js,quad.wgsl} web/
+        (cd web
+         for file in TextureTransformTest.{gltf,bin} Arrow.png UV.png; do
+             if [[ -f "$root/target/assets/uv/$file" ]]; then
+                 cp "$root/target/assets/uv/$file" .
+             else
+                 curl -fsSL --max-filesize 1048576 "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/TextureTransformTest/glTF/$file" -o "$file"
+             fi
+         done
+         sha256sum -c "$root/examples/assets/transform/samples.sha256")
+        mkdir -p "$root/target"
+        python3 "$root/examples/assets/transform/check.py" "$root/target/transform.png"
+        exit
+    fi
     PYTHONPATH="$stage/assets" python3 "$root/examples/assets/texture/sampling.py" "$root/target/coverage.png"
 fi

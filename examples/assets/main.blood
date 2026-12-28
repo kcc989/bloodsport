@@ -26,6 +26,17 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, blood
     let short = try { let _ = assets.load_external_mesh(json.view_of(),uri,bin[0..bin.len()-1],assets.Primitive {})?; false }
         catch { bloodshot.Error { .. } => true }
     assert mismatch && short
+    let mapped = std.sys.Fs.read("mapped.glb")?
+    let placed = assets.load_scene(mapped.view_of(),.None)?
+    let original = assets.cook_base_uv(placed[0],mesh)?
+    let baked = assets.cook_base_uv(placed[1],mesh)?
+    let prepared = assets.prepare_glb(mapped.view_of(),1048576)?
+    let other = assets.cook_base_uv(prepared.material(2,1)?,mesh)?
+    for i in 0..24 {
+        assert original[i].u==mesh.uvs[i].u && original[i].v==1.0-mesh.uvs[i].v
+        assert baked[i].u==1.0-original[i].u && baked[i].v==0.5*original[i].v+0.25
+        assert other[i].u==baked[i].u && other[i].v==baked[i].v
+    }
     let multiple = std.sys.Fs.read("multiple.glb")?
     let parts = assets.load_scene(multiple.view_of(),.Some(0))?
     assert parts.len() == 4 && parts[3].node == 2 && parts[3].part == 1
