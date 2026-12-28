@@ -1,6 +1,7 @@
 //! Scalar C ABI shared by native Blood and a second WebAssembly instance.
 use rapier3d::prelude::*;
 mod capsule;
+mod checkpoint;
 mod geometry;
 mod interaction;
 use interaction::{Events, Sweep, Transition};
@@ -14,6 +15,7 @@ use std::{
 struct World {
     gravity: Vector<Real>,
     geometry: geometry::Geometry,
+    previous: BTreeMap<u32, u32>,
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,

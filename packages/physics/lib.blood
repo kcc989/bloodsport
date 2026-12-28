@@ -1,6 +1,11 @@
 namespace physics
 
 pub extern service Solver {
+    fn save(w: u32, version: u32) -> u32 = "bsp_save"
+    fn release(key: u32) -> u32 = "bsp_release"
+    fn restore(key: u32, version: u32) -> u32 = "bsp_restore"
+    fn rebind(w: u32, old: u32) -> u32 = "bsp_rebind"
+    fn state(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, vx: f32, vy: f32, vz: f32, wx: f32, wy: f32, wz: f32) -> u32 = "bsp_state"
     fn create(x: f32, y: f32, z: f32) -> u32 = "bsp_world"
     fn close(w: u32) -> u32 = "bsp_close"
     fn insert(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed_mass: u32) -> u32 = "bsp_insert"
