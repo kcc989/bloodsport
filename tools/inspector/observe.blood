@@ -1,0 +1,19 @@
+namespace bs_inspector
+
+/// A named scalar sampled at an application-defined tick. No world access.
+@derive(std.Json)
+pub struct Sample {
+    pub stream: str
+    pub tick: u64
+    pub value: i64
+}
+
+pub fn sample(stream: str, tick: u64, value: i64) -> Sample {
+    Sample { stream: stream.clone(), tick, value }
+}
+
+test "names survive serialization" {
+    let s = sample("actor.height", 2, -1)
+    let decoded = std.json.decode<Sample>(std.json.encode(s))?
+    assert decoded.stream == s.stream && decoded.value == -1 && decoded.tick == 2
+}

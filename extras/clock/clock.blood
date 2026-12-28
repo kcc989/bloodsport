@@ -1,0 +1,26 @@
+namespace bs_clock
+
+@derive(Copy)
+pub struct Batch {
+    pub ticks: u64
+    pub remainder: u64
+    pub dropped: u64
+}
+
+/// Integer time units chosen by the caller. Retain fractional time and
+/// report discarded whole ticks. Invalid period or carry returns None.
+pub fn advance(period: u32, carry: u32, elapsed: u32, limit: u32) -> Option<Batch> {
+    if period == 0 || carry >= period { return .None }
+    let total = elapsed.to_u64() + carry.to_u64()
+    let due = total / period.to_u64()
+    let ticks = std.num.min<u64>(due, limit.to_u64())
+    .Some(Batch { ticks, remainder: total % period.to_u64(), dropped: due - ticks })
+}
+
+test "bounded catch up retains fractional time" {
+    assert advance(0, 0, 1, 2) is .None
+    assert advance(8, 8, 1, 2) is .None
+    if advance(8, 7, 28, 2) is .Some(b) {
+        assert b.ticks == 2 && b.dropped == 2 && b.remainder == 3
+    } else { assert false }
+}

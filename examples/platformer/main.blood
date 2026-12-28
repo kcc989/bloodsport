@@ -1,0 +1,47 @@
+namespace bs_platformer
+
+priv struct Body {
+    height: i64
+    speed: i64
+    jump: bs_action.Window
+}
+
+priv fn step(mut body: Body, tick: u64, press: bool) {
+    if press { body.jump = bs_action.Window { start: tick, duration: 3 } }
+    let grounded = body.height == 0
+    if bs_action.consume(mut body.jump, tick, grounded) { body.speed = 4 }
+    body.height = std.num.max<i64>(0, body.height + body.speed)
+    body.speed = if body.height == 0 { 0 } else { body.speed - 1 }
+}
+
+priv fn resting() -> Body {
+    Body { height: 0, speed: 0, jump: bs_action.Window { start: 0, duration: 0 } }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let commands = std.json.decode<Vec<u64>>(std.sys.Stdio.read_all_bytes(1048576)?.to_str()?)?
+    let ids = bs_world.empty()
+    let player = bs_world.allocate(mut ids)
+    let bodies: Vec<Body> = [resting()]
+    let history = bs_replay.seed()
+    for tick in 0..commands.len() {
+        if !bs_world.alive(ids, player) { break }
+        step(mut bodies[player.slot], tick, commands[tick] == 1)
+        let body = bodies[player.slot]
+        let motion = bs_replay.fold(bs_replay.seed(), body.height.to_u64(), (body.speed + 8).to_u64())
+        let state = bs_replay.fold(motion, body.jump.start, body.jump.duration)
+        let checkpoint = bs_replay.record(history, tick, commands[tick], state)
+        history = checkpoint.input_hash
+        let height = bs_inspector.sample("player.height", tick, body.height)
+        std.sys.Stdio.write_out("${std.json.encode(checkpoint)}\n")?
+        std.sys.Stdio.write_out("${std.json.encode(height)}\n")?
+    }
+}
+
+test "late jump fires on the first grounded tick" {
+    let body = resting()
+    for tick in 0..9 { step(mut body, tick, tick == 0 || tick == 7) }
+    assert body.height == 0
+    step(mut body, 9, false)
+    assert body.height == 4
+}

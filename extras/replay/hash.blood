@@ -1,0 +1,52 @@
+// Adapted from Bloodshot src/host/capture/frame_hash.blood (see LICENSE.bloodshot).
+namespace bs_replay
+
+pub const WY_S0: u64 = 0xa076_1d64_78bd_642fu64
+
+pub const WY_S1: u64 = 0xe703_7ed1_a0b4_28dbu64
+
+pub const WY_S2: u64 = 0x8ebc_6af0_9c88_c6e3u64
+
+pub const WY_S3: u64 = 0x5899_65cc_7537_4cc3u64
+
+/// 128-bit deterministic WyHash digest of a sequence of word pairs.
+@derive(Copy, Eq, Show, std.Json)
+pub struct FrameHash {
+    pub lo: u64
+    pub hi: u64
+}
+
+@inline @budget(max_heap_allocs: 0)
+priv fn wymix(a: u64, b: u64) -> u64 {
+    let w = a.mul_wide(b)
+    w.lo ^ w.hi
+}
+
+pub fn fold(h: FrameHash, a: u64, b: u64) -> FrameHash {
+    FrameHash {
+        lo: wymix(a ^ WY_S1, b ^ h.lo)
+        hi: wymix(b ^ WY_S2, a ^ h.hi)
+    }
+}
+
+pub fn seed() -> FrameHash { FrameHash { lo: WY_S0, hi: WY_S3 } }
+
+@derive(Copy, std.Json)
+pub struct Checkpoint {
+    pub tick: u64
+    pub input_hash: FrameHash
+    pub state_hash: FrameHash
+}
+
+/// Fold the ordered input prefix independently of the app-provided snapshot.
+pub fn record(previous: FrameHash, tick: u64, command: u64, state: FrameHash) -> Checkpoint {
+    Checkpoint { tick, input_hash: fold(previous, tick, command), state_hash: state }
+}
+
+test "command order matters and state is independent" {
+    let first = record(seed(), 0, 1, seed())
+    let second = record(first.input_hash, 1, 2, seed())
+    let flipped = record(record(seed(), 0, 2, seed()).input_hash, 1, 1, seed())
+    assert flipped.input_hash != second.input_hash
+    assert flipped.state_hash == second.state_hash
+}

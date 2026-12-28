@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Native, headless Bloodsport examples. Requires Python 3.10+ and Blood 0.0.25."""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+# Each registration specifies its optional dependencies, command range and demo.
+APPS = {
+    "custom-world": (["clock"], 2, [1, 1, 2, 0, 1]),
+    "platformer": (["action", "world"], 1, [1] + [0] * 6 + [1, 0, 0, 0]),
+}
+FORMAT = "bloodsport.headless.v1"
+
+
+def stage(directory, apps):
+    """Isolate examples from unrelated workspace members and build outputs."""
+    paths = {"extras/replay", "tools/inspector"}
+    for app in apps:
+        paths.add(f"examples/{app}")
+        paths.update(f"extras/{dep}" for dep in APPS[app][0])
+    for path in paths:
+        target = directory / path
+        target.mkdir(parents=True)
+        for source in (ROOT / path).glob("*.blood"):
+            shutil.copyfile(source, target / source.name)
+    (directory / "workspace.blood").write_text(
+        "Workspace { members: " + json.dumps(sorted(paths)) + " }\n"
+    )
+
+
+def blood(directory, *args):
+    subprocess.run(["blood", *args], cwd=directory, stdout=sys.stderr, check=True)
+
+
+def execute(directory, app, commands):
+    if (type(commands) is not list or not 1 <= len(commands) <= 100_000
+            or any(type(c) is not int or not 0 <= c <= APPS[app][1] for c in commands)):
+        raise ValueError(f"expected 1..100000 commands in 0..{APPS[app][1]}")
+    entry = "bs_" + app.replace("-", "_") + ".main"
+    blood(directory, "build", entry, "-o", "demo")
+    payload = json.dumps(commands).encode()
+    start = time.perf_counter_ns()
+    output = subprocess.check_output([directory / "demo"], input=payload, cwd=directory)
+    elapsed = time.perf_counter_ns() - start
+    rows = output.splitlines()
+    if len(rows) != 2 * len(commands):
+        raise ValueError("incomplete trace")
+    ticks = []
+    for i in range(len(commands)):
+        checkpoint, sample = map(json.loads, rows[2*i:2*i+2])
+        if checkpoint["tick"] != i or sample["tick"] != i:
+            raise ValueError(f"unexpected tick at {i}")
+        ticks.append(dict(checkpoint, sample=sample))
+    print(f"{app}: {len(ticks)} ticks, {elapsed / 1e6:.3f} ms native process including trace IO",
+          file=sys.stderr)
+    return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="command", required=True)
+    for cmd in ("check", "test"):
+        subs.add_parser(cmd)
+    run = subs.add_parser("run")
+    run.add_argument("--example", required=True, choices=APPS)
+    run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
+    run.add_argument("--record", type=Path, help="create a new headless trace")
+    subs.add_parser("replay").add_argument("trace", type=Path)
+    inspect = subs.add_parser("inspect")
+    inspect.add_argument("trace", type=Path)
+    inspect.add_argument("--stream", required=True)
+    inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
+
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        if args.command in ("check", "test"):
+            stage(directory, APPS)
+            blood(directory, args.command)
+            return
+        if args.command == "run":
+            app = args.example
+            commands = json.loads(args.inputs.read_text()) if args.inputs else APPS[app][2]
+            stage(directory, [app])
+            result = execute(directory, app, commands)
+            if args.record:
+                with args.record.open("x") as file:
+                    json.dump(result, file)
+            print(json.dumps(result["ticks"][-1]))
+            return
+        trace = json.loads(args.trace.read_text())
+        app = trace["example"]
+        if trace["format"] != FORMAT or app not in APPS:
+            raise ValueError("unsupported format or example")
+        if args.command == "inspect":
+            lo, hi = map(int, args.ticks.split(":"))
+            samples = [t["sample"] for t in trace["ticks"] if
+                       t["sample"]["stream"] == args.stream and lo <= t["tick"] <= hi]
+            if not samples:
+                raise ValueError("no samples in requested stream and range")
+            for sample in samples:
+                print(json.dumps(sample))
+            return
+        stage(directory, [app])
+        result = execute(directory, app, trace["inputs"])
+        for i, (expected, actual) in enumerate(zip(trace["ticks"], result["ticks"], strict=True)):
+            for key in ("tick", "input_hash", "state_hash", "sample"):
+                if json.dumps(expected[key], sort_keys=True) != json.dumps(actual[key], sort_keys=True):
+                    raise ValueError(f"{key} mismatch at tick {i}")
+        print(f"verified {len(result['ticks'])} ticks")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, TypeError, KeyError, OSError, subprocess.CalledProcessError) as err:
+        sys.exit(f"bloodsport: {err}")
