@@ -1,9 +1,22 @@
 namespace motion_demo
 
+priv fn leg_asset() -> bloodshot.SkinAsset {
+    let down = bloodshot.Transform3D.at(bloodshot.v3(0.0,-0.52,0.0))
+    bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {}, order:[0,1,2], tangents:[], influences:[], tracks:[],
+        joints:[bloodshot.SkinJoint { node:2 }],
+        nodes:[
+            bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { local:down,parent:.Some(0) },
+            bloodshot.SkinNode { local:down,parent:.Some(1) }
+        ]
+    }
+}
+
 // The sample walks along +X. Sweep the two knee lanes, then sample ground
 // beneath each authored target. The animation package solves both leg chains.
 priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut out:[f32])
-    needs { physics.Solver } fails { std.NotFound,bloodshot.RigError } {
+    needs { physics.Solver } fails { std.NotFound,bloodshot.RigError,animation.SkinError } {
     for i in 0u64..out.len() { out[i]=0.0 }
     let p = physics.Vector { x:state[0],y:state[1],z:state[2] }
     let clearance = 1.0f32
@@ -25,6 +38,8 @@ priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut ou
     let feet = character.sample_feet(w,soles,character.FootProbe { above:0.4,below:0.5 }).get()?
     out[9]=weight
     let hip = samples[j+2]*weight
+    let up = bloodshot.v3(0.0,1.0,0.0)
+    let normals = [up;2]
     let offsets = [0.0f32;2]
     for leg in 0u64..2u64 {
         if feet[leg] is .Some(g) {
@@ -34,24 +49,40 @@ priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut ou
             if g.kind==.Walkable && (state[9]==1.0 || state[19]>0.0) {
                 let h = if g.height>0.25 { 0.25f32 } else if g.height< -0.25 { -0.25f32 } else { g.height }
                 offsets[leg]=h
-                out[16+leg]=-g.hit.normal.x/g.hit.normal.y
-                if h<hip { hip=h }
+                normals[leg]=bloodshot.v3(g.hit.normal.x,g.hit.normal.y,g.hit.normal.z)
             }
         }
     }
-    if hip< -0.23 { hip= -0.23 }
-    out[0]=hip
+    let root = bloodshot.v3(0.0,hip,0.0)
+    let goals = [up;2]
     for leg in 0u64..2u64 {
         let x = soles[leg].x-p.x
         let y = samples[j+6+leg*4]*weight-0.95*(1.0-weight)+offsets[leg]
-        let joint = animation.reach3d(bloodshot.v3(0.0,hip,0.0),bloodshot.v3(x,y,0.0),bloodshot.v3(1.0,hip,0.0),
-            0.52,0.52,bloodshot.TwoBoneOptions {})?
+        goals[leg]=bloodshot.v3(x,y,0.0)
+        let drop = animation.reach_drop(root,goals[leg],up,1.0399)?
+        hip=std.f32.min(hip,root.y-drop)
+    }
+    if hip< -0.23 { hip= -0.23 }
+    out[0]=hip
+    let asset = leg_asset()
+    let pose = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};1]
+    let chain = animation.Limb { upper:0,lower:1,tip:animation.Socket { node:2 } }
+    for leg in 0u64..2u64 {
+        animation.sample_locals(asset,0.0,mut pose)?
+        pose[0].translation=bloodshot.v3(0.0,hip,0.0)
+        animation.pose_skin(asset,pose,mut world,mut palette)?
+        animation.plant_surface(asset,chain,goals[leg],bloodshot.v3(1.0,hip,0.0),
+            up,normals[leg],1.0,mut pose,mut world,mut palette)?
+        let tip = animation.socket_world(chain.tip,world)?
         let i = 1+leg*4
-        out[i]=joint.lower.origin.x
-        out[i+1]=joint.lower.origin.y
-        out[i+2]=joint.end.x
-        out[i+3]=joint.end.y
-        out[18+leg]=joint.end.y-y
+        out[i]=world[1].origin.x
+        out[i+1]=world[1].origin.y
+        out[i+2]=tip.origin.x
+        out[i+3]=tip.origin.y
+        out[16+leg]= -tip.y.x/tip.y.y
+        out[18+leg]=tip.origin.y-goals[leg].y
     }
     // Two extra boxes at most in these courses. Use the live bounds for display.
     for i in 0u32..2u32 {
