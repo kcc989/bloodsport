@@ -147,6 +147,7 @@ scripts/conformance/materials.sh "$lab/mask" --mask
 ```
 
 Compare camera and shadow coverage in `$lab/mask/target/cutout.png`.
+The lower six panels add a moving spotlight.
 This uses the sample texture on a diagnostic card. It checks opaque and
 masked materials and rejects blended ones.
 
