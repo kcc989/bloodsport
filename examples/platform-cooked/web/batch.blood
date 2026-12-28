@@ -1,0 +1,91 @@
+namespace stream_web
+
+// The render owner keeps the accepted manifest and ticket state. Each
+// candidate has already passed catalog hashes, both EOFs and skin preparation.
+@export("bs_local_batch_size")
+pub fn batch_size() -> u32 { std.mem.size_of<platform.ReloadState>().to_u32() }
+
+@export("bs_local_begin")
+pub fn begin(mut state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    let .Some(ticket) = platform.begin_reload(mut state[0]) else { return 0 }
+    ticket
+}
+
+@export("bs_local_cancel")
+pub fn cancel(mut state:[platform.ReloadState],ticket:u64) -> i32 {
+    if state.len()==1 && platform.cancel_reload(mut state[0],ticket) { 1 } else { 0 }
+}
+
+@export("bs_local_revision")
+pub fn revision(state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    platform.reload_generation(state[0])
+}
+
+priv fn bounded(data:[u8]) -> bool { data.len()>0 && data.len()<=4096 }
+
+@export("bs_local_commit")
+pub fn commit(mut state:[platform.ReloadState],ticket:u64,first:[u8],last:[u8],mut live:[u8]) -> i32 {
+    if state.len()!=1 { return -15 }
+    if !std.bytes.eq(first,last) {
+        if cancel(mut state,ticket)==0 { return -15 }
+        return -13
+    }
+    match platform.finish_reload(mut state[0],ticket,platform.ReadResult.Ready {used:first.len()},
+        first,mut live,bounded) {
+        .Applied(_) => 1
+        .Unchanged => 0
+        .Stale => -15
+        _ => -13
+    }
+}
+
+test "batch rejects manifest drift and superseded completions without advancing" {
+    let state = [platform.reload_state()]
+    let live = [0u8;8]
+    let first = begin(mut state)
+    assert commit(mut state,first,b"A",b"A",mut live)==1
+    let old = begin(mut state)
+    let current = begin(mut state)
+    assert commit(mut state,old,b"B",b"B",mut live)== -15
+    assert commit(mut state,current,b"B",b"C",mut live)== -13
+    let retry = begin(mut state)
+    assert commit(mut state,retry,b"A",b"A",mut live)==0
+    assert live[0]==65 && revision(state)==1
+}
+
+/// Only the already displayed generation can be reused. Its manifest binds
+/// both payload hashes. The host must still re-read both payloads to EOF.
+@export("bs_local_same")
+pub fn same(state:[platform.ReloadState],live:[u8],candidate:[u8]) -> i32 {
+    if state.len()!=1 || revision(state)==0 || !bounded(candidate) { return 0 }
+    let n = platform.reload_size(state[0])
+    if n<=live.len() && candidate.len()==n && std.bytes.eq(live[0..n],candidate) { 1 } else { 0 }
+}
+
+/// Consume a ticket without the ability to publish a new revision.
+@export("bs_local_retain")
+pub fn retain(mut state:[platform.ReloadState],ticket:u64,first:[u8],last:[u8],live:[u8]) -> i32 {
+    if cancel(mut state,ticket)==0 { return -15 }
+    if same(state,live,first)!=1 || !std.bytes.eq(first,last) { return -13 }
+    0
+}
+
+test "warm validation can only retain the current exact revision" {
+    let state = [platform.reload_state()]
+    let live = [0u8;8]
+    assert same(state,live,b"A")==0
+    let initial = begin(mut state)
+    assert commit(mut state,initial,b"A",b"A",mut live)==1
+    assert same(state,live,b"A")==1 && same(state,live,b"A\0")==0
+    let stale = begin(mut state)
+    let next = begin(mut state)
+    assert retain(mut state,stale,b"A",b"A",live)== -15
+    assert retain(mut state,next,b"A",b"B",live)== -13
+    let foreign = begin(mut state)
+    assert retain(mut state,foreign,b"B",b"B",live)== -13
+    let valid = begin(mut state)
+    assert retain(mut state,valid,b"A",b"A",live)==0
+    assert revision(state)==1 && live[0]==65
+}

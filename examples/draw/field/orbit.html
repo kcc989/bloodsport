@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Orbit · Linear bloom</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#080c18;color:#eee6da;font:14px system-ui;margin:0}
+main {width:642px;margin:20px auto}
+header,section {display:flex;align-items:center;justify-content:space-between}
+header {margin-bottom:12px}
+strong {letter-spacing:.28em}
+output {color:#9daec7;font:12px monospace}
+section {margin:14px 0}
+label {display:flex;gap:10px}
+input {accent-color:#ffbd75;width:130px}
+button {background:#1b2437;color:inherit;border:0;border-radius:6px;padding:9px 15px;cursor:pointer}
+button[aria-pressed=true] {color:#ffbd75}
+</style>
+<main>
+<header><strong>ORBIT</strong><output>Preparing linear targets…</output></header>
+<canvas width="641" height="361" aria-label="Eclipse over an inlet"></canvas>
+<section>
+<label>Bloom <input id="gain" type="range" min="0" max="200" value="45"></label>
+<label>Exposure <input id="ev" type="range" min="0" max="400" value="100"></label>
+<button id="chart" aria-pressed="false">Calibration</button>
+<button id="reset">Reset</button>
+</section>
+</main>
+<script type="module" src="orbit.js"></script>
+</html>

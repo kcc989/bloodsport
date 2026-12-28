@@ -103,7 +103,8 @@ fn decode(bytes: &[u8]) -> Option<World> {
     }
     for (&key, &(h, c)) in &s.ids {
         let co = s.shapes.get(c)?;
-        if co.parent() != Some(h)
+        if s.bodies.get(h)?.additional_solver_iterations() > 64
+            || co.parent() != Some(h)
             || co.user_data != u128::from(key)
             || s.bodies.get(h)?.colliders().first() != Some(&c)
         {

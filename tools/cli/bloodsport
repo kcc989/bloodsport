@@ -232,6 +232,9 @@ def main():
     mode = inspect.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stream")
     mode.add_argument("--object", help="project one registered public object at each selected tick")
+    inspect.add_argument("--diff", action="store_true", help="compare --object at the two --ticks endpoints")
+    inspect.add_argument("--component", help="restrict object diff to this registered component")
+    inspect.add_argument("--generation", type=int, help="require the same live generation at both endpoints")
     mode.add_argument("--schema", action="store_true")
     mode.add_argument("--list", action="store_true")
     mode.add_argument("--timeline", action="store_true", help="one compact record per action")
@@ -311,6 +314,8 @@ def main():
     record_cmd.add_argument("--offline", action="store_true", help="run a fixed sequence without pacing")
     record_cmd.add_argument("--inputs", type=Path, help="JSON array of registered action names")
     record_cmd.add_argument("--allow-tuning", action="store_true", help="allow registered interactive presets")
+    record_cmd.add_argument("--sweep", type=Path, help="compare a bounded preset plan or recheck its receipt")
+    record_cmd.add_argument("--private-traces", action="store_true", help="retain full local sweep replay traces")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -354,6 +359,11 @@ def dispatch(args, parser):
         import session_export
         return session_export.export(args)
     if args.command == "record":
+        if args.sweep:
+            import sweep
+            return sweep.run(args)
+        if args.private_traces:
+            raise ValueError("--private-traces requires --sweep")
         import record
         sys.exit(record.run(args, (*APPS, "dispatch")))
     if args.command == "reduce":
@@ -409,7 +419,9 @@ def dispatch(args, parser):
                                                 line_bytes=lifecycle.LINE),
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
-                              record_protocol="bloodsport.record.1", public_objects=dict(limit=16, fields=16, presets=32), sequence_protocol="bloodsport.sequence.1",
+                              record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
+                              public_objects=dict(limit=16, fields=16, presets=32,
+                                  components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
                               record_players=sorted(registrations), record_suites=registrations,
                               players=sorted(path.name for path in
@@ -516,7 +528,10 @@ def dispatch(args, parser):
             raise ValueError("unsupported format or example")
         ticks = recordings.ticks(trace)
         if args.command == "inspect":
-            if args.select:
+            if ((args.diff and not args.object)
+                    or (args.component is not None or args.generation is not None) and not args.diff):
+                raise ValueError("use --object NAME --diff --ticks A:B")
+            if args.select and not args.diff:
                 if not args.timeline and args.breakpoint is None:
                     raise ValueError("--select requires --timeline or --breakpoint")
                 registered = trace.get("trace_schema", {}).get("streams", {})
@@ -538,6 +553,11 @@ def dispatch(args, parser):
                 import public_objects
                 if legacy or not 0 <= lo <= hi or lo >= len(ticks) or min(hi+1, len(ticks))-lo > 64:
                     raise ValueError("select 1..64 recorded v2 ticks")
+                if args.diff:
+                    result = public_objects.compare_frames(trace, args.trace.parent, args.object, lo, hi,
+                                                           args.component, args.select, args.generation)
+                    print(adapters.canonical(result))
+                    return
                 for index in range(lo, min(hi+1, len(ticks))):
                     print(adapters.canonical(public_objects.snapshot(trace, args.object, index)))
                 return
@@ -568,6 +588,8 @@ def dispatch(args, parser):
         if "object_schema_sha256" in trace or schema and schema.get("presets"):
             import public_objects
             _, presets = public_objects.verify(trace)
+            for label in schema.get("identities", {}):
+                public_objects.history(trace, label)
             if not args.allow_tuning and any(name in presets for name in trace["inputs"]):
                 raise ValueError("recorded presets require --allow-tuning")
         start = args.from_tick

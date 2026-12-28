@@ -96,7 +96,7 @@ static inline Capture example_device(WGPUInstance instance, WGPUSurface surface)
 
 // Replace only capture attachments. Caller must finish and unmap first.
 static inline void capture_resize(Capture *owner, uint32_t width, uint32_t height) {
-  CHECK(width && height && width % 64 == 0);
+  CHECK(width && height);
   Capture c = *owner;
   if (c.width == width && c.height == height) return;
   WGPUDevice device = c.device;
@@ -108,7 +108,7 @@ static inline void capture_resize(Capture *owner, uint32_t width, uint32_t heigh
   WGPUTexture texture = wgpuDeviceCreateTexture(device, &td);
   WGPUTextureView view = wgpuTextureCreateView(texture, NULL);
   WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
-  bd.size = 4ull * width * height;
+  bd.size = ((4ull * width + 255) & ~255ull) * height;
   bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
   WGPUBuffer readback = wgpuDeviceCreateBuffer(device, &bd);
   CHECK(texture && view && readback);
@@ -191,8 +191,9 @@ static inline const unsigned char *capture_read_padded(Capture c, WGPUCommandEnc
   return pixels;
 }
 
+// Rows use the WebGPU 256-byte stride alignment. For tight RGBA8 use capture_rgba8.
 static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
-  return capture_read_padded(c,enc,4*c.width);
+  return capture_read_padded(c,enc,(4*c.width+255u)&~255u);
 }
 
 static void capture_close(Capture c) {

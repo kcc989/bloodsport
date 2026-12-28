@@ -24,6 +24,14 @@ priv fn check(input:str, path:str) needs { std.sys.Fs }
     assert gfx.validate_commands(mut slots,[cmd,gfx.finish()],chain.bytes.to_u32(),0)
     assert !gfx.validate_commands(mut slots,[cmd,gfx.finish()],chain.bytes.to_u32()-1,0)
     std.sys.Fs.write_atomic("$path/upload.bin",packed.view_of())?
+    let index = assets.encode_mips(v.width,v.height,"srgb-straight",0,packed.view_of())?
+    let pin = std.enc.hex_32(std.crypto.sha256(index.view_of()))
+    let m = assets.read_mips(index.view_of(),pin)?
+    for i in 0..m.hashes.len() {
+        let s = assets.mip_span(m,i)?
+        std.sys.Fs.write_atomic("$path/level-$i.rgba",packed.view_of()[s.offset..s.offset+s.bytes])?
+    }
+    std.sys.Fs.write_atomic("$path/mips.json",index.view_of())?
     let native = assets.cook_rgba(v.width,v.height,rgba)?
     assert std.bytes.eq(native.view_of(),file.view_of())
     if path == "png" {

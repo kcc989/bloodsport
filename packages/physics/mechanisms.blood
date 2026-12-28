@@ -27,6 +27,18 @@ pub fn World.settings(w: World) -> Option<SolverSettings> needs { Solver } {
     })
 }
 
+/// Local request only. Rapier uses the maximum request in a connected island.
+pub fn World.extra_iterations(w: World, body: Body) -> Option<u32> needs { Solver } {
+    let value = Solver.extra_iterations(w.id,body.id,0,0)
+    if value == 0 { return .None }
+    .Some(value-1)
+}
+
+/// Request 0–64 extra iterations on a dynamic body without explicitly waking it.
+pub fn World.set_extra_iterations(w: World, body: Body, count: u32) -> bool needs { Solver } {
+    Solver.extra_iterations(w.id,body.id,1,count) != 0
+}
+
 pub struct Activation {
     pub asleep: bool
     pub automatic_sleep: bool

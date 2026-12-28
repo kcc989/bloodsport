@@ -19,9 +19,14 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def export(args):
+def visible_pixels(image):
     from PIL import Image
+    clean = Image.new("RGBA", image.size)
+    clean.alpha_composite(image)
+    return clean
 
+
+def export(args):
     source = args.session
     if source.is_symlink() or not source.is_dir() or args.output.exists() or args.output.is_symlink():
         raise ValueError("use a local recording and a new export path")
@@ -53,8 +58,7 @@ def export(args):
         for i, name in enumerate(sorted(expected)):
             image = film.decode(source / name, checks["screenshots_sha256"][name])
             # Rebuild from visible pixels, dropping metadata and hidden RGB under zero alpha.
-            clean = Image.new("RGBA", image.size)
-            clean.alpha_composite(image)
+            clean = visible_pixels(image)
             digest = sha(clean.tobytes())
             unique.add((clean.size, digest))
             rows.append(dict(index=i, size=clean.size, rgba_sha256=digest, failed=i in failed))

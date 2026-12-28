@@ -153,14 +153,15 @@ This narrows the host files only. The Blood package remains intact.
 work=$(mktemp -d)
 python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
 python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$work/sdk" \
-  --package gfx --gfx-adapter commands --gfx-adapter effects
+  --package gfx --gfx-adapter commands --gfx-adapter effects --gfx-adapter bloom
 python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
-  --package gfx --gfx-adapter effects --gfx-adapter commands
+  --package gfx --gfx-adapter bloom --gfx-adapter effects --gfx-adapter commands
 ```
 
 | Selection | Installed host sources | Consumer |
 | --- | --- | --- |
 | `commands` | Native and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
+| `bloom` | Scene-linear bloom header, extraction, reduction, expansion, grading and shared shadow WGSL | [Orbit](../examples/draw/field/ORBIT.md) uses this with commands |
 | `effects` | Particle, decal and shadow WGSL, sampler regeneration inputs | [Silk](../examples/draw/field/SILK.md) uses this with commands |
 | `mesh` | Browser mesh JS and WGSL only | [Installed gallery](../examples/animation/gallery#keep-an-editable-project) |
 | `lit` | Native and web skinning, morphs, lighting, shared resources and capture | [Morph frames](../examples/rig-view/FRAMES.md) |
@@ -204,6 +205,12 @@ cat "$work/catalog/art/audit.json"
 Host kits include browser mesh and post-processing sources under
 `sdk/backends/gfx-web`, native lighting and post headers under
 `sdk/backends/gfx-wgpu` and shared shaders under `sdk/packages/gfx`.
+For [Orbit](../examples/draw/field/ORBIT.md#integrating-a-different-scene),
+select `commands` and `bloom`. Assemble each stage by prepending
+`bloom.wgsl` to the extract, reduce, expand and grade files. Put
+`shadow.wgsl` first for the grade. The scene shader stays in the app.
+Add `effects` to build the rest of the Field gallery.
+
 For [Silk](../examples/draw/field/SILK.md), the same `--package gfx`
 host install contains `particles.wgsl`, `decal.wgsl` and `shadow.wgsl`.
 The particle compute pass and the receiver shader use different bindings.

@@ -18,3 +18,31 @@ void read_taps(const gfx_Command *ops, const void *data, uint32_t bytes,
     gfx_commands_close(&ctx);
     capture_close(c);
 }
+
+// Keep the last successful readback live across rejected publications.
+static Capture device;
+static GfxCommands live;
+int begin_colors(int request) {
+    device = example_device_features(example_instance(),NULL,false,request);
+    capture_resize(&device,64,32);
+    return wgpuDeviceHasFeature(device.device,WGPUFeatureName_TextureCompressionBC);
+}
+void color_taps(const gfx_Command *ops,const void *data,uint32_t bytes,
+                const char *shader,unsigned char *taps) {
+    if (ops) {
+        GfxCommands next = {.device=device.device,.queue=device.queue,
+            .format=WGPUTextureFormat_RGBA8Unorm,.validate=validate_mips};
+        WGPUStringView code = {shader,strlen(shader)};
+        CHECK(gfx_issue(&next,ops,9,data,bytes,&code,1,NULL));
+        CHECK(capture_rgba8(device,gfx_color_source(&next,1),taps,20,256));
+        if (live.device) gfx_commands_close(&live);
+        live = next;
+    } else {
+        CHECK(capture_rgba8(device,gfx_color_source(&live,1),taps,20,256));
+    }
+}
+void end_colors(void) {
+    gfx_commands_close(&live);
+    live = (GfxCommands){0};
+    capture_close(device);
+}

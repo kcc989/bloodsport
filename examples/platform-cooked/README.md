@@ -34,7 +34,7 @@ previous read. The expected fixture output is
 Use a trusted cooked directory or trusted build manifest. The digest checks
 consistency with that manifest. It does not authenticate the publisher.
 The native adapter uses fixed relative keys below the selected directory
-and refuses symlinked files. The browser receives explicit File grants and
+and refuses symlinked files. The browser receives explicit file or folder grants and
 never fetches asset URLs, uploads the inputs or uses paths from metadata.
 
 ## Pin a build
@@ -176,6 +176,51 @@ the clip and **Escape** to quit. Press **P** to pause or resume. Keys
 state. A cancelled or rejected replacement keeps the last verified mesh.
 The console reports how many frames were presented during each attempt.
 
+### Replace the mesh and clip together
+
+For a trusted development directory, run the unpinned window and press
+**R** once per poll. In a supporting browser click **Choose reload folder**,
+select that directory and click **Poll folder** after editing. The browser
+reopens just the three named files. A read requires an existing grant.
+If access expires, the app leaves the old preview running and asks you to
+choose again. There is no timer or automatic permission request. Folder
+polls disable prefix reuse. With only file input support, select three
+new snapshots to pick up edits. Restarting a snapshot cannot follow a path.
+
+The [batch check](web/batch.blood) uses one caller-owned
+[reload state](../../packages/platform/reload.blood) per preview. A ticket
+covers the exact manifest, both catalog entries and the prepared clip.
+After validating both hashes and EOFs and preparing the animation, the
+host reads the manifest again. Changed bytes, superseded tickets, failed
+reads and cancelled batches leave the previous generation intact.
+The render owner stages a new GPU mesh before committing the revision and
+swaps the pair without yielding to another frame. Revalidating an identical
+manifest reports Unchanged and preserves playback. A published new revision
+starts at tick zero. Metadata-only inspection has no live preview generation.
+
+This is a single publication point in the application. The filesystem
+does not provide a multi-file transaction. Publish payloads first and the
+manifest last. A poll can miss intermediate edits, a change followed by
+a revert or a write after the last check. A validated set can therefore
+lag the newest files. Pins still apply on every poll. Change a pin only
+from a trusted source. GPU device loss can still stop presentation.
+
+### Choose a staging budget
+
+Use **R** for the original one-pull cadence. For an individual Linux poll
+press **V** to allow up to four 64 KiB pulls between presentation yields.
+The WebGPU viewer offers the same opt-in checkbox. The choice is captured
+at the start of each attempt. File workers, JSPI suspension and timing stay
+under application control. No automatic polls are added.
+
+With four pulls enabled, an exact match to the live manifest allows a
+[validation-only pass](web/web.blood). Both files must still pass their
+full hashes, lengths and EOF checks. The [retain operation](web/batch.blood)
+consumes the ticket and verifies that the manifest still matches. It
+cannot advance the generation. This reuses just the displayed rig and
+mesh. There is no history of previous builds. A changed manifest takes
+the full decode and upload path. See [timings and limits](TIMING.md).
+
 ### Application loop and ownership
 
 The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
@@ -191,9 +236,9 @@ Integration. Neither renderer opens an asset by path.
    clock describes presentation, separate from the [input recording format](../platform-only/README.md).
 2. The [SDL loop](native/window.c) polls events, handles resize and presents
    through a window surface while the worker reads. The synchronous Blood
-   pull calls back into this pump, consuming at most one chunk per iteration.
+   pull calls back into this pump, yielding after each pull by default.
    The [browser loop](web/preview.js) uses requestAnimationFrame and a
-   separate WASM instance for rendering. The loader yields between chunks.
+   separate WASM instance for rendering. The loader yields between groups of pulls.
    Background tabs may throttle the animation callbacks and delay loading.
 3. After validation, `animation.sample_skin` evaluates every tick of the
    clip at 60 Hz. The host retains bind vertices and packed joint matrices.
@@ -201,7 +246,7 @@ Integration. Neither renderer opens an asset by path.
    updates the existing XYZ buffer. The vertex and index limits are 65,536
    and 196,608. The clip must fit 256 nodes, 128 joints, 30 seconds and
    32,768 total joint matrices. Length rounds up to a whole tick. A rest
-   pose lasts one tick. Each load reserves about 7.5 MiB of host output
+   pose lasts one tick. Each full load reserves about 7.5 MiB of host output
    storage in addition to catalog, decoded rig and device memory. During
    replacement, the previous clip retains its own storage. Hashing, decoding,
    palette sampling and upload are synchronous. Cancel applies to reads.
@@ -216,7 +261,7 @@ Integration. Neither renderer opens an asset by path.
 | Environment | Behavior |
 | --- | --- |
 | Linux x86-64, SDL2, wgpu-native | Window and CLI tested on Xvfb with Vulkan llvmpipe |
-| Chromium 156 with JSPI and WebGPU | File picker, reload, cancel and WebGPU output tested with SwiftShader |
+| Chromium 156 with JSPI and WebGPU | File inputs, origin-private directory reload, cancel and WebGPU output with SwiftShader |
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
 | Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
@@ -238,6 +283,19 @@ pixels at the repeated tick. The [Chromium capture](evidence/chromium.png)
 and this native capture show the first quarter of the clip.
 
 ![Shell at tick 60 in the SDL window](evidence/native-quarter.png)
+
+The render check uses an audited SDK install for both hosts, including the
+native graphics headers and SDL adapter. It cooks a [second local fixture](variant.py)
+with half the radius and reversed joint rotations. At tick 60 the tests
+compare pixels through an unchanged poll, a mid-read manifest replacement,
+a mixed mesh and clip, cancellation and a complete replacement. Both hosts
+remained at revision 1 until the complete replacement at revision 2.
+Restoring the original files advanced to revision 3 and reproduced the
+original pixels.
+The browser test uses real origin-private files with a simulated directory
+picker and a simulated permission lapse. It does not verify system dialogs.
+
+![Replacement at tick 60 in the SDL window](evidence/native-reloaded.png)
 
 ### Adapter discovery and lifetime
 

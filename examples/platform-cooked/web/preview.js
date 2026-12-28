@@ -16,11 +16,16 @@ export async function preview(module) {
   const replay = document.querySelector("#replay");
   const {exports:app} = await WebAssembly.instantiate(module,{env:{bs_local_pull:()=>-1n}});
   app.__wasm_call_ctors?.();
-  const ptr = app.blood_alloc(176,16) >>> 0;
+  const batchSize = app.bs_local_batch_size();
+  const allocation = 176 + batchSize + 3*4096;
+  const ptr = app.blood_alloc(allocation,16) >>> 0;
   if (!ptr) throw Error("Frame allocation failed");
+  const batch = ptr + 176, first = batch + batchSize, last = first + 4096, live = last + 4096;
+  new Uint8Array(app.memory.buffer,batch,batchSize).fill(0);
   const device = await adapter.requestDevice();
   const context = canvas.getContext("webgpu");
   let list, mesh, material, request, closed = false, count = 0, frames = 0;
+  let firstFrame;
   let clip, lastTick = -1, previous, elapsed = 0n, playing = true;
   function play(value) {
     previous = undefined;
@@ -35,7 +40,7 @@ export async function preview(module) {
     list?.close();
     context?.unconfigure();
     device.destroy();
-    app.blood_free(ptr,176);
+    app.blood_free(ptr,allocation);
     pause.hidden = seek.hidden = replay.hidden = canvas.hidden = true;
     diagnostics.textContent = "Device closed";
     label.textContent = message;
@@ -67,6 +72,11 @@ export async function preview(module) {
       list.encode(encoder,target,context.getCurrentTexture().createView(),
         new Float32Array(memory,ptr,24),new Uint32Array(memory,ptr+96,16),[mesh],[material]);
       device.queue.submit([encoder.finish()]);
+      if (firstFrame) {
+        canvas.dataset.submitted = JSON.stringify({revision:canvas.dataset.revision,
+          ms:performance.now()-firstFrame});
+        firstFrame = undefined;
+      }
       canvas.dataset.tick = tick;
       canvas.dataset.frames = ++frames;
       request = requestAnimationFrame(frame);
@@ -84,9 +94,33 @@ export async function preview(module) {
     label.textContent = "WebGPU available · Load to play the clip.";
     return {
       get active() { return !closed; },
-      publish(nextClip,indices) {
-        if (closed) return;
+      begin() { return closed ? 0n : app.bs_local_begin(batch,1); },
+      cancel(ticket) { if (!closed) app.bs_local_cancel(batch,1,ticket); },
+      same(manifest) {
+        if (closed || !clip) return false;
+        new Uint8Array(app.memory.buffer,first,manifest.length).set(manifest);
+        return app.bs_local_same(batch,1,live,4096,first,manifest.length)===1;
+      },
+      retain(ticket,manifest,latest) {
+        if (closed) return -15;
+        const memory = new Uint8Array(app.memory.buffer);
+        memory.set(manifest,first);
+        memory.set(latest,last);
+        return app.bs_local_retain(batch,1,ticket,first,manifest.length,last,latest.length,live,4096);
+      },
+      publish(nextClip,indices,ticket,manifest,latest,timing) {
+        if (closed) return -15;
+        const stamp = performance.now();
         const next = list.mesh(nextClip.sample(0),indices);
+        timing.upload = performance.now()-stamp;
+        const memory = new Uint8Array(app.memory.buffer);
+        memory.set(manifest,first);
+        memory.set(latest,last);
+        const result = app.bs_local_commit(batch,1,ticket,first,manifest.length,last,latest.length,live,4096);
+        if (result !== 1) { next.close(); return result; }
+        firstFrame = timing.start;
+        canvas.dataset.revision = app.bs_local_revision(batch,1).toString();
+        document.querySelector("#revision").textContent = "Revision " + canvas.dataset.revision;
         clip?.close();
         clip = nextClip;
         seek.max = clip.ticks-1;
@@ -98,6 +132,7 @@ export async function preview(module) {
         count = indices.length;
         canvas.hidden = replay.hidden = pause.hidden = seek.hidden = false;
         if (!request) request = requestAnimationFrame(frame);
+        return 1;
       }
     };
   } catch (error) { close("WebGPU unavailable"); throw error; }

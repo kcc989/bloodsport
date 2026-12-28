@@ -7,6 +7,12 @@ packages, tests dummy devices and runs a release example against SDL's disk
 driver. It verifies the captured stereo frames after the caller mutates its
 input. No physical output is required.
 
+Run `examples/audio-sdl/run.sh --installed` to pack the current commit,
+install and audit the `platform_native`, `audio_sdl` and `bloodsport.audio`
+roots in a temporary directory, then run a dummy window and timer test and the
+same stereo disk capture. Only the application is copied separately.
+The private SDL event injection test runs in the checkout mode.
+
 Use a single application thread for all calls, including open and close.
 The adapter owns one SDL playback device at a time and balances its own SDL
 audio subsystem reference. Do not independently close that device or shut

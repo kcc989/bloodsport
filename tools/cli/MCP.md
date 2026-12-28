@@ -119,3 +119,32 @@ Call `public_snapshot` with `{"session":"lab","name":"shape","tick":1}`
 to retrieve the projected fields, tick, schema digest, checkpoint hashes
 and decoded frame digest. A PNG preview needs separate permission.
 No raw replay snapshot, tuning operation or live channel is exposed.
+
+## Compare an object's components
+
+For the [selection exercise](object_example/README.md#compare-components-and-track-replacement),
+register a completed session and its object with these arguments.
+
+```text
+--session lab=/path/to/selection-native
+--object lab=selection
+--stream lab=selection.id
+--stream lab=cursor.x
+--stream lab=shape.scale
+--stream lab=shape.radius
+```
+
+Call the read-only `object_diff` tool with
+
+```json
+{"session":"lab","name":"selection","before":0,"after":1,
+ "generation":1,"component":"appearance","properties":["shape.radius"]}
+```
+
+The result includes only the selected changes and checkpoint and frame
+identifiers. Without the optional generation guard, comparing 0 and 3
+reports replacement. Use `frame` with the same session alias and endpoint
+tick to inspect a verified capture. Thumbnail permission is separate.
+Property selection narrows one response. The operator must still approve
+all streams of the registered object. For narrower access register a
+separate object with fewer fields in the application.

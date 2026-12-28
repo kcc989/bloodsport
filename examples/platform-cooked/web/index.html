@@ -17,15 +17,18 @@ canvas{width:100%;height:auto;border-radius:.6rem}#preview{color:#a7becd;margin:
 <h1>Inspect a cooked skin</h1>
 <p>Select <code>manifest.json</code>, <code>mesh.bmas</code> and <code>clip.bmas</code> together. Files stay on this device. The mesh and clip together can be up to 16 MiB.</p>
 <input id="files" aria-label="Choose cooked skin files" type="file" multiple accept=".json,.bmas">
+<p><button id="folder" disabled>Choose reload folder</button><span id="source"></span></p>
 <p><label for="pin">Expected manifest SHA-256 (optional)</label>
 <input id="pin" autocomplete="off" spellcheck="false" placeholder="64 lowercase hex digits from your build"></p>
 <label><input id="reuse" type="checkbox"> Retain up to 64 KiB after cancellation for a pinned retry</label>
+<div><label><input id="burst" type="checkbox" disabled> Yield every four pulls and reuse a revalidated live clip</label></div>
+<div id="timing"></div>
 <div id="cached" aria-live="polite"></div>
 <progress value="0" max="1" aria-label="Bytes read"></progress>
 <output>Waiting for files</output>
 <p><button disabled id="load">Load</button><button disabled id="cancel">Cancel</button></p>
 <canvas width="640" height="300" hidden aria-label="Cooked clip"></canvas>
 <p id="preview"></p><input id="seek" hidden type="range" aria-label="Clip frame" min="0" value="0" style="width:100%;accent-color:#82e3cc"><p><button id="pause" hidden>Pause</button><button id="replay" hidden>Replay clip</button></p>
-<div id="device"></div>
+<div id="revision"></div><div id="device"></div>
 <script type="module" src="./inspect.js"></script>
 </html>
