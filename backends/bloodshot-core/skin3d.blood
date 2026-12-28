@@ -94,11 +94,14 @@ priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, role: Bindi
     GlbStream { start: v.byteOffset+a.byteOffset, count: a.count, channels: width, step, bytes }
 }
 
-priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<SkinTrack> fails { Error } {
+priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation, morph:Option<u64>) -> Vec<SkinTrack> fails { Error } {
     if clip.channels.len() == 0 { fail invalid("skin: empty animation") }
     let tracks: Vec<SkinTrack> = []
     for channel in clip.channels {
         let node = channel.target.node
+        if morph is .Some(id) {
+            if node == id && channel.target.path == "weights" { continue }
+        }
         let rotation = channel.target.path == "rotation"
         let scale = channel.target.path == "scale"
         if node >= doc.nodes.len() || channel.sampler >= clip.samplers.len() ||
@@ -220,7 +223,7 @@ priv fn binding_root(json: [u8]) -> BindingRoot fails { Error } {
 pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAsset fails { Error } {
     let (doc, start) = glb_document(data)?
     let meta = binding_root(data[20..start-8])?
-    selected_skin(doc,meta,data[start..start+doc.buffers[0].byteLength],node,part,clip)?
+    selected_skin(doc,meta,data[start..start+doc.buffers[0].byteLength],node,part,clip,.None)?
 }
 
 @derive(Copy)
@@ -233,13 +236,13 @@ pub fn read_skins(data: [u8], selections: [SkinSelection]) -> Vec<SkinAsset> fai
     let bin = data[start..start+doc.buffers[0].byteLength]
     let result: Vec<SkinAsset> = []
     for choice in selections {
-        result.push(selected_skin(doc,meta,bin,choice.node,choice.part,choice.clip)?)
+        result.push(selected_skin(doc,meta,bin,choice.node,choice.part,choice.clip,.None)?)
     }
     result
 }
 
 priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, part: u64,
-    clip: Option<u64>) -> SkinAsset fails { Error } {
+    clip: Option<u64>, morph:Option<u64>) -> SkinAsset fails { Error } {
     if meta.extensionsRequired.len() > 0 || node >= doc.nodes.len() { fail invalid("skin: missing node or required extension") }
     let mesh_id = if doc.nodes[node].mesh is .Some(m) { m } else { fail invalid("skin: missing mesh") }
     let skin_id = if doc.nodes[node].skin is .Some(s) { s } else { fail invalid("skin: missing skin") }
@@ -278,7 +281,7 @@ priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, par
     let tracks: Vec<SkinTrack> = []
     if clip is .Some(index) {
         if index >= meta.animations.len() { fail invalid("skin: missing clip") }
-        tracks = skin_tracks(doc, bin, meta.animations[index])?
+        tracks = skin_tracks(doc, bin, meta.animations[index],morph)?
     }
     let duration = 0.0f32
     for i in 0..tracks.len() {
@@ -311,5 +314,5 @@ pub fn external_skin(json:[u8], uri:str, bin:[u8], node:u64, part:u64, clip:Opti
     -> SkinAsset fails { Error } {
     let doc = external_doc(json,uri,bin)?
     let meta = binding_root(json)?
-    selected_skin(doc,meta,bin[0..doc.buffers[0].byteLength],node,part,clip)?
+    selected_skin(doc,meta,bin[0..doc.buffers[0].byteLength],node,part,clip,.None)?
 }

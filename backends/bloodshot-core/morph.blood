@@ -1,0 +1,134 @@
+namespace bloodshot
+
+@derive(std.Json)
+priv struct MorphFields { POSITION:Option<u64>, NORMAL:Option<u64>, TANGENT:Option<u64> }
+@derive(std.Json)
+priv struct MorphPart { attributes:MorphFields, targets:Vec<MorphFields> = [] }
+@derive(std.Json)
+priv struct MorphMesh { primitives:Vec<MorphPart>, weights:Option<Vec<f32>> }
+@derive(std.Json)
+priv struct MorphNode { weights:Option<Vec<f32>> }
+@derive(std.Json)
+priv struct MorphDocument {
+    nodes:Vec<MorphNode>, meshes:Vec<MorphMesh>, accessors:Vec<PatchAccessor>
+    animations:Vec<BindingAnimation> = [], extensionsRequired:Vec<str> = []
+}
+
+pub struct MorphTarget {
+    pub positions:Vec<V3>
+    pub normals:Vec<V3>
+    pub tangents:Vec<V3>
+}
+
+pub struct MorphAsset {
+    pub vertices:u64
+    pub targets:Vec<MorphTarget>
+    pub weights:Vec<f32>
+    pub times:Vec<f32>
+    pub values:Vec<f32>
+    pub step:bool = false
+    pub cubic:bool = false
+}
+
+priv fn morph_stream(doc:GlbRoot, meta:MorphDocument, id:u64, scalar:bool, size:u64)
+    -> GlbStream fails { Error } {
+    if id >= meta.accessors.len() || meta.accessors[id].bufferView is .None {
+        fail invalid("morph: missing dense buffer")
+    }
+    if scalar { return binding_stream(doc,id,"SCALAR",1,BindingRole.Data,size)? }
+    binding_stream(doc,id,"VEC3",3,BindingRole.Tangent,size)?
+}
+
+priv fn morph_vectors(doc:GlbRoot, meta:MorphDocument, bin:[u8], id:Option<u64>,
+    base:Option<u64>, count:u64) -> Vec<V3> fails { Error } {
+    let result:Vec<V3> = []
+    if id is .Some(k) {
+        if base is .None { fail invalid("morph: missing base attribute") }
+        let stream = morph_stream(doc,meta,k,false,bin.len)?
+        if stream.count != count { fail invalid("morph: vertex count mismatch") }
+        for i in 0..count { result.push(glb_vec(bin,stream,i)?) }
+    }
+    move result
+}
+
+/// Import target-major deltas and the selected node's optional weight track.
+/// The mesh and pose can be shared by instances with independent weights.
+pub fn read_morph(data:[u8], node:u64, part:u64, clip:Option<u64>) -> MorphAsset fails { Error } {
+    let (doc,start) = glb_document(data)?
+    let meta = try { std.json.decode_bytes<MorphDocument>(data[20..start-8])? }
+        catch { std.json.Bad { .. } => fail invalid("morph: invalid document") }
+    if node >= doc.nodes.len() || meta.extensionsRequired.len() != 0 { fail invalid("morph: node or extension") }
+    let .Some(id) = doc.nodes[node].mesh else { fail invalid("morph: no mesh") }
+    if id >= meta.meshes.len() || part >= meta.meshes[id].primitives.len() { fail invalid("morph: primitive") }
+    let mesh = meta.meshes[id]
+    let prim = mesh.primitives[part]
+    let count = prim.targets.len()
+    let bin = data[start..start+doc.buffers[0].byteLength]
+    let .Some(position) = prim.attributes.POSITION else { fail invalid("morph: missing positions") }
+    let vertices = morph_stream(doc,meta,position,false,bin.len)?.count
+    if count == 0 || count > 256 || count*vertices > 4194304 { fail invalid("morph: target budget") }
+    for p in mesh.primitives {
+        if p.targets.len() != count { fail invalid("morph: inconsistent primitive targets") }
+    }
+    let result = MorphAsset { vertices,targets:[],weights:[],times:[],values:[] }
+    for i in 0..count { result.weights.push(0.0) }
+    if mesh.weights is .Some(weights) {
+        if weights.len() != count { fail invalid("morph: mesh weights") }
+        for i in 0..count {
+            if !std.f32.is_finite(weights[i]) { fail invalid("morph: mesh weight") }
+            result.weights[i] = weights[i]
+        }
+    }
+    if meta.nodes[node].weights is .Some(weights) {
+        if weights.len() != count { fail invalid("morph: node weights") }
+        for i in 0..count {
+            if !std.f32.is_finite(weights[i]) { fail invalid("morph: node weight") }
+            result.weights[i] = weights[i]
+        }
+    }
+    for target in prim.targets {
+        if target.POSITION is .None && target.NORMAL is .None && target.TANGENT is .None {
+            fail invalid("morph: empty or unsupported target")
+        }
+        result.targets.push(MorphTarget {
+            positions:morph_vectors(doc,meta,bin,target.POSITION,prim.attributes.POSITION,vertices)?
+            normals:morph_vectors(doc,meta,bin,target.NORMAL,prim.attributes.NORMAL,vertices)?
+            tangents:morph_vectors(doc,meta,bin,target.TANGENT,prim.attributes.TANGENT,vertices)?
+        })
+    }
+    if clip is .Some(index) {
+        if index >= meta.animations.len() { fail invalid("morph: clip") }
+        let anim = meta.animations[index]
+        for channel in anim.channels {
+            if channel.target.node != node || channel.target.path != "weights" { continue }
+            if result.times.len() != 0 || channel.sampler >= anim.samplers.len() { fail invalid("morph: channel") }
+            let sampler = anim.samplers[channel.sampler]
+            result.step = sampler.interpolation == "STEP"
+            result.cubic = sampler.interpolation == "CUBICSPLINE"
+            if !result.step && !result.cubic && sampler.interpolation != "LINEAR" { fail invalid("morph: interpolation") }
+            let times = morph_stream(doc,meta,sampler.input,true,bin.len)?
+            let values = morph_stream(doc,meta,sampler.output,true,bin.len)?
+            let stride = if result.cubic { count*3 } else { count }
+            if times.count*stride != values.count || (result.cubic && times.count < 2) {
+                fail invalid("morph: key count")
+            }
+            for i in 0..times.count {
+                let t = glb_float(bin,times.start+i*4,4)?
+                if t < 0.0 || (i > 0 && t <= result.times[i-1]) { fail invalid("morph: key order") }
+                result.times.push(t)
+            }
+            for i in 0..values.count { result.values.push(glb_float(bin,values.start+i*4,4)?) }
+        }
+    }
+    move result
+}
+
+/// Split the selected node's weight track from the skeletal TRS tracks.
+pub fn read_morph_skin(data:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> (SkinAsset,MorphAsset) fails { Error } {
+    let morph = read_morph(data,node,part,clip)?
+    let (doc,start) = glb_document(data)?
+    let meta = binding_root(data[20..start-8])?
+    let skin = selected_skin(doc,meta,data[start..start+doc.buffers[0].byteLength],node,part,clip,.Some(node))?
+    (move skin,move morph)
+}

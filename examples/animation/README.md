@@ -124,7 +124,7 @@ It accepts optional float32 MAT4 inverse binds and a selected LINEAR, STEP or CU
 rotation or scale clip with increasing nonnegative float32 times. Matrix nodes cannot
 be animated. Additional weight
 sets, required extensions, sparse streams and other channel kinds are unsupported.
-No morph targets, material processing or GPU
+Use the [optional morph loader](morph/README.md) for weight tracks. This reader omits material processing and GPU
 skinning. Use trusted, size-limited data. This reader is not a full validator.
 
 At the source pin above, `geometry/io/gltf3d.blood` rejects skinned nodes in
