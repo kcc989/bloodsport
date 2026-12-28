@@ -59,7 +59,7 @@ accepts both endpoints of the depth interval. Positive near fade multiplies
 premultiplied RGBA by the clamped distance from the near plane divided by
 the fade range. At the near plane itself this produces zero opacity.
 Offscreen discs rely on raster clipping. Draw only the projected prefix.
-Velocity and rotation remain world metadata. Preserve submission order or
+Velocity and rotation remain world metadata. Use [optional stable ordering](ORDER.md) or
 sort externally for translucent layers. Projection does no collision,
 perspective streak expansion, orthographic scaling or transparency sorting.
 
