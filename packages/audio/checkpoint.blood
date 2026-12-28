@@ -1,0 +1,34 @@
+namespace bloodsport.audio
+
+/// Optional guidance for the producer's own cooperative work loop.
+/// Time is in microseconds. Depth and reserve are sample frames.
+@derive(Copy)
+pub struct CheckpointPolicy {
+    pub minimum_steps:u32
+    pub maximum_steps:u32
+    pub budget_us:u32
+    pub rate:u32
+    pub capacity:u32
+    pub reserve:u32
+}
+
+@derive(Copy)
+pub struct CheckpointAdvice {
+    pub due:bool
+    pub window_us:u32
+    pub reserve_limited:bool
+}
+
+/// Pass the depth at the start of this batch, not the depth after elapsed_us.
+/// Estimate the next step using the average cost of completed steps.
+pub fn CheckpointPolicy.advise(p:CheckpointPolicy,steps:u32,elapsed_us:u64,
+    initial_depth:u32) -> Option<CheckpointAdvice> {
+    if p.minimum_steps==0 || p.minimum_steps>p.maximum_steps || p.budget_us==0 ||
+       p.rate==0 || p.reserve>=p.capacity || initial_depth>p.capacity {return .None}
+    let usable=std.num.max(initial_depth,p.reserve)-p.reserve
+    let available=usable.to_u64()*1000000/p.rate.to_u64()
+    let window=std.num.min(available,p.budget_us.to_u64())
+    let due=steps>=p.minimum_steps && (steps>=p.maximum_steps || elapsed_us>=window ||
+        elapsed_us/steps.to_u64()>=window-elapsed_us)
+    .Some(CheckpointAdvice {due,window_us:window.to_u32(),reserve_limited:available<p.budget_us.to_u64()})
+}

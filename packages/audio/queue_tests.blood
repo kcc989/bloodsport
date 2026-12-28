@@ -52,3 +52,32 @@ test "one-job cover rounds up only within capacity and preserves adaptive histor
     p.block=0
     assert p.cover(0,0) is .None
 }
+
+test "checkpoint bounds, next step prediction and exhausted reserve" {
+    let p=CheckpointPolicy {minimum_steps:2,maximum_steps:10,budget_us:20000,rate:48000,capacity:7680,reserve:1440}
+    let .Some(a)=p.advise(0,0,0) else {assert false;return}
+    assert !a.due && a.window_us==0 && a.reserve_limited
+    let .Some(b)=p.advise(1,30000,1440) else {assert false;return}
+    assert !b.due
+    let .Some(c)=p.advise(2,1,1440) else {assert false;return}
+    assert c.due
+    let .Some(d)=p.advise(4,8000,1920) else {assert false;return}
+    assert d.due && d.window_us==10000 && d.reserve_limited
+    let .Some(e)=p.advise(4,8000,3840) else {assert false;return}
+    assert !e.due && e.window_us==20000 && !e.reserve_limited
+    let .Some(f)=p.advise(10,0,3840) else {assert false;return}
+    assert f.due
+    let .Some(g)=p.advise(3,18446744073709551615,7680) else {assert false;return}
+    assert g.due
+    assert p.advise(1,1,7681) is .None
+    p.reserve=7680
+    assert p.advise(1,1,0) is .None
+    p.reserve=0
+    p.maximum_steps=1
+    assert p.advise(1,1,0) is .None
+    p.minimum_steps=0
+    assert p.advise(1,1,0) is .None
+    p.minimum_steps=1
+    p.rate=0
+    assert p.advise(1,1,0) is .None
+}
