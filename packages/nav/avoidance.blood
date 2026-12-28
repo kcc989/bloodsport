@@ -1,0 +1,28 @@
+namespace bloodsport.nav
+
+@repr(C) @derive(Copy)
+pub struct Motion {
+    pub position: Point
+    pub velocity: Point
+    pub desired: Point
+    pub radius: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Segment {
+    pub a: Point
+    pub b: Point
+}
+
+@repr(C) @derive(Copy)
+pub struct Avoidance {
+    pub speed: f32
+    pub horizon: f32 = 2.5
+}
+
+/// A local XZ velocity suggestion. The caller selects neighbors and applies movement.
+pub fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance) -> Option<Point> needs { Detour } {
+    let result = Point { x: 0.0, z: 0.0 }
+    if Detour.avoid(subject, neighbors, walls, settings, mut result) == 0 { return .None }
+    .Some(result)
+}

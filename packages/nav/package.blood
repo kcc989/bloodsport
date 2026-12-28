@@ -2,7 +2,7 @@ Package {
     name: "bloodsport.nav"
     caps: []
     ffi: .Some { value: Ffi {
-        symbols: ["bs_detour_path", "bs_detour_create", "bs_detour_destroy", "bs_detour_search", "bs_detour_bake", "bs_detour_tiles", "bs_detour_marked"]
+        symbols: ["bs_detour_path", "bs_detour_create", "bs_detour_destroy", "bs_detour_search", "bs_detour_bake", "bs_detour_tiles", "bs_detour_marked", "bs_detour_avoid"]
         linux: Link { lib_dirs: ["lib"], libs: ["bs_detour", "stdc++", "m"] }
     } }
 }
