@@ -93,7 +93,7 @@ export async function densePage(device,target,prepare,camera,close,moving,pixels
 
 // Test-only instrumentation on a dedicated device. Capture the queue writes
 // and each pass separately, resolving timestamps after queue completion.
-function instrument(device) {
+export function instrument(device) {
   const querySet=device.features.has("timestamp-query") ?
     device.createQuerySet({type:"timestamp",count:6}) : null;
   const resolve=querySet && device.createBuffer({size:48,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC});
@@ -130,6 +130,7 @@ function instrument(device) {
     return e;
   };
   return {
+    writes(){return writes;},
     reset(){bytes=upload=writes=0; passes=[]; draws=[]; dispatches=[];},
     async read(reuse,prepare,encode,total,expected) {
       if (expected) {

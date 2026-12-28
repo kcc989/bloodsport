@@ -200,3 +200,30 @@ static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTexture
       studio ? light_bytes : sizeof(*view), vertices,
       records*sizeof(*vertices), joints, view->instances*nj*sizeof(*joints));
 }
+
+// The plain example has one fixed floor, fixed light and deterministic
+// pose order when every requested instance is visible. Other layouts and
+// partial lists deliberately take the full path.
+typedef struct {
+  unsigned tick, count;
+  gfx_LitView previous;
+} RigHistory;
+
+static inline bool rig_present(RigHistory *history, LitPass *pass, Capture c,
+    WGPUCommandEncoder enc, WGPUTextureView output, const gfx_LitView *view,
+    unsigned tick, unsigned count) {
+  bool eligible = gpu && !studio && !morph && view->instances==count;
+  bool ok;
+  if (eligible && pass->can_redraw && history->count==count &&
+      history->previous.shadows==view->shadows && history->tick==tick)
+    ok=lit_redraw(pass,c.queue,enc,output,&view->camera,64);
+  else if (eligible && pass->can_redraw && history->count==count &&
+           !memcmp(&history->previous,view,sizeof *view))
+    ok=lit_repose(pass,c.queue,enc,output,joints,48ull*nj*count);
+  else
+    ok=encode(pass,c,enc,output,view);
+  history->count=ok && eligible ? count : 0;
+  history->tick=tick;
+  history->previous=*view;
+  return ok;
+}

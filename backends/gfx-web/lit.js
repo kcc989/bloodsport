@@ -284,6 +284,24 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     }
     pass.end();
   }
+  function record(packet) {
+    const {n}=packet;
+    retained=null;
+    const encoder = device.createCommandEncoder();
+    if (compute && n) {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(compute);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(n * stride / 64));
+      pass.end();
+    }
+    if (n && packet.shadows) render(encoder,true,packet);
+    render(encoder,false,packet);
+    device.queue.submit([encoder.finish()]);
+    retained=packet;
+    active = n*stride;
+    return true;
+  }
   let retained=null;
   let depth, closed = false, reading = false, active = 0;
   return {
@@ -436,21 +454,19 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       } else if (vertices.length) device.queue.writeBuffer(positions, compute ? n*stride*16 : 0, vertices);
       if (targets && n) device.queue.writeBuffer(coefficients,0,weights);
       if (compute && n) device.queue.writeBuffer(palette, 0, transforms);
-      const encoder = device.createCommandEncoder();
-      if (compute && n) {
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(compute);
-        pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(Math.ceil(n * stride / 64));
-        pass.end();
-      }
-      const packet={n,ends,strips,placed,sky,spot,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances,fineShadows:lod.fineShadows}};
-      if (n && header.getUint32(104,true)) render(encoder,true,packet);
-      render(encoder,false,packet);
-      device.queue.submit([encoder.finish()]);
-      retained=packet;
-      active = n*stride;
-      return true;
+      const packet={n,shadows:header.getUint32(104,true),ends,strips,placed,sky,spot,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances,fineShadows:lod.fineShadows}};
+      return record(packet);
+    },
+    // Change only the joint matrices. Morph weights, placement and receiver
+    // rows, lights, camera, material and draw order all remain in effect.
+    repose(transforms) {
+      if (closed || !retained || canvas.width!==depth.width || canvas.height!==depth.height)
+        throw Error("No retained frame at this size");
+      if (!compute || !retained.n || !(transforms instanceof Uint8Array) ||
+          transforms.length!==retained.n*joints*48 || transforms.length>frameLimit)
+        throw RangeError("Invalid replacement palette");
+      device.queue.writeBuffer(palette,0,transforms);
+      return record(retained);
     },
     // Camera-only submission. Caller ensures the same list, draw order,
     // pose, light projection, material table and output size remain valid.
