@@ -91,7 +91,7 @@ priv fn append_contour_loop(mut merged: Vec<ContourVertex>, verts: Vec<ContourVe
 }
 
 priv fn bridge_contour_hole(contours: Vec<Contour>, outline: Vec<ContourVertex>,
-                            holes: [ContourHole]) -> Vec<ContourVertex> fails { BuildError } {
+                            holes: [ContourHole]) -> Option<Vec<ContourVertex>> {
     let hole = contours[holes[0].contour].verts[..]
     let diags: Vec<ContourDiagonal> = Vec.with_capacity(outline.len())
     for attempt in 0..hole.len() {
@@ -114,12 +114,15 @@ priv fn bridge_contour_hole(contours: Vec<Contour>, outline: Vec<ContourVertex>,
             let merged: Vec<ContourVertex> = Vec.with_capacity(outline.len() + hole.len() + 2)
             append_contour_loop(mut merged, outline, diag.vertex)
             append_contour_loop(mut merged, contours[holes[0].contour].verts, start)
-            return merged
+            return .Some(move merged)
         }
     }
-    fail BuildError.InvalidContour
+    .None
 }
 
+// Simplification can break a region into several outlines, or leave a hole that no straight
+// bridge reaches. As in Recast, a hole joins the last outline of its region, and a hole that
+// cannot join stays a separate contour. One bad region must not stop the whole tile.
 priv fn merge_contour_holes(mut contours: Vec<Contour>, total: u64) fails { BuildError } {
     let holes: Vec<ContourHole> = []
     let max_reg: i32 = 0
@@ -133,17 +136,15 @@ priv fn merge_contour_holes(mut contours: Vec<Contour>, total: u64) fails { Buil
     let outlines: Vec<Option<u64>> = Vec.filled(max_reg.to_u64() + 1, .None)
     for i in 0..contours.len() {
         if contour_area(contours[i].verts) < 0 { continue }
-        let reg = contours[i].reg.to_u64()
-        if outlines[reg] is .Some(_) { fail BuildError.InvalidContour }
-        outlines[reg] = .Some(i)
+        outlines[contours[i].reg.to_u64()] = .Some(i)
     }
     holes.sort()
     let end: u64 = 0
     for i in 0..holes.len() {
         let reg = holes[i].reg
-        let .Some(index) = outlines[reg.to_u64()] else { fail BuildError.InvalidContour }
         while end < holes.len() && holes[end].reg == reg { end += 1 }
-        let merged = bridge_contour_hole(contours, contours[index].verts, holes[i..end])?
+        let .Some(index) = outlines[reg.to_u64()] else { continue }
+        let .Some(merged) = bridge_contour_hole(contours, contours[index].verts, holes[i..end]) else { continue }
         contours[index].verts = move merged
         contours[holes[i].contour].verts.clear()
     }

@@ -36,14 +36,19 @@ pub fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: A
         edges.push(bnav.Wall { a: flat(w.a), b: flat(w.b) })
     }
     let wish = subject.desired
-    let ratio = settings.speed / settings.speed.max((wish.x * wish.x + wish.z * wish.z).sqrt())
+    let ratio = settings.speed / settings.speed.max(speed_of(wish.x, wish.z))
     let agent = Motion { desired: Point { x: wish.x * ratio, z: wish.z * ratio }, ..subject }
     let crowd = bnav.Avoidance.new()
     let config = bnav.AvoidanceConfig { horizon: settings.horizon }
     let .Some(v) = crowd.choose(flat_agent(agent), settings.speed, others, edges, config) else { return .None }
     // The sampler accepts speeds slightly over the limit.
-    let scale = settings.speed / settings.speed.max((v.x * v.x + v.z * v.z).sqrt())
+    let scale = settings.speed / settings.speed.max(speed_of(v.x, v.z))
     .Some(Point { x: v.x * scale, z: v.z * scale })
+}
+
+// Round once, so that the limit holds as closely as possible.
+priv fn speed_of(x: f32, z: f32) -> f32 {
+    (x.to_f64() * x.to_f64() + z.to_f64() * z.to_f64()).sqrt().to_f32()
 }
 
 priv fn valid_point(p: Point) -> bool { p.x.abs() <= 131070.0 && p.z.abs() <= 131070.0 }

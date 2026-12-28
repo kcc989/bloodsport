@@ -189,7 +189,7 @@ test "a stepped portal bends on both sides only where the area changes" {
     check_contour_point(areas[1].verts[5], 4, 3, 1 | AREA_BORDER)
 }
 
-test "a hole without a surviving outline reports a contour error" {
+test "a hole without a surviving outline stays a separate contour" {
     let field = contour_fixture(6, 6)
     for i in 0..field.spans.len() {
         let x = i % 6
@@ -201,8 +201,8 @@ test "a hole without a surviving outline reports a contour error" {
             field.spans[i].reg = 0
         }
     }
-    let result = try build_contours(field, BuildConfig { max_simplification_error: 0.1 })
-    assert result is .Err(.InvalidContour)
+    let contours = build_contours(field, BuildConfig { max_simplification_error: 0.1 })?
+    assert contours.len() == 1 && contour_area(contours[0].verts) < 0
 }
 
 test "an invalid absolute link reports a contour error" {
