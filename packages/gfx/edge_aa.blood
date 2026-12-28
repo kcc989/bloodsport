@@ -1,0 +1,66 @@
+namespace gfx
+
+/// Spatial edge filtering in linear light. No history or scene ownership.
+pub struct EdgeAA {
+    pub absolute:f32 = 0.03125
+    pub relative:f32 = 0.125
+    pub strength:f32 = 1.0
+    pub preserve:f32 = 0.5
+}
+
+pub fn edge_group(id:u32,pipeline:u32,source:u32,uniform:u32) -> Command {
+    if source==0 || uniform==0 { return Command {} }
+    typed_group(id,BindDesc {pipeline,resources:[source,uniform,0,0]},[.HDR2D,.Uniform,.Empty,.Empty])
+}
+
+/// Pack one vec4 uniform. Absolute threshold is in linear luminance units.
+pub fn edge_style(mut data:[u32],uniform:u32,offset:u32,s:EdgeAA) -> Command {
+    let i=(offset/4).to_u64()
+    if uniform%64==0 || offset%4!=0 || i+4>data.len ||
+        !(s.absolute>=0.0 && s.absolute<=65504.0 && s.relative>=0.0 && s.relative<=1.0 &&
+          s.strength>=0.0 && s.strength<=1.0 && s.preserve>=0.0 && s.preserve<=1.0) { return Command {} }
+    data[i]=s.absolute.to_bits()
+    data[i+1]=s.relative.to_bits()
+    data[i+2]=s.strength.to_bits()
+    data[i+3]=s.preserve.to_bits()
+    upload(uniform,0,offset,16)
+}
+
+/// Append a complete pass on a distinct same-size HDR texture.
+pub fn edge_filter(mut ops:[Command],group:u32,target:u32,width:u32,height:u32) -> u32 {
+    if ops.len<3 || group%64==0 || target%64==0 || width==0 || height==0 ||
+        width>8192 || height>8192 { return 0 }
+    ops[0]=begin_pass(Attachments {color:ColorAttachment {target}})
+    ops[1]=render_matched(Render {group,vertices:3},width,height)
+    ops[2]=end_pass()
+    3
+}
+
+test "edge filter rejects invalid settings, stale inputs, feedback and mismatched output" {
+    let data=[7u32;5]
+    assert edge_style(mut data,2,1,EdgeAA {}).code==0
+    assert edge_style(mut data,2,4,EdgeAA {strength:std.f32.NAN}).code==0
+    assert edge_style(mut data,2,4,EdgeAA {preserve:1.01}).code==0
+    assert edge_style(mut data,2,4,EdgeAA {absolute:-0.1}).code==0
+    assert edge_style(mut data,2,4,EdgeAA {relative:1.5}).code==0
+    for v in data { assert v==7 }
+    assert edge_style(mut data,2,4,EdgeAA {}).args[2]==16
+    assert data[0]==7
+    let slots=[Command {};64]
+    let ops=[Command {};4]
+    ops[3]=finish()
+    assert edge_filter(mut ops[0..2],4,5,12,7)==0
+    assert edge_filter(mut ops,4,0,12,7)==0
+    assert edge_filter(mut ops,4,5,12,7)==3
+    assert validate_stream(mut slots,[hdr_texture(1,12,7),buffer(2,BufferDesc {bytes:16,uniform:true}),
+        pass_pipeline(3,PassPipeline {shader:0,hdr:true,offscreen:true}),edge_group(4,3,1,2),
+        hdr_texture(5,12,7),hdr_texture(6,12,8),finish()],[],1)
+    assert !validate_stream(mut slots,ops,[],0)
+    assert validate_stream(mut slots,[begin_pass(Attachments {color:ColorAttachment {target:1}}),
+        end_pass(),finish()],[],0)
+    assert validate_stream(mut slots,ops,[],0)
+    assert edge_filter(mut ops,4,6,12,7)==3
+    assert !validate_stream(mut slots,ops,[],0)
+    assert edge_filter(mut ops,4,1,12,7)==3
+    assert !validate_stream(mut slots,ops,[],0)
+}

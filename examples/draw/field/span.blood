@@ -1,0 +1,55 @@
+namespace field
+
+/// mode 0 bypasses the filter, 1 enables it, 2 evaluates a 4x4 reference.
+/// Phase 2 is for style updates with a retained single-sample scene.
+@export("span_plan")
+pub fn span(mut ops:[gfx.Command],mut data:[u32],phase:u32,chart:u32,mode:u32,strength:u32,threshold:u32,protect:u32) -> u32 {
+    if ops.len<16 || data.len<8 || phase>3 || chart>1 || mode>2 || strength>100 ||
+        threshold>100 || protect>100 || (phase==2 && mode==2) { return 0 }
+    if phase==0 {
+        ops[0]=gfx.hdr_texture(1,640,384)
+        ops[1]=gfx.hdr_texture(2,640,384)
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[4]=gfx.pass_pipeline(5,gfx.PassPipeline {shader:0,offscreen:true,hdr:true})
+        ops[5]=gfx.typed_group(6,gfx.BindDesc {pipeline:5,resources:[3,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+        ops[6]=gfx.pass_pipeline(7,gfx.PassPipeline {shader:1,offscreen:true,hdr:true})
+        ops[7]=gfx.edge_group(8,7,1,4)
+        ops[8]=gfx.render_pipeline(9,2)
+        for i in 0..2 {
+            ops[9+i]=gfx.typed_group(10+i.to_u32(),gfx.BindDesc {pipeline:9,resources:[1+i.to_u32(),0,0,0]},
+                [.HDR2D,.Empty,.Empty,.Empty])
+        }
+        ops[11]=gfx.finish()
+        return 12
+    }
+    if phase==3 {
+        for i in 0..11 { ops[i]=gfx.dispose(11-i.to_u32()) }
+        ops[11]=gfx.finish()
+        return 12
+    }
+    let n=0u64
+    if mode==1 {
+        ops[0]=gfx.edge_style(mut data,4,16,gfx.EdgeAA {strength:strength.to_f32()/100.0,
+            absolute:threshold.to_f32()/100.0,preserve:protect.to_f32()/100.0})
+        n=1
+    }
+    if phase==1 {
+        data[0]=chart
+        data[1]=if mode==2 {4} else {1}
+        data[2]=0
+        data[3]=0
+        ops[n]=gfx.upload(3,0,0,16)
+        ops[n+1]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1}})
+        ops[n+2]=gfx.render(gfx.Render {group:6,vertices:3})
+        ops[n+3]=gfx.end_pass()
+        n=n+4
+    }
+    if mode==1 {
+        if gfx.edge_filter(mut ops[n..16],8,2,640,384)!=3 { return 0 }
+        n=n+3
+    }
+    ops[n]=gfx.render_matched(gfx.Render {group:if mode==1 {11} else {10},vertices:3},640,384)
+    ops[n+1]=gfx.finish_at(640,384)
+    n.to_u32()+2
+}
