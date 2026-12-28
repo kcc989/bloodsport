@@ -1,0 +1,91 @@
+namespace motion_demo
+
+// Original one-second stride. The root advances 1.4 m while the pelvis
+// bobs twice. Foot tracks are local to the root, with opposite stance phases.
+priv fn channel(node: u64, x: [f32], y: [f32], z: f32) -> bloodshot.SkinTrack {
+    let keys = Vec.with_capacity<bloodshot.SkinKey>(9)
+    for i in 0u64..9u64 {
+        keys.push(bloodshot.SkinKey { time: i.to_f32()/8.0,value: bloodshot.v3(x[i],y[i],z) })
+    }
+    bloodshot.SkinTrack { node,rotation: false,scale: false,step: false,keys: move keys }
+}
+
+priv fn stride() -> bloodshot.SkinAsset {
+    let zero = [0.0f32;9]
+    let nodes = Vec.with_capacity<bloodshot.SkinNode>(4)
+    for i in 0u64..4u64 {
+        nodes.push(bloodshot.SkinNode { parent: if i==0 { .None } else { .Some(0) },
+            local: bloodshot.Transform3D {},translation_track: .Some(i) })
+    }
+    bloodshot.SkinAsset {
+        mesh: bloodshot.Mesh3D {},order: [0,1,2,3],tangents: [],joints: [],influences: [],duration: 1.0,nodes: move nodes,
+        tracks: [
+            channel(0,[0.0,0.15,0.35,0.55,0.70,0.85,1.05,1.25,1.40],zero,0.0),
+            channel(1,zero,[-0.06,-0.03,0.0,-0.03,-0.06,-0.03,0.0,-0.03,-0.06],0.0),
+            channel(2,[0.35,0.20,0.0,-0.20,-0.35,-0.30,-0.04,0.25,0.35],
+                [-0.95,-0.95,-0.95,-0.95,-0.95,-0.82,-0.74,-0.85,-0.95],-0.12),
+            channel(3,[-0.35,-0.30,-0.04,0.25,0.35,0.20,0.0,-0.20,-0.35],
+                [-0.95,-0.82,-0.74,-0.85,-0.95,-0.95,-0.95,-0.95,-0.95],0.12)
+        ]
+    }
+}
+
+priv fn sample_stride(mut out: [f32]) fails { animation.SkinError,bloodshot.RigError } {
+    let clip = stride()
+    // IDs 1 and 2 are authored left and right touchdown cues.
+    let marks = [animation.Marker { time: 0.0,id: 1 },animation.Marker { time: 0.5,id: 2 }]
+    let pose = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };4]
+    for i in 0u64..60u64 {
+        let a = i.to_f32()/60.0
+        let b = (i+1).to_f32()/60.0
+        let j = i*11
+        out[j] = animation.root_motion(clip,0,a,b)?.displacement.x
+        let span = animation.marker_span(marks,1.0,a,b,i==0)?
+        out[j+1] = if span.end>span.first { marks[span.first].id.to_f32() } else { 0.0f32 }
+        animation.sample_locals(clip,b,mut pose)?
+        let y = pose[1].translation.y
+        out[j+2] = y
+        for leg in 0u64..2u64 {
+            let goal = pose[2+leg].translation
+            let joint = animation.reach3d(bloodshot.v3(0.0,y,goal.z),goal,bloodshot.v3(1.0,y,goal.z),
+                0.52,0.52,bloodshot.TwoBoneOptions {})?
+            let k = j+3+leg*4
+            out[k] = joint.lower.origin.x
+            out[k+1] = joint.lower.origin.y
+            out[k+2] = joint.end.x
+            out[k+3] = joint.end.y
+        }
+    }
+}
+
+@export("stride_samples")
+pub fn stride_samples(mut out: [f32]) -> u32 {
+    if out.len()!=660 { return 0 }
+    try { sample_stride(mut out)?; 60u32 } catch { _ => 0u32 }
+}
+
+// Application-side pose adjustment. Shorten both targets toward a stationary
+// stance before solving the two links. This leaves physical feedback untouched.
+@export("stride_pose")
+pub fn stride_pose(phase: u32, weight: f32, samples: [f32], mut out: [f32]) -> u32 {
+    if phase>=60 || !(weight>=0.0 && weight<=1.0) || samples.len()!=660 || out.len()!=9 { return 0 }
+    try {
+        let j = phase.to_u64()*11
+        let y = samples[j+2]*weight
+        out[0]=y
+        for leg in 0u64..2u64 {
+            let k = j+3+leg*4
+            let stance = if leg==0 { -0.05f32 } else { -0.14f32 }
+            let x = samples[k+2]*weight+stance*(1.0-weight)
+            let foot = samples[k+3]*weight-0.95*(1.0-weight)
+            let joint = animation.reach3d(bloodshot.v3(0.0,y,0.0),bloodshot.v3(x,foot,0.0),bloodshot.v3(1.0,y,0.0),
+                0.52,0.52,bloodshot.TwoBoneOptions {})?
+            let i = 1+leg*4
+            out[i]=joint.lower.origin.x
+            out[i+1]=joint.lower.origin.y
+            out[i+2]=joint.end.x
+            out[i+3]=joint.end.y
+        }
+        1u32
+    } catch { _ => 0u32 }
+}

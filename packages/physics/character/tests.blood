@@ -74,3 +74,28 @@ test "steep support uses the configured climb threshold and leaves downhill trav
         assert w.close()
     }
 }
+
+test "planar steering caps diagonal acceleration and brakes without changing up speed" {
+    let v = physics.Vector { y: 3.0 }
+    let goal = physics.Vector { x: 3.0,z: 4.0 }
+    let up = physics.Vector { y: 2.0 }
+    let a = steer(v.clone(),goal.clone(),up.clone(),2.0,0.5).get()?
+    assert a.y == 0.0 && std.f32.abs(a.x-1.2) < 0.00001 && std.f32.abs(a.z-1.6) < 0.00001
+    let b = steer(physics.Vector { z: 0.1 },physics.Vector {},up.clone(),5.0,0.1).get()?
+    assert b.z == -1.0
+    assert steer(v.clone(),goal.clone(),physics.Vector {},2.0,0.1) is .None
+    assert steer(v,goal,up,-1.0,0.1) is .None
+}
+
+test "root feedback separates collision from independent steering and carry" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0 },shape: .Box { half: physics.Vector { x: 0.1,y: 3.0,z: 3.0 } } }).get()?
+        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+        let input = Intent { root_delta: physics.Vector { x: 2.0 },support_delta: physics.Vector { x: 0.5 },acceleration: physics.Vector { z: 2.0 } }
+        let f = advance_root(w,shape,State { center: physics.Vector {} },input,0.5,0.1).get()?
+        assert std.f32.abs(f.achieved.x-1.14)<0.005 && std.f32.abs(f.residual.x-0.86)<0.005
+        assert std.f32.abs(f.achieved.z)<0.005 && std.f32.abs(f.tick.next.center.z-0.5)<0.005
+        assert w.frame()==0 && w.close()
+    }
+}
