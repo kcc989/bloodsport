@@ -11,6 +11,7 @@ priv struct Problem {
 @derive(std.Json)
 priv struct Details {
     @std.Json(omit_empty) path: Option<str> = .None,
+    @std.Json(omit_empty) protocol: Option<str> = .None,
     @std.Json(omit_empty) tool: Option<str> = .None,
     @std.Json(omit_empty) operation: Option<str> = .None,
     @std.Json(omit_empty) tool_exit: Option<i64> = .None,
@@ -30,27 +31,42 @@ priv fn unusable(error: std.sys.IoError) -> Problem {
     }
 }
 
-/// The `bloodsport.diagnostics.1` document. No command here has a safe automatic retry yet.
+/// The `bloodsport.diagnostics.1` document. `recovery` lists commands to review and run next.
 @derive(std.Json)
 priv struct Report {
     format: str = "bloodsport.diagnostics.1",
     command: str,
+    @std.Json(omit_empty) project: Option<str>,
     details: Details,
     code: str,
     @std.Json(omit_empty) message: Option<str> = .None,
     exit: u64,
-    recovery: Vec<str> = [],
+    recovery: Vec<Vec<str>> = [],
 }
 
-priv fn success_report(command: str) -> Report {
-    Report { command: command.clone(), details: Details {}, code: "ok", exit: 0 }
+priv fn success_report(command: str, project: Option<str>) -> Report {
+    Report { command: command.clone(), project: project.clone(), details: Details {}, code: "ok", exit: 0 }
 }
 
-priv fn failure_report(command: str, why: Problem) -> Report {
+priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: str) -> Report {
     Report {
-        command: command.clone(), details: why.details.clone(), code: why.code.clone(),
-        message: .Some(why.message.clone()), exit: 1,
+        command: command.clone(), project: project.clone(), details: why.details.clone(),
+        code: why.code.clone(), message: .Some(why.message.clone()), exit: 1,
+        recovery: if project is .Some(folder) { recovery(cli, command, folder, why) } else { [] },
     }
+}
+
+/// Commands that can repair or explain a failure in `project`.
+priv fn recovery(cli: str, command: str, project: str, why: Problem) -> Vec<Vec<str>> {
+    match why.code {
+        "compiler_failed" => [step(cli, "doctor", project), step(cli, if command == "test" { "test" } else { "check" }, project)],
+        "missing_file" | "process_failed" => [step(cli, "doctor", project)],
+        _ => [step(cli, "describe", project)],
+    }
+}
+
+priv fn step(cli: str, verb: str, project: str) -> Vec<str> {
+    [cli.clone(), verb.clone(), "--project", project.clone()]
 }
 
 /// Creates the report before the command starts, so an unusable path stops the command.

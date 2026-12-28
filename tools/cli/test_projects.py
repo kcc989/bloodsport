@@ -1,7 +1,10 @@
 """Exercise the installed command from outside the Bloodsport checkout."""
 import json
+import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -70,6 +73,46 @@ class Workspace(unittest.TestCase):
                     config["name"] = "different"
                     (folder / "bloodsport.json").write_text(json.dumps(config))
                     self.assertIn("does not match", call("replay", "record", "--project", name, ok=False))
+
+    def test_native_program(self):
+        """A program owns its input, and an interrupt leaves no process or build behind."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = dict(os.environ, TMPDIR=temp)
+            subprocess.run([CLI, "new", "app"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            source = root / "app/app/main.blood"
+            source.write_text("""namespace starter
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.sys.Stdio.read_all_bytes(100)?)?
+    7
+}
+""")
+            run = subprocess.run([CLI, "--diagnostics", "exit.json", "run", "--project", "app"], cwd=root,
+                                 env=env, input=b"typed", capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (1, b"typed"), run.stderr)
+            report = json.loads((root / "exit.json").read_text())
+            self.assertEqual(report["code"], "process_failed")
+            self.assertEqual(report["details"]["tool_exit"], 7)
+            self.assertEqual(report["recovery"], [[str(CLI), "doctor", "--project", str(root / "app")]])
+
+            source.write_text("""namespace starter
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("ready\\n")?
+    while true {}
+}
+""")
+            with subprocess.Popen([CLI, "run", "--project", "app"], cwd=root, env=env, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as run:
+                self.assertEqual(run.stdout.readline(), "ready\n")
+                # The build is removed right after the program starts, so an interrupt can't leave it.
+                deadline = time.monotonic() + 10
+                while list(root.glob(".bloodsport*")) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(list(root.glob(".bloodsport*")), [])
+                os.killpg(run.pid, signal.SIGINT)
+                self.assertNotEqual(run.wait(timeout=10), 0)
+                # The program shares the output pipe, so the end of the pipe proves that it stopped.
+                self.assertEqual(run.stdout.read(), "")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,143 @@
+/// `bloodsport new`: independent workspaces copied from this checkout.
+namespace bs_cli
+
+@derive(Copy)
+priv enum Template { Minimal, Observable, Decisions, Rail, Graphics, Physics }
+
+priv fn template_named(name: str) -> Option<Template> {
+    match name {
+        "minimal" => .Some(.Minimal),
+        "observable" => .Some(.Observable),
+        "decisions" => .Some(.Decisions),
+        "rail" => .Some(.Rail),
+        "graphics" => .Some(.Graphics),
+        "physics" => .Some(.Physics),
+        _ => .None,
+    }
+}
+
+/// Files of one starter: paths in this checkout, and names in the project.
+priv struct Starter {
+    files: Vec<(str, str)>,
+    /// SDK folders to copy, in workspace order.
+    packages: Vec<str>,
+    manifest: str,
+    config: std.json.Value,
+}
+
+/// The value stored at `path`, one object key at each step.
+priv fn at(value: std.json.Value, path: Vec<str>) -> std.json.Value fails { Problem } {
+    let found = value.clone()
+    for key in path {
+        found = found.get(key) catch { _ => fail problem("the starter has no $key") }
+    }
+    found
+}
+
+/// `value` with one more key at its end.
+priv fn with_key(move value: std.json.Value, key: str, move item: std.json.Value) -> std.json.Value {
+    match move value {
+        .Object { keys, values } => {
+            keys.push(key.clone())
+            values.push(move item)
+            .Object { keys, values }
+        },
+        other => other,
+    }
+}
+
+priv fn strings(items: Vec<str>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(items)) ?? .Null
+}
+
+/// A manifest for a program that writes to standard output and uses `deps`.
+priv fn manifest(name: str, deps: Vec<str>) -> str {
+    let list = std.text.join(["Dep { name: \"$dep\" }" for dep in deps], ", ")
+    "Package { name: \"$name\", entry: \"$name.main\", caps: [.Stdio], deps: [$list] }\n"
+}
+
+priv fn starter(root: str, template: Template) -> Starter needs { std.sys.Fs } fails { Problem } {
+    let cli = "$root/tools/cli"
+    match template {
+        .Minimal => Starter {
+            files: [("$cli/starters/minimal.blood.in", "app/main.blood")],
+            packages: ["extras/clock"],
+            manifest: manifest("starter", ["bs_clock"]),
+            config: std.json.Value.parse(
+                r#"{"name":"starter","entry":"starter.main","protocol":"native"}"#) ?? .Null,
+        },
+        .Observable => Starter {
+            files: [
+                ("$cli/dispatch/$name", "app/$name")
+                for name in blood_files("$cli/dispatch")?
+            ],
+            packages: ["extras/replay", "tools/inspector"],
+            manifest: "",
+            config: read_json("$cli/starters/observable.json")?,
+        },
+        .Decisions => {
+            let source = "$root/examples/custom-world/routing"
+            let config = read_json("$source/decisions.json")?
+            let inputs = at(config, ["scenarios", "weights", "inputs"])?
+            Starter {
+                files: [("$source/$name.blood.in", "app/$name.blood") for name in ["policy", "trace"]],
+                packages: ["extras/action", "extras/replay", "tools/inspector"],
+                manifest: manifest("routing", ["bs_action", "bs_replay", "bs_inspector"]),
+                config: with_key(move config, "inputs", move inputs),
+            }
+        },
+        .Rail => {
+            let config = read_json("$cli/rail/project.json")?
+            let inputs = at(config, ["scenarios", "crossing", "inputs"])?
+            Starter {
+                files: [("$cli/rail/$name.blood.in", "app/$name.blood") for name in ["world", "main", "draw"]],
+                packages: ["extras/clock", "extras/replay", "tools/inspector"],
+                manifest: manifest("rail", ["bs_clock", "bs_replay", "bs_inspector"]),
+                config: with_key(move config, "inputs", move inputs),
+            }
+        },
+        .Graphics | .Physics => fail problem("graphics and physics starters need Python"),
+    }
+}
+
+priv fn blood_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let entries = try { std.sys.Fs.list(folder)? } catch { e => fail unusable(e) }
+    [entry.name.clone() for entry in entries if entry.name.ends_with(".blood")]
+}
+
+/// Creates the project and returns its registration as one JSON document.
+priv fn create(root: str, folder: str, template: Template) -> str needs { std.sys.Fs } fails { Problem } {
+    if exists(folder)? { fail problem("$folder already exists: choose a new project directory") }
+    let starter = starter(root, template)?
+    let sources: Vec<str> = ["workspace.blood"]
+    for file in starter.files {
+        copy_text(file.0, std.path.join(folder, file.1))?
+        sources.push(file.1.clone())
+    }
+    if starter.manifest != "" {
+        write_text(std.path.join(folder, "app/package.blood"), starter.manifest)?
+        sources.push("app/package.blood")
+    }
+    if template is .Observable {
+        // The first content save changes only how far one input advances.
+        let rule = at(starter.config, ["reload"])?
+        let content = "{\"schema\":\"${text(rule, "schema")}\",\"snapshot\":\"${text(rule, "snapshot")}\",\"fields\":{\"advance\":1}}"
+        write_text(std.path.join(folder, "content.json"), "${std.json.format_pretty(content) ?? content}\n")?
+        sources.push("content.json")
+    }
+    let members: Vec<str> = ["app"]
+    for package in starter.packages {
+        members.push(package.clone())
+        for name in copy_sources("$root/$package", "$folder/$package")? { sources.push("$package/$name") }
+    }
+    write_text(std.path.join(folder, "workspace.blood"), workspace_manifest(members))?
+    sources.sort()
+    let config = with_key(starter.config.clone(), "isolated_sources", strings(sources))
+    write_text(std.path.join(folder, "bloodsport.json"), "${std.json.encode_pretty(config)}\n")?
+    write_text(std.path.join(folder, ".gitignore"), ".blood/\nsolver/target/\ntarget/\n")?
+    config.encode()
+}
+
+priv fn workspace_manifest(members: Vec<str>) -> str {
+    "Workspace { toolchain: \"0.0.25\", members: ${std.json.encode(members)} }\n"
+}

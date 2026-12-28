@@ -10,6 +10,7 @@ priv struct Options {
     command: Verb,
 }
 
+/// The forms marked "Python" are still in `tools/cli/commands.py`.
 @derive(cli.Command)
 priv enum Verb {
     /// Query Blood packages and public symbols
@@ -26,38 +27,164 @@ priv enum Verb {
         examples: bool,
         @cli.Command(help: "Maximum search results, 1..200", default: "25")
         limit: u64,
-        @cli.Command(help: "Show package capabilities, checks and documented hosts (needs Python)")
+        @cli.Command(help: "Show package capabilities, checks and documented hosts (Python)")
         guide: bool,
+    },
+    /// Create an independent Blood workspace
+    New {
+        @cli.Command(positional: true, help: "New project directory")
+        directory: str,
+        @cli.Command(help: "minimal, observable, decisions, rail, graphics (Python) or physics (Python)",
+            default: "minimal", value_name: "NAME")
+        template: str,
+        @cli.Command(help: "Install selected dependencies from a trusted source kit (Python)")
+        kit: Option<str>,
+        @cli.Command(help: "Add focused controls to a minimal --kit project (Python)")
+        recorder: bool,
+    },
+    /// Check the built-in examples or an independent project
+    Check {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+        @cli.Command(help: "Stage declared project sources (Python)")
+        isolated: bool,
+    },
+    /// Test the built-in examples or an independent project
+    Test {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+        @cli.Command(help: "Stage declared project sources (Python)")
+        isolated: bool,
+        @cli.Command(help: "Check one registered scenario (Python)")
+        scenario: Option<str>,
+        @cli.Command(help: "Save a scenario trace before checking assertions (Python)")
+        record: Option<str>,
+        @cli.Command(help: "New project scenario timeline and optional frames (Python)")
+        evidence: Option<str>,
+        @cli.Command(help: "New folder for failed scenario assertions (Python)")
+        on_failure: Option<str>,
+    },
+    /// Run a registered application
+    Run {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+        @cli.Command(help: "Built-in headless example (Python)")
+        example: Option<str>,
+        @cli.Command(help: "JSON array of commands, one for each tick (Python)")
+        inputs: Option<str>,
+        @cli.Command(help: "Create a new headless trace (Python)")
+        record: Option<str>,
+        @cli.Command(help: "Emit selected observations immediately as JSON lines (Python)", value_name: "STREAM")
+        live: Option<str>,
+        @cli.Command(help: "Limit for each application trial, 100..120000 ms (Python)")
+        timeout_ms: Option<u64>,
+        @cli.Command(help: "Trusted external v2 program (Python)")
+        adapter: Option<str>,
+        @cli.Command(help: "Web loopback port, by default any free port (Python)", default: "0")
+        port: u64,
+        @cli.Command(help: "Stage declared project sources (Python)")
+        isolated: bool,
     },
 }
 
-/// Runs one command and returns the JSON document for standard output.
-priv fn answer(verb: Verb) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+/// The protocol of a readable project. A broken one gives `.None`, so this program reports it.
+priv fn peek(project: Option<str>) -> Option<Protocol> needs { std.sys.Fs } {
+    let .Some(folder) = project else { return .None }
+    let config = try { read_json(std.path.join(folder, "bloodsport.json"))? } catch { Problem { .. } => return .None }
+    protocol_of(config)
+}
+
+/// Whether this program answers `verb`. Python still has the other forms.
+priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
     match verb {
-        .Api { workspace, package, symbol, search, examples, limit, guide } => {
-            if guide { fail problem("use --guide through tools/cli/bloodsport") }
-            let root = open_workspace(workspace)?
-            api(root, Query {
-                package: package.clone(), symbol: symbol.clone(), search: search.clone(), examples, limit,
-            })?
+        .Api { guide, .. } => !guide,
+        .New { template, kit, recorder, .. } => {
+            let web = template_named(template) is .Some(.Graphics | .Physics)
+            kit.is_none() && !recorder && !web
+        },
+        .Check { isolated, .. } => !isolated,
+        .Test { project, isolated, scenario, record, evidence, on_failure } => {
+            let plain = scenario.is_none() && record.is_none() && evidence.is_none() && on_failure.is_none()
+            let web = peek(project) is .Some(.Browser)
+            plain && !isolated && !web
+        },
+        .Run { project, example, timeout_ms, isolated, .. } => {
+            let plain = project.is_some() && example.is_none() && timeout_ms.is_none() && !isolated
+            let traced = peek(project) is .Some(.Browser | .Headless)
+            plain && !traced
         },
     }
 }
 
 priv fn name(verb: Verb) -> str {
-    match verb { .Api { .. } => "api" }
+    match verb {
+        .Api { .. } => "api",
+        .New { .. } => "new",
+        .Check { .. } => "check",
+        .Test { .. } => "test",
+        .Run { .. } => "run",
+    }
+}
+
+priv fn project_of(verb: Verb) -> Option<str> {
+    match verb {
+        .Check { project, .. } => project.clone(),
+        .Test { project, .. } => project.clone(),
+        .Run { project, .. } => project.clone(),
+        .Api { .. } | .New { .. } => .None,
+    }
+}
+
+/// Runs one command and returns the JSON document for standard output, if it has one.
+priv fn answer(root: str, verb: Verb) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    match verb {
+        .Api { workspace, package, symbol, search, examples, limit, .. } => {
+            let chosen = open_workspace(workspace.clone() ?? root.clone())?
+            .Some(api(chosen, Query {
+                package: package.clone(), symbol: symbol.clone(), search: search.clone(), examples, limit,
+            })?)
+        },
+        .New { directory, template, .. } => {
+            let .Some(kind) = template_named(template) else { fail problem("unknown template $template") }
+            .Some(create(root, directory, kind)?)
+        },
+        .Check { project, .. } => {
+            verify(root, "check", project)?
+            .None
+        },
+        .Test { project, .. } => {
+            verify(root, "test", project)?
+            .None
+        },
+        .Run { project, inputs, record, live, adapter, .. } => {
+            let .Some(folder) = project else { fail problem("expected --project") }
+            if adapter.is_some() { fail problem("project supplies its own entry point") }
+            run_native(folder, inputs.is_some() || record.is_some() || live.is_some())?
+            .None
+        },
+    }
+}
+
+priv fn absolute(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.path.is_abs(path) { path.clone() } else { std.path.join(std.sys.Fs.resolve(".")?, path) }
 }
 
 priv fn run(options: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    // The launcher names this checkout.
+    let root = std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
+    let command = name(options.command)
+    let project: Option<str> = .None
+    if project_of(options.command) is .Some(path) { project = .Some(absolute(path)?) }
     if options.diagnostics is .Some(path) { create_report(path)? }
-    let outcome = try answer(options.command)
+    let outcome = try answer(root, options.command)
     let status: u8 = 0
-    let saved = success_report(name(options.command))
+    let saved = success_report(command, project)
     match outcome {
-        .Ok(text) => std.sys.Stdio.write_out("$text\n")?,
+        .Ok(.Some(text)) => std.sys.Stdio.write_out("$text\n")?,
+        .Ok(.None) => {},
         .Err(why) => {
             status = 1
-            saved = failure_report(name(options.command), why)
+            saved = failure_report(command, project, why, "$root/tools/cli/bloodsport")
             std.sys.Stdio.eprintln("bloodsport: ${why.message}")
         },
     }
@@ -65,10 +192,22 @@ priv fn run(options: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     status
 }
 
+/// The status of `--route` for a command that Python still has.
+priv const PYTHON: u8 = 3
+
+/// Tells the launcher which program has a command. A refused line belongs here: this program
+/// then prints the usage.
+priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
+    let options = try { cli.parse<Options>(args)? } catch { cli.Usage { .. } => return 0 }
+    if is_moved(options.command) { 0 } else { PYTHON }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--route" { return route(args.slice(1, args.len())) }
         try {
-            let options = cli.parse<Options>(std.os.args())?
+            let options = cli.parse<Options>(args)?
             run(options)?
         } catch {
             std.sys.IoError { path, kind } => {

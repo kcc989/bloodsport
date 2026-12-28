@@ -1,0 +1,162 @@
+/// `bloodsport check`, `test` and `run` for a registered project.
+namespace bs_cli
+
+@derive(Copy)
+priv enum Protocol { Native, Headless, Browser }
+
+/// A project folder and the parts of its `bloodsport.json` that these commands use.
+priv struct Project {
+    folder: str,
+    entry: str,
+    protocol: Protocol,
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// A letter, then letters, digits, `_` and, with `dashes`, `-`.
+priv fn is_program_name(name: str, dashes: bool) -> bool {
+    if name.is_empty() || !is_letter(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !is_name_byte(c) && !(dashes && c == '-') { return false }
+    }
+    true
+}
+
+/// A full Blood symbol such as `app.main`.
+priv fn is_entry(entry: str) -> bool {
+    let parts = entry.split(".")
+    if parts.len() < 2 { return false }
+    for part in parts {
+        if part.is_empty() || !(is_letter(part.byte(0)) || part.byte(0) == '_') { return false }
+        for i in 0..part.len() { if !is_name_byte(part.byte(i)) { return false } }
+    }
+    true
+}
+
+priv fn protocol_of(config: std.json.Value) -> Option<Protocol> {
+    match text(config, "protocol") {
+        "native" => .Some(.Native),
+        "bloodsport.headless.v2" => .Some(.Headless),
+        "webgpu.v1" => .Some(.Browser),
+        _ => .None,
+    }
+}
+
+priv fn invalid_schema(move message: str) -> Problem {
+    Problem { message, code: "invalid_schema", details: Details {} }
+}
+
+/// Checks the stream names, kinds and types that a project registers.
+priv fn check_schema(schema: std.json.Value) fails { Problem } {
+    if text(schema, "id") == "" { fail invalid_schema("expected a named trace schema with registered streams") }
+    let .Some(streams) = schema.get_view("streams") else {
+        fail invalid_schema("expected a named trace schema with registered streams")
+    }
+    let .Object { keys: names, values: rules } = streams else { fail invalid_schema("expected a stream map") }
+    if names.len() == 0 { fail invalid_schema("expected a named trace schema with registered streams") }
+    for i in 0..names.len() {
+        let rule = rules[i]
+        let kind = text(rule, "kind")
+        let value = text(rule, "type")
+        let types: Vec<str> = ["integer", "number", "boolean", "string", "array", "object", "null"]
+        let fits = match kind {
+            "counter" => value == "integer",
+            "span" => value == "object",
+            "event" => types.contains(value),
+            _ => false,
+        }
+        let per_tick = rule.get_view("per_tick")
+        let flag = if per_tick is .Some(found) { found.is_bool() } else { true }
+        if names[i] == "" || !fits || !flag { fail invalid_schema("invalid registration for stream ${names[i]}") }
+    }
+}
+
+/// Checks a registration and returns its entry and protocol.
+priv fn registration(config: std.json.Value) -> (str, Protocol) fails { Problem } {
+    let name = text(config, "name")
+    let entry = text(config, "entry")
+    let .Some(protocol) = protocol_of(config) else { fail problem("invalid local program registration") }
+    if protocol is .Browser {
+        let solver = config.get_view("solver")
+        let flag = if solver is .Some(found) { found.is_bool() } else { false }
+        if !flag || !is_program_name(name, false) || !is_program_name(entry, false)
+            || !is_program_name(text(config, "module"), false) {
+            fail problem("invalid host registration")
+        }
+        return (entry, protocol)
+    }
+    if !is_program_name(name, true) || !is_entry(entry) { fail problem("invalid local program registration") }
+    if config.get_view("max_inputs") is .Some(limit) {
+        let count = limit.as_u64() ?? 0
+        if count < 1 || count > 100000 { fail problem("expected max_inputs in 1..100000") }
+    }
+    if config.get_view("trace_schema") is .Some(schema) {
+        if !(protocol is .Headless) { fail problem("trace schema requires an observable project") }
+        check_schema(schema)?
+    } else if config.get_view("scenarios").is_some() {
+        fail problem("scenarios require a trace schema")
+    }
+    (entry, protocol)
+}
+
+priv fn open_project(path: str) -> Project needs { std.sys.Fs } fails { Problem } {
+    let folder = resolve(path)?
+    let (entry, protocol) = registration(read_json(std.path.join(folder, "bloodsport.json"))?)?
+    Project { folder, entry, protocol }
+}
+
+/// Copies the headless examples and their packages into `folder`, away from the other members.
+priv fn stage_examples(root: str, folder: str) needs { std.sys.Fs } fails { Problem } {
+    let members: Vec<str> = [
+        "examples/custom-world", "examples/platformer", "extras/action", "extras/clock",
+        "extras/replay", "extras/world", "tools/cli/dispatch", "tools/inspector",
+    ]
+    for member in members { let _ = copy_sources("$root/$member", "$folder/$member")? }
+    write_text("$folder/workspace.blood", workspace_manifest(members))?
+}
+
+/// `blood check` or `blood test` on a project, or on the headless examples without one.
+priv fn verify(root: str, verb: str, project: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if project is .Some(path) {
+        return run_compiler(open_project(path)?.folder, [verb.clone()])?
+    }
+    let folder = open_scratch()?
+    defer folder.close_quiet()
+    stage_examples(root, folder.path())?
+    run_compiler_aside(folder.path(), [verb.clone()])?
+}
+
+/// Builds and starts the project's program. The file goes away once the program runs, so an
+/// interrupt cannot leave it behind.
+priv fn start(project: Project) -> std.sys.IoChild needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let folder = open_scratch()?
+    defer folder.close_quiet()
+    let program = "${folder.path()}/program"
+    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()])?
+    spawn(program, [], project.folder)?
+}
+
+/// Builds and runs a program that has no inspection protocol. It owns the terminal.
+priv fn run_native(path: str, observed: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let project = open_project(path)?
+    if observed {
+        fail Problem {
+            message: "this program exposes no replay or inspection hooks",
+            code: "unsupported_capability",
+            details: Details { protocol: .Some("native") },
+        }
+    }
+    let status = finish(start(project)?)?
+    if status != 0 {
+        fail Problem {
+            message: "the program ended with exit $status",
+            code: "process_failed",
+            details: Details { tool: .Some("program"), tool_exit: .Some(status) },
+        }
+    }
+}
+
+priv fn open_scratch() -> std.r#test.TempDir needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    try { std.r#test.TempDir.with_prefix("bloodsport")? } catch { e => fail unusable(e) }
+}

@@ -10,17 +10,10 @@ case "$command" in
     --diagnostics) command=${3-} ;;
     --diagnostics=*) command=${2-} ;;
 esac
-moved=false
-if [[ $command == api ]]; then
-    moved=true
-    for argument in "$@"; do
-        # The guide also describes source kits, which Python still packs.
-        if [[ $argument == --guide ]]; then moved=false; fi
-    done
-fi
-if ! $moved; then
-    exec python3 "$cli/commands.py" "$@"
-fi
+case "$command" in
+    api|new|check|test|run) ;;
+    *) exec python3 "$cli/commands.py" "$@" ;;
+esac
 
 if ! command -v blood >/dev/null; then
     export PATH="$root/.tools/blood:$PATH"
@@ -41,4 +34,8 @@ if [[ ! -x $program || -n $(find "$cli/app" "$root/workspace.blood" -newer "$pro
     done
     mv -f "$built" "$program"
 fi
-BLOODSPORT_ROOT=$root exec "$root/target/bloodsport-cli" "$@"
+# Some forms of these commands are still in Python, such as `new --kit`.
+status=0
+"$program" --route "$@" || status=$?
+if [[ $status == 3 ]]; then exec python3 "$cli/commands.py" "$@"; fi
+BLOODSPORT_ROOT=$root exec "$program" "$@"

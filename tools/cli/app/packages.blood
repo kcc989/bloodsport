@@ -8,18 +8,8 @@ priv struct Package {
     info: std.json.Value,
 }
 
-priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.exists(path)? } catch { e => fail unusable(e) }
-}
-
-priv fn resolve(path: str) -> str needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.resolve(path)? } catch { e => fail unusable(e) }
-}
-
-/// The absolute root of the chosen workspace. The launcher names this checkout in
-/// `BLOODSPORT_ROOT`.
-priv fn open_workspace(chosen: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
-    let path = chosen.clone() ?? std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
+/// The absolute root of the workspace at `path`.
+priv fn open_workspace(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     let root = resolve(path)?
     if !exists(root)? { fail unusable(std.sys.io(.NotFound, path)) }
     if !exists(std.path.join(root, "workspace.blood"))? { fail problem("expected a Blood workspace root") }
@@ -89,10 +79,7 @@ priv fn packages(root: str) -> Vec<Package> needs { std.sys.Fs, std.sys.Process 
         let folder = package_folder(root, text(module, "name"))?
         if !seen.insert(folder.clone()) { continue }
         let manifest = std.path.join(std.path.join(root, folder), "package.blood")
-        let source = try { std.sys.Fs.read_text(manifest)? } catch {
-            std.sys.IoError { path, kind } => fail unusable(std.sys.io(kind, path)),
-            std.Malformed { .. } => fail problem("$manifest is not UTF-8"),
-        }
+        let source = read_text(manifest)?
         let .Some(name) = manifest_name(source) else { fail problem("cannot identify $manifest") }
         let package = package_info(root, name)?
         if resolve(std.path.join(root, package.path))? != resolve(std.path.join(root, folder))? {

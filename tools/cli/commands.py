@@ -542,9 +542,7 @@ def dispatch(args, parser):
 
         schema = config.get("trace_schema") if config else None
         if args.command in ("check", "test"):
-            stage(directory, [*APPS, "dispatch"])
-            blood(directory, args.command)
-            return
+            raise ValueError("start this command through tools/cli/bloodsport")
         if args.command == "run":
             app = config["name"] if config else args.example
             if args.inputs:

@@ -1,0 +1,49 @@
+/// File helpers with command failures.
+namespace bs_cli
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail unusable(e) }
+}
+
+priv fn resolve(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.resolve(path)? } catch { e => fail unusable(e) }
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { path: named, kind } => fail unusable(std.sys.io(kind, named)),
+        std.Malformed { .. } => fail problem("$path is not UTF-8"),
+    }
+}
+
+priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let source = read_text(path)?
+    try { std.json.Value.parse(source)? } catch {
+        _ => fail Problem { message: "$path is not valid JSON", code: "invalid_json", details: Details {} },
+    }
+}
+
+/// Writes a new file and the folders above it.
+priv fn write_text(path: str, content: str) needs { std.sys.Fs } fails { Problem } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text(path, content)?
+    } catch { e => fail unusable(e) }
+}
+
+priv fn copy_text(from: str, to: str) needs { std.sys.Fs } fails { Problem } {
+    write_text(to, read_text(from)?)?
+}
+
+/// Copies the Blood sources and licenses directly in `from`, and returns their names.
+priv fn copy_sources(from: str, to: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let names: Vec<str> = []
+    let entries = try { std.sys.Fs.list(from)? } catch { e => fail unusable(e) }
+    for entry in entries {
+        if entry.name.ends_with(".blood") || entry.name.starts_with("LICENSE") {
+            copy_text(std.path.join(from, entry.name), std.path.join(to, entry.name))?
+            names.push(entry.name.clone())
+        }
+    }
+    names
+}

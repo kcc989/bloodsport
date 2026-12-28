@@ -20,16 +20,26 @@ inspects it and verifies the repair against recorded inputs.
 
 ## Commands in Blood
 
-The commands are moving from Python to Blood. `api` without `--guide` is a
-Blood program in [`app`](app). `tools/cli/bloodsport` builds it into
-`target/bloodsport-cli` on first use and after a source change, so `api` needs
-only Bash and Blood with its linker. The other commands start
-[`commands.py`](commands.py) and need Python 3.10+. Both kinds use the same
-command line, exit codes and `--diagnostics` report.
+The commands are moving from Python to Blood. The Blood program is in
+[`app`](app). `tools/cli/bloodsport` builds it into `target/bloodsport-cli` on
+first use and after a source change. These commands need only Bash and Blood
+with its linker:
 
-To move a command, add it to `Verb` in `app/main.blood`, add its name to
-`tools/cli/bloodsport` and delete the Python version. Run
-`blood test tools/cli/app` and `python3 tools/cli/test_api.py`.
+| Command | In Blood | Still in Python 3.10+ |
+| --- | --- | --- |
+| `api` | Packages, examples, search and symbols | `--guide` |
+| `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
+| `check` | Built-in examples and projects | `--isolated` |
+| `test` | Built-in examples and projects | Browser projects, `--scenario` and its outputs, `--isolated` |
+| `run` | Programs with the `native` protocol | Observable and browser projects, `--example`, `--timeout-ms`, `--isolated` |
+
+All other commands are in [`commands.py`](commands.py). Both programs use the
+same command line, exit codes and `--diagnostics` report. The launcher asks the
+Blood program (`--route`) which one has the command.
+
+To move a form, change `is_moved` in `app/main.blood`, and delete the Python
+version when no other command uses it. Run `blood test tools/cli/app`,
+`python3 tools/cli/test_api.py` and `python3 tools/cli/test_projects.py`.
 
 ## Report failures to an agent
 
