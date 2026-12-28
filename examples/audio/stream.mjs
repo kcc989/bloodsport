@@ -90,6 +90,66 @@ async function workerSeek() {
   }
 }
 
+async function contextCues() {
+  const ctx = new OfflineAudioContext(2, 768, 48000);
+  const owner = await openWorkerStream(ctx, 256, ctx.destination, 6);
+  const stream = bindProducer(owner.endpoint);
+  const pulse = Float32Array.of(.25,-.25);
+  const schedule = (id,generation,frame,samples=pulse,late="next",clock="context") =>
+    owner.transient({id,generation,frame,samples,late,clock});
+  try {
+    check(schedule(0,1,0,pulse,"next","wall") === "invalid", "unsupported clock");
+    // Start source PCM partway through the quantum. Both clocks must sum
+    // before clipping, even if a context clip begins before source time zero.
+    const spanning = schedule(1,1,31,new Float32Array(640).fill(.75));
+    const aligned = schedule(2,1,0,Float32Array.of(-.5,-.75),"next","source");
+    const queued = schedule(3,1,400);
+    check(schedule(3,1,0,pulse,"drop","source") === "duplicate", "shared IDs");
+    check((await schedule(4,2,100)).status === "stale", "future generation");
+    check(stream.push(new Float32Array(128).fill(.5)) && stream.start(33/48000) &&
+      await stream.sync(), "clock prime");
+    const pause = ctx.suspend(256/48000);
+    const render = ctx.startRendering();
+    await pause;
+    const hit = await aligned;
+    check(hit.applied===0 && hit.renderFrame===33, "clock alignment");
+    check(await stream.reset(), "reset while starved");
+    const partial = await spanning;
+    check(partial.status==="cancelled" && partial.renderFrame===31 && partial.played===225,
+      "cancel context tail");
+    check((await queued).status==="cancelled" && stream.stats().underruns===159,
+      "independent starvation accounting");
+    check((await schedule(5,1,400)).status==="stale", "old epoch after restart");
+    const dropped = await schedule(6,2,255,pulse,"drop");
+    check(dropped.status==="dropped" && dropped.played===0 && dropped.received===256 &&
+      dropped.renderFrame===null, "late context drop");
+    const immediate = schedule(7,2,1);
+    const boundary = schedule(8,2,256);
+    const tail = schedule(9,2,619);
+    check((await schedule(10,1,0)).status==="stale", "restart fence");
+    check(stream.push(new Float32Array(128).fill(-.125),true) &&
+      stream.start(300/48000) && await stream.sync(), "delayed restart");
+    await ctx.resume();
+    const output = await render;
+    const late = await immediate;
+    check(late.status==="late" && late.applied===256 && late.renderFrame===256 &&
+      (await boundary).status==="exact" && (await tail).renderFrame===619,
+      "clock persists across reset and final drain");
+    for (let channel=0;channel<2;++channel) {
+      const data=output.getChannelData(channel);
+      for (let i=0;i<768;i++) {
+        let expected = i>=31 && i<256 ? .75 : 0;
+        if (i>=33 && i<97) expected=1;
+        if (i===33) expected=channel===0 ? .75 : .5;
+        if (i===256) expected=channel===0 ? .5 : -.5;
+        if (i>=300 && i<364) expected=-.125;
+        if (i===619) expected=channel===0 ? .25 : -.25;
+        check(data[i]===expected, "clock mix at "+i);
+      }
+    }
+  } finally { owner.close(); stream.close(); }
+}
+
 async function transientLane() {
   const ctx = new OfflineAudioContext(2, 512, 48000);
   let rejected = false;
@@ -181,6 +241,7 @@ async function lifecycle() {
 }
 
 export async function testStream() {
+  await contextCues();
   await transientLane();
   await workerSeek();
   await lifecycle();

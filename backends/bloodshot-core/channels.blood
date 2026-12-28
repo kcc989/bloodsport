@@ -1,0 +1,92 @@
+namespace bloodshot
+
+@derive(Copy,Eq)
+pub enum TextureChannel { BaseColor, MetallicRoughness, Normal, Occlusion, Emissive }
+
+/// One selected texture slot, with UVs cooked in top-first image coordinates.
+/// Image ranges refer to PreparedGltf.binary and can be read with image_bytes.
+pub struct ChannelMap {
+    pub channel:TextureChannel
+    pub material:u64
+    pub texture:u64
+    pub coord_set:u64
+    pub transform:BaseUV
+    pub srgb:bool
+    pub image:Option<ImageRange>
+    pub external:Option<ImageRef>
+    pub uvs:Vec<UV3D>
+    pub base:[f32;4] = [1.0;4]
+    pub metallic:f32 = 1.0
+    pub roughness:f32 = 1.0
+    pub normal_scale:f32 = 1.0
+    pub strength:f32 = 1.0
+    pub emissive:[f32;3] = [0.0;3]
+}
+
+priv fn channel_map(file:PreparedGltf,prim:GlbPrimitive,id:u64,kind:TextureChannel,
+    info:GlbTextureInfo) -> ChannelMap fails { Error } {
+    let (set,matrix) = channel_transform(info)?
+    let attr = prim.attributes
+    if set>1 || attr.TEXCOORD_0 is .None { fail invalid("channel: missing or unsupported UV set") }
+    let selected = if set==0 { attr.TEXCOORD_0 } else { attr.TEXCOORD_1 }
+    let .Some(index) = selected else { fail invalid("channel: missing UV1") }
+    let data = file.binary.view_of()
+    let uv = glb_stream(file.doc,index,"VEC2",data.len)?
+    if attr.POSITION>=file.doc.accessors.len() || uv.count!=file.doc.accessors[attr.POSITION].count {
+        fail invalid("channel: UV count")
+    }
+    let (image,external) = texture_source(file.doc,data,0,info)?
+    let out = ChannelMap {channel:kind,material:id,texture:info.index,coord_set:set,transform:matrix,
+        srgb:kind==.BaseColor || kind==.Emissive,image,external,
+        uvs:Vec.with_capacity(uv.count)}
+    let m = file.doc.materials[id]
+    if kind==.BaseColor || kind==.MetallicRoughness {
+        if m.pbrMetallicRoughness is .Some(p) {
+            if p.baseColorFactor is .Some(a) {
+                let rgb = glb_rgb(a.view_of(),4)?
+                out.base = [rgb.x,rgb.y,rgb.z,a[3]]
+            }
+            if !glb_unit(p.metallicFactor) || !glb_unit(p.roughnessFactor) { fail invalid("channel: factors") }
+            out.metallic = p.metallicFactor
+            out.roughness = p.roughnessFactor
+        }
+    } else if kind==.Normal {
+        if !std.f32.is_finite(info.scale) { fail invalid("channel: normal scale") }
+        out.normal_scale = info.scale
+    } else if kind==.Occlusion {
+        if !glb_unit(info.strength) { fail invalid("channel: occlusion strength") }
+        out.strength = info.strength
+    } else if m.emissiveFactor is .Some(a) {
+        let rgb = glb_rgb(a.view_of(),3)?
+        out.emissive = [rgb.x,rgb.y,rgb.z]
+    }
+    for i in 0..uv.count {
+        let at = uv.start+i*uv.step
+        out.uvs.push(map_uv(matrix,glb_float(data,at,uv.bytes)?,glb_float(data,at+uv.bytes,uv.bytes)?)?)
+    }
+    move out
+}
+
+/// None denotes a missing texture. Invalid selections or malformed bindings fail.
+pub fn PreparedGltf.texture_channel(file:PreparedGltf,mesh:u64,part:u64,kind:TextureChannel)
+    -> Option<ChannelMap> fails { Error } {
+    if mesh>=file.doc.meshes.len() || part>=file.doc.meshes[mesh].primitives.len() {
+        fail invalid("channel: missing primitive")
+    }
+    let prim = file.doc.meshes[mesh].primitives[part]
+    if prim.mode!=4 { fail invalid("channel: expected triangles") }
+    let .Some(id) = prim.material else { return .None }
+    if id>=file.doc.materials.len() { fail invalid("channel: missing material") }
+    let m = file.doc.materials[id]
+    if kind==.BaseColor || kind==.MetallicRoughness {
+        let .Some(p) = m.pbrMetallicRoughness else { return .None }
+        if kind==.BaseColor {
+            if p.baseColorTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
+        } else if p.metallicRoughnessTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
+    } else if kind==.Normal {
+        if m.normalTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
+    } else if kind==.Occlusion {
+        if m.occlusionTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
+    } else if m.emissiveTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
+    .None
+}

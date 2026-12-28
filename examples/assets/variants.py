@@ -127,3 +127,36 @@ for i, entry in enumerate([{}, {"uri": ""}, {"uri": "x", "mimeType": "text/plain
                            {"uri": "x" * 4097}, {"uri": "x", "bufferView": 3}]):
     doc["images"] = [entry]
     write(f"badUri{i}", doc, chunk)
+
+# Exercise channel interpretation independently of sample artwork. UV1
+# uses a normalized UNSIGNED_SHORT pair with its own view, separate from UV0.
+doc, chunk = read("BoxTextured")
+start = len(chunk)-8
+pairs = struct.pack("<HH",65535,0)*24
+doc["bufferViews"].append(dict(buffer=0,byteOffset=start,byteLength=len(pairs)))
+doc["buffers"][0]["byteLength"] = start+len(pairs)
+doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1,count=24,
+                             componentType=5123,normalized=True,type="VEC2"))
+chunk = struct.pack("<I",start+len(pairs))+chunk[4:]+pairs
+attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+attrs["TEXCOORD_1"] = len(doc["accessors"])-1
+doc["extensionsUsed"] = ["KHR_texture_transform"]
+mat = doc["materials"][0]
+mat["normalTexture"] = dict(index=0,scale=0.4,texCoord=1)
+mat["occlusionTexture"] = dict(index=0,strength=0.25)
+pbr = mat["pbrMetallicRoughness"]
+pbr["baseColorTexture"] = dict(index=0,extensions={"KHR_texture_transform":
+    {"texCoord":1,"offset":[0.25,0.125],"scale":[0.5,1]}})
+pbr["metallicRoughnessTexture"] = dict(index=0,texCoord=1,extensions={
+    "KHR_texture_transform":{"texCoord":0,"offset":[0,0.5]}})
+pbr.update(metallicFactor=0.75,roughnessFactor=0.5)
+write("channels",doc,chunk)
+for i,change in enumerate([{"strength":2},{"texCoord":2},{"index":9},
+                           {"extensions":{"KHR_texture_transform":{"scale":[]}}}]):
+    mat["occlusionTexture"] = dict(index=0) | change
+    write(f"badSlot{i}",doc,chunk)
+mat["occlusionTexture"] = dict(index=0,texCoord=1)
+doc["accessors"][-1]["count"] = 23
+write("badSlot4",doc,chunk)
+del attrs["TEXCOORD_1"]
+write("badSlot5",doc,chunk)

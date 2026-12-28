@@ -10,9 +10,12 @@ pub struct BaseUV {
 /// Convert one Bloodshot mesh UV to the coordinates for a top-first image.
 /// Leave wrap/clamp to the sampler, after interpolation.
 pub fn base_texel_uv(t:BaseUV,uv:UV3D) -> UV3D fails { Error } {
-    let y = 1.0-uv.v
-    let u = t.u[0]*uv.u+t.u[1]*y+t.u[2]
-    let v = t.v[0]*uv.u+t.v[1]*y+t.v[2]
+    map_uv(t,uv.u,1.0-uv.v)?
+}
+
+priv fn map_uv(t:BaseUV,x:f32,y:f32) -> UV3D fails { Error } {
+    let u = t.u[0]*x+t.u[1]*y+t.u[2]
+    let v = t.v[0]*x+t.v[1]*y+t.v[2]
     if !std.f32.is_finite(u) || !std.f32.is_finite(v) { fail invalid("scene: UV overflow") }
     UV3D { u,v }
 }
@@ -41,15 +44,19 @@ priv fn uv_matrix(t:UVTransform) -> BaseUV fails { Error } {
         v:[s*t.scale[0],c*t.scale[1],t.offset[1]] }
 }
 
-priv fn base_transform(info:GlbTextureInfo) -> BaseUV fails { Error } {
+priv fn channel_transform(info:GlbTextureInfo) -> (u64,BaseUV) fails { Error } {
     if info.extensions is .Some(e) {
         if e.KHR_texture_transform is .Some(t) {
-            if (t.texCoord ?? info.texCoord)!=0 { fail invalid("scene: unsupported transformed UV set") }
-            return uv_matrix(t)?
+            return (t.texCoord ?? info.texCoord,uv_matrix(t)?)
         }
     }
-    if info.texCoord!=0 { fail invalid("scene: unsupported base UV set") }
-    BaseUV {}
+    (info.texCoord,BaseUV {})
+}
+
+priv fn base_transform(info:GlbTextureInfo) -> BaseUV fails { Error } {
+    let (set,matrix) = channel_transform(info)?
+    if set!=0 { fail invalid("scene: unsupported base UV set") }
+    matrix
 }
 
 test "UVs convert before scale, rotation and offset and are not wrapped" {
