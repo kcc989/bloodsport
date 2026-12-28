@@ -1,5 +1,8 @@
 # Integration validation
 
+For a short list of tested revisions, commands and limits, see the
+[integration handoff](HANDOFF.md).
+
 The normal Linux pull request job runs `scripts/bootstrap.sh` and
 `scripts/check.sh`. The manual suite runs those default checks after
 bootstrap, then adds native libraries and a headless browser. It does not
@@ -62,6 +65,8 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [1de729f](https://github.com/kcc989/bloodsport/commit/1de729f924fd0a5f18c1f288c5d1ac9a3e70e5e9) | [Post-merge Causeway check](HANDOFF.md) | 165 Blood tests and 12 byte-identical paired traces. Another 1,000 browser trips and 100 refusals matched the baseline. The browser command took 108 s. Collected JS heap increased by 107,048 bytes with no WASM buffer growth. The installed kit passed the final audit. |
+| [c887d6f](https://github.com/kcc989/bloodsport/commit/c887d6f368473926f9a023f1135359e19895ecfd) | `BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh` | One uninterrupted pass in 755 s. All 332 core and 428 final workspace tests passed. Physics passed 15 Rust and 94 isolated Blood tests, 10,000 paired replay steps, 240 restored steps in Chromium and 271 controller frames. Relay passed route, jump, pause, audio, arrival, reset and cleanup checks. |
 | [a9b348f](https://github.com/kcc989/bloodsport/commit/a9b348f765e7cc5262a28710b452c733bbe0ed1a) | [Causeway](../scripts/conformance/causeway#sustained-browser-activity) paired install and `browser.py --soak 1000` | 165 Blood tests. All 12 native and Chromium traces matched exactly. The browser repeated 731,000 ticks and 100 refusals with fixed WASM buffer sizes. Collected JS heap grew 118,024 bytes. The default solver setting lost contact for up to 11 ticks between tile swaps. |
 | [b2ce07a](https://github.com/kcc989/bloodsport/commit/b2ce07af0dbb3cf9c066e7e57b434bf13bef53c1) | [Causeway](../scripts/conformance/causeway) install, `--stress`, external rebuild and kit audit | 164 Blood tests. All 106 physics and 29 navigation import names matched both manifests and archives. Substitution of an older Detour archive or removal of the height-edit permission was detected. The 731-tick trip matched on 100 replays. All 100 refused swaps and 128 budget and payload variants passed. The new speed took effect at tick 43. Corrupt data kept the old speed for a 1,074-tick trip. |
 | [668d467](https://github.com/kcc989/bloodsport/commit/668d467e56471e1f882ad726ff73a6662d2df454) | [Graphics kit](SDK.md) with `commands` and `shaders` | External graphics-only workspace passed 64 Blood tests. Archive audit and byte comparison covered the new `particle_project.wgsl`. No rendering in this check. |
@@ -279,7 +284,7 @@ scripts/bootstrap.sh
 scripts/wgpu.sh
 export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
 export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
-scripts/full.sh
+BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh
 ```
 
 Use an installed Vulkan ICD if the Chromium package omits SwiftShader.
