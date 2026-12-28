@@ -38,6 +38,28 @@ the supplied membership filter and return the closest solid hit, including
 distance zero from inside. A miss or invalid ray returns None. The first ray
 after mutation or stepping rebuilds the query index.
 
+## Interactions and result ordering
+
+- Dynamic bodies accept center-of-mass impulses (N·s) and additive forces
+  (N) in world coordinates. Forces persist until `clear_forces`. Both wake
+  the body. Use the same component bounds as velocities.
+- `attach` joins distinct bodies, at least one dynamic. Specify anchors in
+  local coordinates. Fixed joints align body frames and spherical joints
+  allow rotation. Detaching or removing either body invalidates the joint.
+- `events()` returns a copy of all begin/end transitions in the last
+  successful step, including sensors. It returns an empty vector for a
+  closed world. Substeps are zero-based. Pairs put the older body first.
+  Ordering is by substep, then the two creation orders, then Rapier emission
+  order for repeated transitions of one pair. Removing a touching body
+  emits its end event on the next step with the old, now invalid handle.
+- `overlap_ball` returns all bodies in creation order. `sweep_ball` takes
+  a displacement longer than 1e-8 m and reports world-space surface normals
+  and travel distances, nearest first with creation order breaking ties.
+  Both include sensors, use the same masks as rays, scan every collider
+  and return owned results. Invalid inputs return None. A valid miss is
+  an empty vector. Use a sweep when ties matter, as ray ties follow Rapier
+  traversal order.
+
 ## Scope and measurements
 
 [Audit and pinned measurements](../../backends/physics-rapier/reuse.json)
@@ -49,7 +71,14 @@ bits on every step of two independent 50-box piles at 60 Hz with a velocity
 change every 100 steps. Timing covers one native step including sleeping
 bodies, excluding reads and queries. This tests identical local builds only.
 
-Still missing are forces, custom materials and mass, joints, event streams,
-complex geometry, ray normals, shape sweeps, batched queries and snapshots.
-The two-target proof covers the drop fixture. The broader conformance and
-replay tests currently run on Linux.
+The shared Blood consumer runs two additional worlds on both targets,
+checking a fixed joint, a sweep and an overlap before replaying forces and
+impulses for 10,000 paired steps. It compares height and vertical velocity
+bits and contact transitions within each target. Run
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/browser_test.py` after
+the web build with Python Playwright installed. Omit CHROMIUM for
+Playwright-managed Chromium. These checks do not compare binary trajectories
+between platforms. Native package tests also cover sensor, teardown and CCD.
+
+Still missing are custom materials and mass, complex geometry, ray normals,
+batched queries and snapshots.

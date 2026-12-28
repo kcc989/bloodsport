@@ -1,5 +1,7 @@
 //! Scalar C ABI shared by native Blood and a second WebAssembly instance.
 use rapier3d::prelude::*;
+mod interaction;
+use interaction::{Events, Sweep, Transition};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -16,6 +18,10 @@ struct World {
     bodies: RigidBodySet,
     shapes: ColliderSet,
     joints: ImpulseJointSet,
+    links: BTreeMap<u32, ImpulseJointHandle>,
+    removed: BTreeMap<(u32, u32), u32>,
+    transitions: Vec<Transition>,
+    hits: Vec<Sweep>,
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     query: QueryPipeline,
@@ -111,6 +117,7 @@ pub extern "C" fn bsp_add(
             collider
                 .user_data(key.into())
                 .sensor(sensor != 0)
+                .active_events(ActiveEvents::COLLISION_EVENTS)
                 .collision_groups(groups)
                 .build(),
             h,
@@ -125,7 +132,9 @@ pub extern "C" fn bsp_add(
 #[no_mangle]
 pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
     with(w, |s| {
-        let (h, _) = s.ids.remove(&key)?;
+        let (h, collider) = s.ids.remove(&key)?;
+        // Rapier reports stopped pairs on the following simulation step.
+        s.removed.insert(collider.into_raw_parts(), key);
         s.bodies.remove(
             h,
             &mut s.islands,
@@ -134,6 +143,7 @@ pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
             &mut s.multibody,
             true,
         )?;
+        s.links.retain(|_, handle| s.joints.get(*handle).is_some());
         s.dirty = true;
         Some(1)
     })
@@ -153,7 +163,9 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
             dt,
             ..Default::default()
         };
-        for _ in 0..count {
+        s.transitions.clear();
+        let mut events = Events::default();
+        for substep in 0..count {
             s.pipeline.step(
                 &s.gravity,
                 &params,
@@ -167,8 +179,10 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
                 &mut s.ccd,
                 None,
                 &(),
-                &(),
+                &events,
             );
+            events.save(s, substep);
+            s.removed.clear();
         }
         s.dirty = true;
         Some(1)

@@ -93,3 +93,75 @@ test "invalid shapes and stale references fail safely" {
         assert w.close()
     }
 }
+
+test "sensor enter and exit in one call and contact teardown on removal" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let sensor = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.5 }, sensor: true }).get()?
+        let ball = w.add(Description { motion: .Dynamic, position: Vector { x: -2.0 }, shape: .Ball { radius: 0.25 } }).get()?
+        assert w.set_velocity(ball, Vector { x: 4.0 })
+        assert w.step(1.0, 60)
+        let events = w.events()
+        assert events.len() == 2
+        assert events[0].began && events[0].sensor
+        assert !events[1].began && events[1].sensor
+        assert events[0].first == sensor && events[1].second == ball
+        assert events[0].substep < events[1].substep
+        assert w.set_velocity(ball, Vector {})
+        let wall = w.add(Description { motion: .Fixed, position: Vector { x: 2.5 }, shape: .Ball { radius: 0.3 } }).get()?
+        assert w.step(0.01, 1)
+        let began = w.events()
+        assert began.len() == 1 && began[0].began && !began[0].sensor
+        assert w.remove(wall)
+        assert w.step(0.01, 1)
+        let ended = w.events()
+        assert ended.len() == 1 && !ended[0].began && ended[0].removed
+        assert ended[0].second == wall && events[0].first == sensor
+        assert w.close()
+    }
+}
+
+test "world forces persist until cleared and joints follow body lifetimes" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let anchor = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.1 } }).get()?
+        let cube = w.add(Description {
+            motion: .Dynamic, position: Vector { y: 2.0 }
+            shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } }
+        }).get()?
+        let link = w.attach(anchor, cube, .Fixed, Vector { y: 2.0 }, Vector {}).get()?
+        assert w.apply_impulse(cube, Vector { x: 4.0 })
+        assert w.step(1.0, 60)
+        assert std.f32.abs(w.position(cube).get()?.x) < 0.001
+        assert w.detach(link)
+        assert !w.detach(link)
+        assert !w.add_force(anchor, Vector { x: 3.0 })
+        assert w.add_force(cube, Vector { x: 2.0 })
+        assert w.step(0.5, 30) && w.step(0.5, 30)
+        assert w.clear_forces(cube)
+        assert w.apply_impulse(cube, Vector { x: 1.0 })
+        assert w.step(0.5, 30)
+        assert std.f32.abs(w.velocity(cube).get()?.x - 3.0) < 0.001
+        let next = w.attach(anchor, cube, .Spherical, Vector {}, Vector {}).get()?
+        assert w.remove(cube)
+        assert !w.detach(next)
+        assert w.close()
+    }
+}
+
+test "sweep ties and overlaps use creation order and respect masks" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let desc = Description { motion: .Fixed, shape: .Ball { radius: 0.5 }, membership: 1 }
+        let first = w.add(desc).get()?
+        let second = w.add(desc).get()?
+        let hits = w.sweep_ball(Vector { y: 3.0 }, 0.5, Vector { y: -5.0 }, 1).get()?
+        assert hits.len() == 2 && hits[0].body == first && hits[1].body == second
+        assert std.f32.abs(hits[0].distance - 2.0) < 0.001 && hits[0].normal.y > 0.99
+        let hidden = w.overlap_ball(Vector {}, 0.5, 2).get()?
+        assert hidden.len() == 0
+        let visible = w.overlap_ball(Vector {}, 0.5, 1).get()?
+        assert visible.len() == 2 && visible[0] == first && visible[1] == second
+        assert w.close()
+    }
+}
