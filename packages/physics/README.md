@@ -202,6 +202,66 @@ modification tracking untouched. The packet reads up to eight statuses
 per call after a world check. See [wake latency](../../examples/physics/endurance/#wake-latency)
 for measurements. The caller still decides when to issue sleep and wake.
 
+## Unilateral ropes
+
+```blood
+let j = w.attach_rope(support,load,physics.RopeJoint { maximum_length:2.0 }).get()?
+let remaining = w.rope_info(j).get()?.slack
+let changed = w.set_rope_length(j,2.25)
+```
+
+Rapier 0.22.0 `src/dynamics/joint/rope_joint.rs` limits the distance
+between two anchors using a coupled linear limit. The bodies can move
+closer freely. To start with slack, choose a maximum length greater than
+the initial anchor separation. No motor, rope mass, links, wrapping or
+collision geometry are added. Specify two distinct live bodies with at
+least one dynamic. Either endpoint may be the support. Local offsets
+`left_anchor` and `right_anchor` default to zero. Mutual contacts are off
+unless `contacts:true`.
+
+- Maximum length is in [1e-6, 1e6] meters. `set_rope_length` wakes
+  the bodies on success and leaves positions alone until the next step.
+  Shortening can introduce a large position correction. Applications
+  choose the timing and rate of any length changes.
+- `coordinate` reads the current distance. `rope_info` reports the
+  endpoints, configuration, distance and signed slack (maximum minus
+  distance). Negative slack measures stretch. Geometric slack alone
+  does not indicate force. `joint_impulses.limit` is the last solver
+  row value and can be zero even in a frame that arrested a falling body.
+- Axis motors, axis limits and spring tuning reject ropes. Use `detach`
+  to release the constraint. Removing either endpoint invalidates it.
+  Checkpoints and same-build disk saves include ropes. Remap handles
+  via `restored_joint` or `joint_at`. BPSC2 and `joint_info` have no rope
+  Link variant. For portable recreation retain the RopeJoint options
+  and application endpoint keys, then call `attach_rope` again.
+
+The [Blood fixture](../../examples/physics/rope.blood) and its
+[analytic checks](../../examples/physics/rope.py) exercise one meter
+of slack under 10 m/s² gravity. A fixed support gives a theoretical
+catch at √0.2 seconds. A support rising at 1 m/s gives (√21 − 1)/10
+seconds. The first velocity change falls within 1.1 frames of each
+prediction. Momentum balance over the settled half second gives 20 N
+for the 2 kg load. With gravity off, the free 1 and 2 kg bodies catch
+at 1/3 second, share −2 m/s and lose 3 J. Paying out rope leaves them
+coasting together. The fixture saves after extending the limit, then
+compares resumed motion including a second length edit.
+
+A separate 2 m swing starts horizontal at rest with 20 J/kg relative
+to the ideal bottom. These are sampled errors at default settings.
+
+| Hz | Peak swing stretch (mm) | Energy lost in 2 s (J/kg) | Rising support speed error (m/s), 1 / 4 substeps |
+|---:|---:|---:|---:|
+| 30 | 0.679 | 1.025 | 0.250 / 0.0625 |
+| 60 | 0.172 | 0.523 | 0.125 / 0.0313 |
+| 120 | 0.043 | 0.264 | 0.0625 / 0.0156 |
+| 240 | 0.011 | 0.133 | 0.0313 / 0.0078 |
+
+With a velocity-kinematic support, the reported load velocity lagged
+the prescribed 1 m/s even while separation stayed nearly constant.
+Four caller-selected substeps reduced the discrepancy. Check actual
+positions when estimating travel. Stretch, numerical loss and catch
+timing depend on the solver settings and motion.
+
 ## Radial springs
 
 ```blood

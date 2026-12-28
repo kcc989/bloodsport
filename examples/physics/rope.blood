@@ -1,0 +1,80 @@
+namespace drop_demo
+
+priv fn cable(w:physics.World,mode:u32,hz:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let moving = mode==1 || mode==3
+    let steps = if mode==3 { 4u32 } else { 1u32 }
+    let a = w.add(physics.Description {
+        motion:if mode==0 { .Fixed } else if moving { .Kinematic } else { .Dynamic },
+        shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:1.0 } } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-1.0 },
+        shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+    if moving && !w.set_velocity(a,physics.Vector { y:1.0 }) { return 2 }
+    if mode==2 && !w.set_velocity(b,physics.Vector { y:-3.0 }) { return 3 }
+    let spec = physics.RopeJoint { maximum_length:2.0 }
+    let j = if moving { w.attach_rope(b,a,spec).get()? } else { w.attach_rope(a,b,spec).get()? }
+    if w.rope_info(j).get()?.slack!=1.0 { return 4 }
+    let dt = 1.0f32/hz.to_f32()
+    let n = hz.to_u64()
+    for i in 0u64..n {
+        if !w.step(dt,steps) { return 5 }
+        rows[4*i]=w.coordinate(j).get()?
+        rows[4*i+1]=w.velocity(a).get()?.y
+        rows[4*i+2]=w.velocity(b).get()?.y
+        rows[4*i+3]=w.joint_impulses(j).get()?.limit.get()?
+    }
+    if !w.set_rope_length(j,2.25) { return 6 }
+    let bytes = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(bytes).get()?
+    let ok = try {
+        let k = copy.joint_at(0).get()?
+        let load = copy.body_at(1).get()?
+        let info = copy.rope_info(k).get()?
+        let same = info.joint.maximum_length==2.25 && info.slack>0.2 && copy.rope_info(j) is .None
+        for i in 0u64..n {
+            if i==n/2 && (!w.set_rope_length(j,1.95) || !copy.set_rope_length(k,1.95)) { same=false }
+            if !w.step(dt,steps) || !copy.step(dt,steps) { same=false }
+            let d = w.coordinate(j).get()?
+            let v = w.velocity(b).get()?.y
+            if d.to_bits()!=copy.coordinate(k).get()?.to_bits() || v.to_bits()!=copy.velocity(load).get()?.y.to_bits() { same=false }
+            rows[4*(n+i)]=d
+            rows[4*(n+i)+1]=w.velocity(a).get()?.y
+            rows[4*(n+i)+2]=v
+            rows[4*(n+i)+3]=w.joint_impulses(j).get()?.limit.get()?
+        }
+        same && copy.remove(load) && copy.rope_info(k) is .None
+    } catch { _ => false }
+    if !copy.close() || !ok || !w.detach(j) || w.set_rope_length(j,1.0) { return 7 }
+    1
+}
+
+// Release from horizontal. Capture length, height, speed squared and energy
+// per kg relative to the bottom of the ideal circle.
+priv fn swing_rope(w:physics.World,hz:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let a = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:2.0 },
+        shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+    let j = w.attach_rope(b,a,physics.RopeJoint { maximum_length:2.0 }).get()?
+    for i in 0u64..(2*hz.to_u64()) {
+        if !w.step(1.0/hz.to_f32(),1) { return 8 }
+        let y = w.position(b).get()?.y
+        let v = w.velocity(b).get()?
+        let squared = v.x*v.x+v.y*v.y+v.z*v.z
+        rows[4*i]=w.coordinate(j).get()?
+        rows[4*i+1]=y
+        rows[4*i+2]=squared
+        rows[4*i+3]=0.5*squared+10.0*(y+2.0)
+    }
+    1
+}
+
+@export("rope_trial")
+pub fn rope_trial(mode:u32,hz:u32,mut rows:[f32]) -> u32 {
+    if mode>4 || (hz!=30 && hz!=60 && hz!=120 && hz!=240) || rows.len()!=8*hz.to_u64() { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:if mode==2 { 0.0 } else { -10.0 } }).get()?
+            let code = try { if mode==4 { swing_rope(w,hz,mut rows)? } else { cable(w,mode,hz,mut rows)? } } catch { _ => 12u32 }
+            if w.close() { code } else { 13u32 }
+        } catch { _ => 0u32 }
+    }
+}
