@@ -1,5 +1,7 @@
 # Survey crew
 
+See [light budgets](MANY.md) for selecting sources from larger scenes.
+
 See [local lights](LAMPS.md) and [spotlight shadows](SPOT.md) for caller-selected lighting.
 
 See [height fog](FOG.md) for optional linear in-scattering on opaque materials.
