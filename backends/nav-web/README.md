@@ -188,3 +188,43 @@ Chromium 156 verified four area corners across a strip, a detour at cost
 20 or with the strip excluded, a rising ramp above that floor and partial
 termination on the lower floor. The 16,384-node query budget allows four
 entry states for each of the 4,096 polygons admitted by recipe loading.
+
+### Debug overlays and the Crossings viewer
+
+Mesh.debug writes the native 32-byte DebugLine layout, six XYZ floats
+followed by kind and area as two u32 values. Use the returned count,
+including zero for no matching ground polygons. Errors include -2 for
+short output (no writes), -3 for more than 14 portal intervals on a
+single edge and -4 for a retired key. The pinned WebIDL module does
+not expose getPolyWallSegments. The host reads Detour neighbor flags
+and link limits, then splits tile edges at accepted portals. The browser
+uses short-lived JS wrappers during a two-pass extraction. Cache lines
+until topology or flag masks change. Off-mesh edges are omitted.
+
+The portable.sh proof compares native and browser line multisets at
+1e-4 coordinate tolerance under three masks for the open, blocked and
+stacked native recipes. It also checks short output and stale keys.
+
+Build the interactive sample with the same prerequisites as steering.sh
+and portable.sh. From the repository root run
+
+```sh
+examples/nav-web/viewer.sh
+python3 examples/nav-web/check-viewer.py
+python3 -m http.server 8100 --bind 127.0.0.1 --directory target/nav-viewer
+```
+
+Open http://127.0.0.1:8100/ to inspect routes. Choose the elevated ramp
+or the ground, change traversal cost or toggle the ground barrier. Click
+a participant to highlight its route. Restart resets simulation time.
+The application replans six routes every 50 ms, chooses a passing offset
+for one direction near the narrow gap, asks the Blood steering demo for
+velocities and projects each move to the selected surface. This is a
+steering illustration with no pairwise collision guarantee. Layer and
+topology edits reset actors and invalidate the geometry overlay.
+
+One Chromium 156 run simulated 960 steps per layer with the barrier
+enabled and strip cost 20. The ground produced 82 edges, 10 arrivals and
+0.254 ms per step. The ramp produced 50 edges, 24 arrivals and 0.142 ms
+per step. Goals reverse on arrival. All 11,520 requests returned routes.
+Timing includes canvas command submission and excludes display refresh.

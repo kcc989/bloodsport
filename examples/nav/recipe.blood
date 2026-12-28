@@ -51,3 +51,11 @@ priv fn layered(mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
     for i in 0..saved.len() { bytes[i] = saved[i] }
     saved.len().to_u32()
 }
+
+@export("bs_nav_lines")
+pub fn native_lines(bytes: [u8], mask: u16, mut lines: [bloodsport.nav.DebugLine]) -> i32 needs { bloodsport.nav.Detour } {
+    let .Some(mesh) = bloodsport.nav.restore(bytes) else { return -1 }
+    defer { let _ = mesh.close() }
+    let .Found(n) = mesh.debug(bloodsport.nav.Filter { include_flags:mask },mut lines) else { return -2 }
+    n.to_i32()
+}

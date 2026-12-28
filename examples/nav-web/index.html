@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crossings · Bloodsport</title><link rel="icon" href="data:,">
+<script type="importmap">{"imports":{
+ "recast-navigation":"./node_modules/@recast-navigation/core/dist/index.mjs",
+ "@recast-navigation/core":"./node_modules/@recast-navigation/core/dist/index.mjs",
+ "@recast-navigation/generators":"./node_modules/@recast-navigation/generators/dist/index.mjs",
+ "@recast-navigation/wasm":"./node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm-compat.js"
+}}</script>
+<style>
+body{margin:3vh auto;width:min(95%,820px);background:#0d2027;color:#bfede6;font:16px/1.5 system-ui}
+header,nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+h1{font:normal 42px Georgia;margin:.3em 0}small{letter-spacing:.1em}button,select{background:#203b45;color:inherit;font:inherit;border:1px solid #56818e;border-radius:6px;padding:6px 12px}
+canvas{width:100%;display:block;margin:1em 0;background:#132c34;border-radius:12px}
+output{color:#f1f872;font:14px monospace}input{accent-color:#f1f872}
+</style>
+<header><h1>Crossings</h1><small>DETOUR / LIVE ROUTES</small></header>
+<nav><select id="layer" aria-label="Layer"><option value="3">Courtyard</option><option value="4">Ramp</option></select>
+<label>Strip cost <select id="cost"><option>1</option><option>8</option><option>20</option></select></label>
+<label><input id="barrier" type="checkbox">Barrier</label>
+<label><input id="portals" type="checkbox" checked>Portals</label>
+<button id="pause">Pause</button><button id="reset">Restart</button></nav>
+<canvas width="960" height="720" aria-label="Overhead mesh and six moving agents"></canvas>
+<output id="status">Building mesh…</output>
+<p>Amber lines mark walls. Blue lines show portals. Click an agent to highlight its route. The ramp passes over the strip and the barrier. Layer and barrier edits restart the crossing.</p>
+<script type="module" src="./viewer.mjs"></script></html>
