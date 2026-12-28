@@ -115,3 +115,11 @@ for i in range(6):
     if i == 0:
         del doc["buffers"][0]["uri"]
         write("zero", doc, struct.pack("<I4s", len(bin_data), b"BIN")+bin_data)
+
+doc, chunk = read("BoxTextured")
+doc["images"] = [{"uri": "CesiumLogoFlat.png", "mimeType": "image/jpeg"}]
+write("wrongMime", doc, chunk)
+for i, entry in enumerate([{}, {"uri": ""}, {"uri": "x", "mimeType": "text/plain"},
+                           {"uri": "x" * 4097}, {"uri": "x", "bufferView": 3}]):
+    doc["images"] = [entry]
+    write(f"badUri{i}", doc, chunk)

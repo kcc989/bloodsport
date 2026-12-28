@@ -156,12 +156,36 @@ priv fn image_name(image:GlbImage) -> str fails { Error } {
     fail invalid("scene: missing or oversized image URI")
 }
 
-/// Retrieve inert metadata only. No resolution, URL parsing or filesystem access.
-pub fn image_name_at(bytes:[u8], source:u64) -> str fails { Error } {
+priv fn image_doc(bytes:[u8], source:u64) -> GlbRoot fails { Error } {
     let doc = if bytes.len >= 4 && std.bytes.load_u32_le(bytes,0) == 0x46546c67u32 {
         let (root,_) = glb_document(bytes)?
         root
     } else { gltf_json(bytes)? }
     if source >= doc.images.len() { fail invalid("scene: image index out of range") }
+    doc
+}
+
+/// Retrieve inert metadata only. No resolution, URL parsing or filesystem access.
+pub fn image_name_at(bytes:[u8], source:u64) -> str fails { Error } {
+    let doc = image_doc(bytes,source)?
     image_name(doc.images[source])?
+}
+
+/// Match a caller-supplied resource to its literal declaration. Full decode
+/// and content provenance checks are separate steps.
+pub fn external_image(bytes:[u8], ref:ImageRef, uri:str, data:[u8]) -> ImageRange fails { Error } {
+    let doc = image_doc(bytes,ref.source)?
+    let image = doc.images[ref.source]
+    if image_name(image)? != uri || data.len < 8 || data.len > 33554432 {
+        fail invalid("scene: image URI mismatch or invalid size")
+    }
+    if image.mimeType == "" {
+        image.mimeType = if data[0] == 137u8 { "image/png" } else { "image/jpeg" }
+    }
+
+    let png = image.mimeType == "image/png" && std.bytes.load_u32_le(data,0) == 0x474e5089u32 &&
+              std.bytes.load_u32_le(data,4) == 0x0a1a0a0du32
+    let jpeg = image.mimeType == "image/jpeg" && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8
+    if !png && !jpeg { fail err(ErrorKind.Io,"glTF: expected embedded PNG or JPEG with matching MIME type") }
+    ImageRange { start:0, length:data.len, png, wrap_u:ref.wrap_u, wrap_v:ref.wrap_v }
 }

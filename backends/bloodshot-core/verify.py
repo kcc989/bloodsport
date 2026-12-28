@@ -81,3 +81,5 @@ if "".join(sources["gltf3d"][623:629]) not in scene:
     sys.exit("Source excerpt changed: external glTF buffer matching")
 if "".join(sources["gltf3d"][398:412]) not in (here / "sparse.blood").read_text():
     sys.exit("Source excerpt changed: normal reconstruction after sparse positions")
+if scene.count("".join(sources["gltf3d"][175:179])) != 2:
+    sys.exit("Source excerpt changed: external and embedded image signatures")

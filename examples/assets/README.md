@@ -2,7 +2,7 @@
 
 Run `examples/assets/run.sh` after bootstrap with Blood 0.0.25, Python 3,
 curl and sha256sum. This optional native check stages just the assets
-package and Bloodshot. It downloads three public samples to temporary storage,
+package and Bloodshot. It downloads three public models in four sample variants to temporary storage,
 or uses hash-matching copies in `target/assets`. No sample assets ship in
 this repository. The ordinary animation test includes an offline scene.
 
@@ -24,11 +24,36 @@ reader, then pass the encoded range to an application-selected decoder.
 Retain the original bytes until done. Inspecting placement metadata does
 not validate all mesh data or decode pixels.
 
-Scope is static TRIANGLES with one buffer and optional embedded base
-texture on TEXCOORD_0. No external images, required
+For a separate image file, `part.external` supplies an image reference.
+Use `assets.image_uri(document, ref)` to read the literal identifier and
+resolve it through an application allowlist. Treat even relative paths as
+untrusted. Never pass a document URI directly to filesystem or network
+operations. `assets.check_image(document, ref, uri, encoded)` verifies
+the literal URI, encoded byte count (8 bytes to 32 MiB), PNG/JPEG magic
+and an optional declared MIME type. Its returned range refers to the
+separate encoded file. Full decoding and content hashes are separate.
+The SDK never follows links or decodes data URIs. URI metadata is capped
+at 4096 UTF-8 bytes. The native example uses both the GLB and original
+external JSON, binary and PNG distribution of BoxTextured.
+
+Scope is static TRIANGLES with one buffer and optional base
+texture on TEXCOORD_0. No required
 extensions, full material shading, filter settings or alpha mode handling.
 Use the separate skin loader for animated nodes. Budget trusted inputs
 before parsing.
+
+## Import feature matrix
+
+| Input or operation | Checked path | Limits |
+| --- | --- | --- |
+| Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
+| Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0 and wrap modes |
+| Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
+| Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
+| Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
+| Skin | GLB, inverse binds, interleaved joints and normalized or float weights | Up to four influences, one selected primitive per result |
+| Animation | GLB translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, no morph tracks |
+| Unsupported | Multiple buffers, compression extensions, morph targets | No general glTF validation or extension fallback |
 
 ## Sources and validation
 
