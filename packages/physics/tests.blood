@@ -2107,3 +2107,33 @@ test "inertia bake drops old compound density and refuses unresolved principal m
         assert copy.close() && w.close()
     }
 }
+
+test "recipe staging rejects zero tensors, excess speed, stale handles and competing mass" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Box { half:Vector { x:0.5,y:0.5,z:0.5 } } }).get()?
+        let c = w.collider_at(b,0).get()?
+        assert w.mass_entry(c,.Kilograms { value:0.0 }) is .None
+        let zero = w.mass_entry(c,.Density { value:0.0 }).get()?
+        let tiny = w.mass_entry(c,.Kilograms { value:0.000001 }).get()?
+        let part = w.mass_entry(c,.Kilograms { value:2.0 }).get()?
+        assert !w.rebake_inertia(b,[part],.KeepVelocity)
+        assert w.bake_inertia(b) && w.set_velocity(b,Vector { x:20.0 })
+        assert !w.rebake_inertia(b,[tiny],.KeepMomentum)
+        assert !w.rebake_inertia(b,[zero],.KeepVelocity)
+        assert w.mass(b)==.Some(1.0) && w.velocity(b).get()?.x==20.0
+        let sensor = Attachment { sensor:true,shape:.Ball { radius:0.5 },material:Material { mass:.Density { value:0.0 } } }
+        let previous = w.add_collider(b,sensor.clone()).get()?
+        let old = w.mass_entry(previous,.Density { value:0.0 }).get()?
+        assert w.remove_collider(previous)
+        let probe = w.add_collider(b,sensor).get()?
+        assert w.mass_entry(previous,.Density { value:0.0 }) is .None
+        assert !w.rebake_inertia(b,[part,old],.KeepVelocity)
+        let current = w.mass_entry(probe,.Density { value:0.0 }).get()?
+        assert w.rebake_inertia(b,[part,current],.KeepMomentum)
+        assert w.mass(b)==.Some(2.0) && w.velocity(b).get()?.x==10.0
+        assert w.set_collider_mass(probe,.Kilograms { value:1.0 })
+        assert !w.rebake_inertia(b,[part,current],.KeepVelocity)
+        assert w.mass(b)==.Some(3.0) && w.close()
+    }
+}

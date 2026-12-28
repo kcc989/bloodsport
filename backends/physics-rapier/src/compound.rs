@@ -130,56 +130,159 @@ impl Update {
     }
 }
 
-// Freeze independently authored collider contributions into one full body
-// tensor. Keep the original collision geometry and all identities intact.
+pub(super) struct Entry {
+    key: u32,
+    token: u64,
+    revision: u64,
+    policy: Policy,
+}
+
 #[no_mangle]
-pub extern "C" fn bsp_bake_inertia(w: u32, key: u32) -> u32 {
+pub extern "C" fn bsp_mass_revision(w: u32, key: u32, token: u64) -> u64 {
     super::with(w, |s| {
-        let h = s.ids.get(&key)?.0;
-        let body = &s.bodies[h];
-        if !body.is_dynamic()
-            || body
-                .mass_properties()
-                .additional_local_mprops
-                .as_deref()
-                .is_some_and(|m| *m != RigidBodyAdditionalMassProps::default())
-        {
+        s.resolve(key, token)?;
+        Some(s.revisions.get(&token).copied().unwrap_or(1))
+    })
+}
+
+// Per-world scratch only. Every complete Blood request starts at index 0.
+// Recheck identities, revisions and current mass state at commit.
+#[no_mangle]
+pub extern "C" fn bsp_mass_entry(
+    w: u32,
+    key: u32,
+    index: u32,
+    token: u64,
+    revision: u64,
+    amount: f32,
+    fixed: u32,
+) -> u32 {
+    super::with(w, |s| {
+        if index == 0 {
+            s.recipe.clear();
+        }
+        let policy = Policy::new(amount, fixed);
+        if index as usize != s.recipe.len() || index >= 4096 || fixed > 1 || !policy.valid() {
             return None;
         }
-        let mut empty = MassProperties::default();
-        let mut parts = Vec::with_capacity(body.colliders().len());
-        for &handle in body.colliders() {
-            let co = &s.shapes[handle];
-            if !co.is_enabled() {
-                return None;
-            }
-            let pose = co.position_wrt_parent()?;
-            empty += MassProperties::default().transform_by(pose);
-            let local = co.mass_properties();
-            if local.mass() != 0. {
-                parts.push(local.transform_by(pose));
-            }
-        }
-        let (props, tensor) = combine(parts, Policy::Density(1.))?;
-        if !props.local_com.iter().all(|x| x.is_finite())
-            || !props.inv_principal_inertia_sqrt.iter().all(|x| *x > 0.)
-        {
-            return None;
-        }
-        // Mirror Rapier 0.22 recomputation. Even zero-density shapes carry
-        // local poses, so adding extra mass can diagonalize a second time.
-        // Reject ill-conditioned results before consuming any settings.
-        let realized = empty + props;
-        let residual = tensor * realized.reconstruct_inverse_inertia_matrix() - Matrix3::identity();
-        if !residual.iter().all(|v| v.abs() <= 0.005) {
-            return None;
-        }
-        for &handle in body.colliders() {
-            s.shapes[handle].set_density(0.);
-            s.compound_mass.remove(&handle.into_raw_parts());
-        }
-        s.bodies[h].set_additional_mass_properties(props, true);
-        s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
+        s.recipe.push(Entry {
+            key,
+            token,
+            revision,
+            policy,
+        });
         Some(1)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_rebake(w: u32, key: u32, count: u32, momentum: u32) -> u32 {
+    super::with(w, |s| {
+        let entries = std::mem::take(&mut s.recipe);
+        if count == 0 || count as usize != entries.len() || momentum > 1 {
+            return None;
+        }
+        bake(s, key, Some(&entries), momentum == 1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_bake_inertia(w: u32, key: u32) -> u32 {
+    super::with(w, |s| bake(s, key, None, false))
+}
+
+fn bake(s: &mut World, key: u32, recipe: Option<&[Entry]>, momentum: bool) -> Option<u32> {
+    let h = s.ids.get(&key)?.0;
+    let body = &s.bodies[h];
+    let extra = body.mass_properties().additional_local_mprops.as_deref();
+    if !body.is_dynamic() {
+        return None;
+    }
+    if let Some(entries) = recipe {
+        if entries.len() != body.colliders().len()
+            || !matches!(extra,Some(RigidBodyAdditionalMassProps::MassProps(m)) if m.mass()>0.)
+        {
+            return None;
+        }
+    } else if extra.is_some_and(|m| *m != RigidBodyAdditionalMassProps::default()) {
+        return None;
+    }
+    let mut empty = MassProperties::default();
+    let mut parts = Vec::with_capacity(body.colliders().len());
+    for (i, &handle) in body.colliders().iter().enumerate() {
+        let co = &s.shapes[handle];
+        if !co.is_enabled() {
+            return None;
+        }
+        let pose = co.position_wrt_parent()?;
+        empty += MassProperties::default().transform_by(pose);
+        let local = if let Some(entries) = recipe {
+            let e = &entries[i];
+            if e.key != key
+                || e.token != super::colliders::token(handle)
+                || e.revision != s.revisions.get(&e.token).copied().unwrap_or(1)
+                || co.mass() != 0.
+            {
+                return None;
+            }
+            let update = Update::new(co.shape(), e.policy)?;
+            if let Some(props) = update.1 {
+                props
+            } else {
+                let mut probe = co.clone();
+                match e.policy {
+                    Policy::Density(d) => probe.set_density(d),
+                    Policy::Kilograms(m) => probe.set_mass(m),
+                }
+                probe.mass_properties()
+            }
+        } else {
+            co.mass_properties()
+        };
+        if local.mass() != 0. {
+            parts.push(local.transform_by(pose));
+        }
+    }
+    let (props, tensor) = combine(parts, Policy::Density(1.))?;
+    if !props.local_com.iter().all(|x| x.is_finite())
+        || !props.inv_principal_inertia_sqrt.iter().all(|x| *x > 0.)
+    {
+        return None;
+    }
+    // Mirror Rapier 0.22 recomputation. Even zero-density shapes carry
+    // local poses, so adding extra mass can diagonalize a second time.
+    // Reject ill-conditioned results before consuming any settings.
+    let realized = empty + props;
+    let residual = tensor * realized.reconstruct_inverse_inertia_matrix() - Matrix3::identity();
+    if !residual.iter().all(|v| v.abs() <= 0.005) {
+        return None;
+    }
+    // In local axes, conserve P and angular momentum about the unchanged
+    // body origin. The COM shift changes the orbital part by delta x P.
+    let velocities = if momentum {
+        let old = &body.mass_properties().local_mprops;
+        let r = body.rotation();
+        let p = r.inverse_transform_vector(body.linvel()) * old.mass();
+        let spin = old.reconstruct_inertia_matrix() * r.inverse_transform_vector(body.angvel());
+        let target = spin + (old.local_com - realized.local_com).cross(&p);
+        let v = r.transform_vector(&(p / realized.mass()));
+        let omega = r.transform_vector(&(realized.reconstruct_inverse_inertia_matrix() * target));
+        if !super::bounded(v.as_slice()) || !super::bounded(omega.as_slice()) {
+            return None;
+        }
+        Some((v, omega))
+    } else {
+        None
+    };
+    for &handle in body.colliders() {
+        s.shapes[handle].set_density(0.);
+        s.compound_mass.remove(&handle.into_raw_parts());
+    }
+    s.bodies[h].set_additional_mass_properties(props, true);
+    s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
+    if let Some((v, omega)) = velocities {
+        s.bodies[h].set_linvel(v, true);
+        s.bodies[h].set_angvel(omega, true);
+    }
+    Some(1)
 }
