@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Relay / Bloodsport</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1625;color:#f6f2df;font:16px system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:4vh 4vw}header,footer,nav{display:flex;gap:14px;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}
+small,output{font:600 13px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em;color:#77dfcc}
+h1{font-size:clamp(34px,6vw,68px);letter-spacing:-.065em;margin:4px 0 0}p{color:#b3c4d7;line-height:1.55;margin:10px 0 22px}
+canvas{display:block;width:100%;height:clamp(285px,52vh,610px);background:#15253a;border-radius:16px;touch-action:none;outline-offset:3px}
+footer{margin-top:18px}button{border:1px solid #48617d;background:#16283e;padding:12px 18px;color:inherit;font:600 15px system-ui;border-radius:10px;cursor:pointer}
+button:first-child{background:#ffaf62;color:#182639;border-color:transparent;min-width:116px}button:disabled{opacity:.5;cursor:default}button:focus-visible,canvas:focus-visible{outline:2px solid #77dfcc}
+@media(max-width:520px){canvas{height:43vh}nav{gap:8px}button{padding:11px 12px}button:first-child{min-width:80px}}
+</style>
+<script type="importmap">{"imports":{
+"recast-navigation":"./node_modules/@recast-navigation/core/dist/index.mjs",
+"@recast-navigation/core":"./node_modules/@recast-navigation/core/dist/index.mjs",
+"@recast-navigation/generators":"./node_modules/@recast-navigation/generators/dist/index.mjs",
+"@recast-navigation/wasm":"./node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm-compat.js"
+}}</script>
+<main>
+<header><div><small>Bloodsport / Field trial 01</small><h1>Relay</h1></div><output>Preparing route…</output></header>
+<p>Guide the survey robot to the amber pad. Space starts or pauses the run. Press J to jump the red strip.</p>
+<canvas tabindex="0" aria-label="Survey robot on the route between two stations"></canvas>
+<footer><nav><button disabled id="run">Start</button><button disabled id="jump">Jump</button><button disabled id="reset">Reset</button><button disabled id="sound">Sound off</button></nav><small id="progress"></small></footer>
+</main>
+<script type="module" src="./app.js"></script>
+</html>

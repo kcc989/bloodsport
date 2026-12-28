@@ -6,15 +6,21 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-# Match the source packages staged by the physics and interactive browser builds.
+# Match the source packages staged by the browser builds.
 members = ["packages/gfx", "packages/input", "packages/physics",
-           "examples/physics", "examples/interactive-platform"]
+           "packages/assets", "packages/animation", "backends/bloodshot-core",
+           "examples/physics", "examples/interactive-platform", "examples/relay"]
 with tempfile.TemporaryDirectory() as tmp:
     stage = Path(tmp)
     for member in members:
         source = root / member
         target = stage / member
+        if member == "backends/bloodshot-core":
+            shutil.copytree(source, target)
+            continue
         target.mkdir(parents=True)
+        if member == "examples/relay":
+            shutil.copyfile(root / "examples/rig-view/main.blood", target / "main.blood")
         for path in source.glob("*.blood"):
             if path.name != "package.blood":
                 shutil.copyfile(path, target / path.name)
