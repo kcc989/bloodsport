@@ -129,11 +129,24 @@ with sync_playwright() as playwright:
         host.pollPads();
         canvas.blur();
         if (host.controllers(ids) !== 0) throw Error("Blur retained controller");
+        drop();
+        if (host.pollPads() || host.controllers(ids) !== 0) throw Error("Unfocused poll");
+        canvas.focus();
+        pad.id = "replacement";
+        host.pollPads();
+        window.dispatchEvent(new Event("pagehide"));
+        if (host.pollPads() || host.controllers(ids) !== 0) throw Error("Parked controller");
+        drop();
+        window.dispatchEvent(new Event("pageshow"));
+        host.pollPads();
+        if (host.controllers(ids) !== 1) throw Error("Resume enumeration");
+        canvas.blur();
         host();
         if (host.controllers(ids) !== -4) throw Error("Detached controller list");
         drop();
         const cycle = [Kind.PadAdded, Kind.PadDown, Kind.PadRemoved];
-        const expected = [Kind.Focus, ...cycle, ...cycle, ...cycle, Kind.Blur];
+        const expected = [Kind.Focus, ...cycle, ...cycle, ...cycle, Kind.Blur,
+            Kind.Focus, ...cycle, Kind.Blur, Kind.Focus, Kind.Resize, ...cycle, Kind.Blur];
         if (events.join() !== expected.join()) throw Error("Pad lifecycle " + events);
         const field = document.createElement("textarea");
         document.body.append(field);

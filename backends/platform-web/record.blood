@@ -1,7 +1,7 @@
 namespace platform_web
 
 @export("bs_web_record_version")
-pub fn record_version() -> u32 { 65536u32 }
+pub fn record_version() -> u32 { input.recording_version() }
 
 @export("bs_web_record_begin")
 pub fn record_begin(mut dst: [u8]) -> i32 {
@@ -61,4 +61,30 @@ pub fn record_gestures(data:[u8],source:u32,through:u64,mut totals:[i32]) -> i32
         g.steps.dx,g.steps.dy,g.touches.presses.to_i32(),g.touches.releases.to_i32(),g.touches.cancels.to_i32()]
     for i in 0..11 { totals[i] = report[i] }
     1
+}
+
+@export("bs_web_record_tags")
+pub fn record_tags(revision:u32) -> u32 {
+    if input.tag_set(revision) is .Some(bits) { return bits }
+    0
+}
+
+/// Diagnostic words are separate from playback totals. Never decodes into app state.
+@export("bs_web_record_preflight")
+pub fn record_preflight(data:[u8],allowed:u32,mut words:[u32]) -> i32 {
+    if words.len()!=5 { return -6 }
+    let report = input.preflight(data,allowed)
+    words[0] = report.version
+    words[1] = report.count
+    words[2] = report.required
+    words[3] = report.index
+    words[4] = report.code
+    match report.status {
+        .Ready => 1
+        .Malformed => -1
+        .Version => -2
+        .OutOfOrder => -3
+        .UnknownTag => -4
+        .UnsupportedTag => -5
+    }
 }
