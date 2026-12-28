@@ -1,0 +1,82 @@
+namespace drop_demo
+
+/// Run a hinge and linear stage on the same fixed frame. The caller owns
+/// the sampled line-list geometry and the playback clock.
+priv fn run_rig(w: physics.World, mut out: [f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let settings = physics.SolverSettings { iterations: 8, max_ccd_substeps: 2 }
+    if !w.configure(settings) || w.settings().get()? != settings { return 0 }
+    let anchor = w.add(physics.Description {
+        motion: .Fixed, shape: .Compound { parts: [
+            .Box { center: physics.Vector { y: -1.0 }, half: physics.Vector { x: 2.1, y: 0.05, z: 0.15 } },
+            .Box { center: physics.Vector { x: -0.8, y: 0.6 }, half: physics.Vector { x: 0.18, y: 0.18, z: 0.3 } }
+        ] }, membership: 1
+    }).get()?
+    let arm = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { x: -0.8, y: 0.6 }, membership: 2
+        shape: .Compound { parts: [
+            .Box { center: physics.Vector { x: 0.7 }, half: physics.Vector { x: 0.7, y: 0.07, z: 0.07 } },
+            .OrientedBox { center: physics.Vector { x: 1.4 }, half: physics.Vector { x: 0.18, y: 0.18, z: 0.14 },
+                rotation: physics.Rotation { x: 0.0, y: 0.0, z: 0.38268343, w: 0.92387953 } }
+        ] }
+    }).get()?
+    let carriage = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { y: -1.0 }, membership: 4
+        shape: .Box { half: physics.Vector { x: 0.24, y: 0.18, z: 0.25 } }
+    }).get()?
+    if !w.sleep(carriage) || !w.activation(carriage).get()?.asleep || !w.wake(carriage) { return 0 }
+    if !w.set_auto_sleep(arm, false) || w.activation(arm).get()?.automatic_sleep { return 0 }
+    let hinge = w.attach_axis(anchor, arm, physics.AxisJoint {
+        kind: .Hinge, axis: physics.Vector { z: 1.0 }, left_anchor: physics.Vector { x: -0.8, y: 0.6 }
+    }).get()?
+    let slider = w.attach_axis(anchor, carriage, physics.AxisJoint {
+        kind: .Slider, axis: physics.Vector { x: 1.0 }, left_anchor: physics.Vector { y: -1.0 }
+    }).get()?
+    if !w.set_limits(hinge, -0.65, 0.65) || !w.set_limits(slider, -1.55, 1.55) { return 0 }
+    let vertices = Vec.filled<f32>(360, 0.0)
+    for i in 0u64..180u64 {
+        if i == 0 || i == 45 || i == 135 {
+            let direction = if i == 45 { -1.0f32 } else { 1.0f32 }
+            if !w.set_motor(hinge, .Velocity { speed: direction * 1.25, gain: 60.0, maximum: 20.0 }) { return 0 }
+            if !w.set_motor(slider, .Position { target: direction * 1.5, stiffness: 80.0, damping: 17.0, maximum: 20.0 }) { return 0 }
+        }
+        if !w.step(1.0 / 60.0, 2) { return 0 }
+        let angle = w.coordinate(hinge).get()?
+        let offset = w.coordinate(slider).get()?
+        if i == 44 && (angle < 0.61 || offset < 1.4) { return 0 }
+        if i == 134 && (angle > -0.61 || offset > -1.4) { return 0 }
+        let batch = w.debug_vertices(7, mut vertices).get()?
+        if batch.truncated || batch.segments != 60 { return 0 }
+        let base = 362 * i
+        out[base] = angle
+        out[base + 1] = offset
+        for j in 0u64..360u64 { out[base + 2 + j] = vertices[j] }
+    }
+    let data = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(data).get()?
+    let verified = try {
+        let restored_hinge = copy.joint_at(0).get()?
+        let restored_slider = copy.joint_at(1).get()?
+        let same = copy.settings().get()? == settings && !copy.activation(copy.body_at(1).get()?).get()?.automatic_sleep
+        same && copy.step(0.25, 30) && w.step(0.25, 30)
+            && copy.coordinate(restored_hinge).get()?.to_bits() == w.coordinate(hinge).get()?.to_bits()
+            && copy.coordinate(restored_slider).get()?.to_bits() == w.coordinate(slider).get()?.to_bits()
+    } catch { std.NotFound {} => false }
+    if !copy.close() || !verified { return 0 }
+    if !w.remove(anchor) || w.detach(hinge) || w.set_motor(slider, .Off) { return 0 }
+    180
+}
+
+@export("sample_rig")
+pub fn sample_rig(mut out: [f32]) -> u32 {
+    if out.len() < 65160 { return 0 }
+    provide { physics.Solver } {
+        match physics.World.create(physics.Vector {}) {
+            .None => return 0
+            .Some(w) => {
+                let n = try { run_rig(w, mut out)? } catch { std.NotFound {} => 0u32 }
+                if !w.close() { return 0 }
+                return n
+            }
+        }
+    }
+}

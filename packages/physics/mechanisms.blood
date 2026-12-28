@@ -1,0 +1,101 @@
+namespace physics
+
+/// Values match Rapier's default integration parameters.
+@derive(Eq)
+pub struct SolverSettings {
+    pub iterations: u32 = 4
+    pub pgs_iterations: u32 = 1
+    pub stabilization_iterations: u32 = 2
+    pub extra_friction_iterations: u32 = 0
+    pub max_ccd_substeps: u32 = 1
+}
+
+pub fn World.configure(w: World, s: SolverSettings) -> bool needs { Solver } {
+    Solver.configure(w.id, s.iterations, s.pgs_iterations, s.stabilization_iterations,
+        s.extra_friction_iterations, s.max_ccd_substeps) != 0
+}
+
+pub fn World.settings(w: World) -> Option<SolverSettings> needs { Solver } {
+    let iterations = Solver.setting(w.id, 0)
+    if iterations == 0 { return .None }
+    .Some(SolverSettings {
+        iterations
+        pgs_iterations: Solver.setting(w.id, 1)
+        stabilization_iterations: Solver.setting(w.id, 2)
+        extra_friction_iterations: Solver.setting(w.id, 3)
+        max_ccd_substeps: Solver.setting(w.id, 4)
+    })
+}
+
+pub struct Activation {
+    pub asleep: bool
+    pub automatic_sleep: bool
+}
+
+pub fn World.activation(w: World, body: Body) -> Option<Activation> needs { Solver } {
+    let flags = Solver.activation(w.id, body.id, 0)
+    if flags == 0 { return .None }
+    .Some(Activation { asleep: (flags & 2) != 0, automatic_sleep: (flags & 4) != 0 })
+}
+
+pub fn World.sleep(w: World, body: Body) -> bool needs { Solver } {
+    Solver.activation(w.id, body.id, 1) != 0
+}
+
+pub fn World.wake(w: World, body: Body) -> bool needs { Solver } {
+    Solver.activation(w.id, body.id, 2) != 0
+}
+
+pub fn World.set_auto_sleep(w: World, body: Body, enabled: bool) -> bool needs { Solver } {
+    Solver.activation(w.id, body.id, if enabled { 3u32 } else { 4u32 }) != 0
+}
+
+pub enum AxisKind { Hinge, Slider }
+pub struct AxisJoint {
+    pub kind: AxisKind
+    pub axis: Vector
+    pub left_anchor: Vector = Vector {}
+    pub right_anchor: Vector = Vector {}
+    pub contacts: bool = false
+}
+
+pub enum Motor {
+    Off
+    Velocity { speed: f32, gain: f32, maximum: f32 }
+    Position { target: f32, stiffness: f32, damping: f32, maximum: f32 }
+}
+
+pub fn World.attach_axis(w: World, a: Body, b: Body, joint: AxisJoint) -> Option<Joint> needs { Solver } {
+    let kind = match joint.kind { .Hinge => 0u32, .Slider => 1u32 }
+    let axis = joint.axis
+    let left = joint.left_anchor
+    let right = joint.right_anchor
+    let key = Solver.axis_joint(w.id, a.id, b.id, kind, axis.x, axis.y, axis.z,
+        left.x, left.y, left.z, right.x, right.y, right.z, if joint.contacts { 1u32 } else { 0u32 })
+    if key == 0 { return .None }
+    .Some(Joint { id: key })
+}
+
+pub fn World.set_limits(w: World, joint: Joint, minimum: f32, maximum: f32) -> bool needs { Solver } {
+    Solver.drive(w.id, joint.id, 1, minimum, maximum, 0.0, 0.0) != 0
+}
+
+pub fn World.clear_limits(w: World, joint: Joint) -> bool needs { Solver } {
+    Solver.drive(w.id, joint.id, 0, 0.0, 0.0, 0.0, 0.0) != 0
+}
+
+pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool needs { Solver } {
+    let ok = match motor {
+        .Off => Solver.drive(w.id, joint.id, 2, 0.0, 0.0, 0.0, 0.0)
+        .Velocity { speed, gain, maximum } => Solver.drive(w.id, joint.id, 3, speed, gain, 0.0, maximum)
+        .Position { target, stiffness, damping, maximum } => Solver.drive(w.id, joint.id, 4, target, stiffness, damping, maximum)
+    }
+    ok != 0
+}
+
+/// Hinge angle in radians or signed slider displacement in meters.
+pub fn World.coordinate(w: World, joint: Joint) -> Option<f32> needs { Solver } {
+    let value = Solver.coordinate(w.id, joint.id)
+    if !std.f32.is_finite(value) { return .None }
+    .Some(value)
+}

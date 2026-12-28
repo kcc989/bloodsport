@@ -20,6 +20,16 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.wait_for_function("!document.querySelector('output').textContent.startsWith('Loading')")
             result = page.inner_text("output")
             print(browser.version, result)
+            scrub = page.get_by_role("slider")
+            scrub.fill("44")
+            assert float(page.inner_text("#angle").split()[0]) > 0.60
+            assert float(page.inner_text("#travel").split()[0]) > 1.40
+            scrub.fill("134")
+            assert float(page.inner_text("#angle").split()[0]) < -0.60
+            assert float(page.inner_text("#travel").split()[0]) < -1.40
+            page.get_by_role("button", name="Play").click()
+            page.wait_for_function("document.querySelector('input').value === '179'")
+            assert page.inner_text("button") == "Play"
             browser.close()
             if not result.startswith("PASS") or "10000 paired replay steps" not in result:
                 raise SystemExit(1)

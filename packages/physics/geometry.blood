@@ -44,6 +44,8 @@ priv fn prepare(w: World, shape: Shape) -> Input needs { Solver } {
                 let ok = match parts[i] {
                     .Ball { center, radius } => Solver.geometry(w.id, 3, center.x, center.y, center.z, radius, 0.0, 0.0)
                     .Box { center, half } => Solver.geometry(w.id, 4, center.x, center.y, center.z, half.x, half.y, half.z)
+                    .OrientedBox { center, half, rotation } => Solver.part(w.id, 0, center.x, center.y, center.z, half.x, half.y, half.z, rotation.x, rotation.y, rotation.z, rotation.w)
+                    .Capsule { center, radius, half_segment, rotation } => Solver.part(w.id, 1, center.x, center.y, center.z, radius, half_segment, 0.0, rotation.x, rotation.y, rotation.z, rotation.w)
                 }
                 if ok == 0 { return Input {} }
             }

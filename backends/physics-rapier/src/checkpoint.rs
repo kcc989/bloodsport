@@ -19,6 +19,7 @@ impl World {
         // and the previous call's output buffers are also reconstructed lazily.
         Self {
             gravity: self.gravity,
+            settings: self.settings,
             islands: self.islands.clone(),
             broad: self.broad.clone(),
             narrow: self.narrow.clone(),
