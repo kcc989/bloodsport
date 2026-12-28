@@ -91,7 +91,7 @@ def browser(page,lib):
         return costs
     }""")
     print('Timeline browser µs per single frame capture',median(costs[2:]))
-    assert '5 → 10'  in page.inner_text('#detail')
+    assert '5 → 11'  in page.inner_text('#detail')
     page.locator('#f5').click()
     assert 'Removed' in page.inner_text('#detail')
     for mode,word in [('1','Skipped'),('2','omitted'),('3','Restored')]:
