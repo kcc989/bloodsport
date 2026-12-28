@@ -235,8 +235,14 @@ async function localized(host, api, search, out) {
     const phase = step%4;
     const encoded = fixture([27,27,31,0][phase]);
     const old = key;
+    if(phase===2){
+      let refused=false;
+      try { cache.bake(encoded,1).destroy(); }
+      catch(error){ refused=error.message==="Tile rasterization budget exceeded"; }
+      check(refused && cache.stats().rasterized===0 && search(old,[2,0,28,62,0,28])>2,"budget rollback");
+    }
     let t = performance.now();
-    key = host.replace(old, cache.bake(encoded));
+    key = host.replace(old, cache.bake(encoded,phase===1?0:2));
     localMs += performance.now()-t;
     check(cache.stats().rasterized === [1,0,2,2][phase], "dirty tiles");
     check(search(old, [2,0,28]) === -4, "stale patch");

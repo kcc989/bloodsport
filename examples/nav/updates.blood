@@ -25,8 +25,12 @@ priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys
         let phase = i%4
         box.low.x = if phase == 2 { 31.0 } else { 27.0 }
         box.high.x = box.low.x + 2.0
+        if phase==2 {
+            assert mesh.obstacles_bounded([box],1) is .None
+            assert mesh.tiles()==64 && mesh.route(f,start,goal,mut actual) is .Found(_)
+        }
         let before = std.perf.now_ns()
-        let change = if phase == 3 { mesh.obstacles(clear) } else { mesh.obstacles([box]) }
+        let change = if phase == 3 { mesh.obstacles_bounded(clear,2) } else { mesh.obstacles_bounded([box],if phase==1 {0} else {2}) }
         let .Some(next) = change else { assert false; return }
         local += std.perf.now_ns() - before
         assert mesh.route(f, start, goal, mut actual) is .Closed

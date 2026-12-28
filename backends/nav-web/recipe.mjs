@@ -13,7 +13,7 @@ export function bakeRecipe(bytes) { return bake(bytes, null); }
 export function recipeCache() {
   const state = { prefix: null, tiles: new Map(), rasterized: 0 };
   return Object.freeze({
-    bake(bytes) { return bake(bytes, state); },
+    bake(bytes, budget = 64) { return bake(bytes, state, budget); },
     stats() {
       let bytes = state.prefix?.length ?? 0;
       for (const tile of state.tiles.values()) bytes += tile.data?.length ?? 0;
@@ -27,7 +27,8 @@ export function recipeCache() {
   });
 }
 
-function bake(bytes, state) {
+function bake(bytes, state, budget = 64) {
+  requireValid(Number.isInteger(budget) && budget >= 0 && budget <= 64);
   requireValid(bytes instanceof Uint8Array && bytes.length >= 48);
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = 0;
@@ -118,6 +119,8 @@ function bake(bytes, state) {
       if (data) data.copy(cached.data);
       return { success: true, data, intermediates: { x: tile.x, y: tile.y } };
     }
+    if (rasterized >= budget)
+      return { success:false, error:"Tile rasterization budget exceeded", intermediates:{x:tile.x,y:tile.y} };
     ++rasterized;
     const result = build();
     if (result.success) next.set(key, { mask, data: result.data?.toTypedArray() });

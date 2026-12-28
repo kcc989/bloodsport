@@ -40,7 +40,7 @@ std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
 }
 
 uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
-                 const Blocker* replacement, size_t replacementCount) {
+                 const Blocker* replacement, size_t replacementCount, int budget = 64) {
     if (!bytes || size < header || size > limit) return 0;
     size_t pos = 0;
     auto word = [&]() {
@@ -75,7 +75,7 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
         v = {uint16_t(packed), uint16_t(packed >> 16)};
     }
     return construct(&cfg, xyz.data(), n, indices.data(), ni, links.data(), count,
-                     old ? replacement : boxes.data(), old ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data());
+                     old ? replacement : boxes.data(), old ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data(), budget);
 }
 }
 
@@ -97,7 +97,8 @@ extern "C" uint32_t bs_detour_snapshot(uint64_t key, uint8_t* bytes, size_t capa
     return uint32_t(data.size());
 }
 
-extern "C" uint64_t bs_detour_obstacles(uint64_t key, const Blocker* boxes, size_t count) noexcept try {
+extern "C" uint64_t bs_detour_limited(uint64_t key, const Blocker* boxes, size_t count, uint32_t budget) noexcept try {
+    if (budget > 64) return 0;
     std::vector<uint8_t> data;
     {
         std::lock_guard<std::mutex> lock(gate);
@@ -105,8 +106,12 @@ extern "C" uint64_t bs_detour_obstacles(uint64_t key, const Blocker* boxes, size
         if (!slot || slot->mesh->recipe.empty()) return 0;
         data = slot->mesh->recipe;
     }
-    return rebuild(data.data(), data.size(), key, boxes, count);
+    return rebuild(data.data(), data.size(), key, boxes, count, int(budget));
 } catch (...) { return 0; }
+
+extern "C" uint64_t bs_detour_obstacles(uint64_t key, const Blocker* boxes, size_t count) {
+    return bs_detour_limited(key, boxes, count, 64);
+}
 
 extern "C" uint64_t bs_detour_surfaces(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,

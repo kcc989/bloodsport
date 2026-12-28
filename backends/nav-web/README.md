@@ -308,3 +308,14 @@ duplicate and stale acknowledgements, a blocked recovery and reopening.
 The Chromium 156 queue run completed 12 opposing riders in 17.9 ms with a
 peak of 10 waiting. Timing excludes planning and includes test assertions.
 The browser binding creates temporary arrays and wrappers during movement.
+
+### Tile rasterization limit
+
+`recipeCache().bake(bytes,budget)` accepts an optional integer 0–64,
+default 64. Zero permits cache hits only. Keep the cache across builds.
+If another dirty tile would exceed the budget the generator releases
+the candidate and throws an Error with message
+`Tile rasterization budget exceeded`. Cached tiles and stats remain at
+the last successful bake. Pass a successful candidate to host.replace
+to retire the old generation. The limit covers rasterizations only.
+Cache comparisons, copying and linking still scale with mesh size.

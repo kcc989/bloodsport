@@ -454,3 +454,20 @@ and cancel take constant work. Taking k requests takes O(k) work without
 a full scan. See [Junction](../../examples/lockgate/README.md#four-way-junction)
 for a Linux and browser application that defers creating bodies until
 their route requests are served.
+
+### Bounding dirty tile work
+
+Use `mesh.obstacles_bounded(boxes,budget)` for a complete blocker list
+and a rasterization limit of 0–64 tiles. A zero budget permits only
+cache hits. Before starting a tile beyond the limit, the adapter discards
+the candidate and returns None. This also covers invalid input or build
+failure. No rejected candidate retires the original generation. Success
+returns a new handle and invalidates every previous corridor even when
+all tiles were reused. Read `rasterized()` on that new mesh.
+
+The [browser cache](../../backends/nav-web/README.md) accepts the same
+limit as the second argument to bake. Browser overlap tests are more
+conservative than native voxel masks. Set the limit for your backend.
+This bounds rasterization, excluding work to compare masks, copy clean
+tiles and link the complete mesh. A rejected build can still spend the
+full budget. Repeating it does not accumulate partial progress.
