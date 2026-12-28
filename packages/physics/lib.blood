@@ -56,6 +56,8 @@ pub extern service Solver {
     fn extra_iterations(w: u32, body: u32, write: u32, count: u32) -> u32 = "bsp_extra_iterations"
     fn activation8(w:u32,a:u32,b:u32,c:u32,d:u32,e:u32,f:u32,g:u32,h:u32) -> u32 = "bsp_activation8"
     fn activation(w: u32, body: u32, op: u32) -> u32 = "bsp_activation"
+    fn rope(w:u32,a:u32,b:u32,ax:f32,ay:f32,az:f32,bx:f32,by:f32,bz:f32,contacts:u32,length:f32) -> u32 = "bsp_rope"
+    fn rope_length(w:u32,key:u32,length:f32) -> u32 = "bsp_rope_length"
     fn spring(w:u32,a:u32,b:u32,ax:f32,ay:f32,az:f32,bx:f32,by:f32,bz:f32,contacts:u32,rest:f32,k:f32,d:f32,cap:f32) -> u32 = "bsp_spring"
     fn retune_spring(w:u32,key:u32,rest:f32,k:f32,d:f32,cap:f32) -> u32 = "bsp_retune_spring"
     fn axis_joint(w: u32, a: u32, b: u32, kind: u32, x: f32, y: f32, z: f32, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, contacts: u32) -> u32 = "bsp_axis_joint"

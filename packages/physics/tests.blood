@@ -2169,3 +2169,36 @@ test "radial spring retune validates before wake and survives checkpoint rekey" 
         assert w.close() && copy.close() && save.release()
     }
 }
+
+test "unilateral rope validates edits and preserves anchor order on restoration" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 },position:Vector { y:3.0 } }).get()?
+        let c = w.add(Description { motion:.Kinematic,shape:.Ball { radius:0.1 } }).get()?
+        assert w.attach_rope(a,c,RopeJoint { maximum_length:1.0 }) is .None
+        assert w.attach_rope(b,b,RopeJoint { maximum_length:1.0 }) is .None
+        assert w.attach_rope(a,b,RopeJoint { maximum_length:0.0 }) is .None
+        let j = w.attach_rope(b,a,RopeJoint { maximum_length:2.5,contacts:true,
+            left_anchor:Vector { y:-0.25 },right_anchor:Vector { y:0.5 } }).get()?
+        assert w.rope_info(j).get()?.slack==0.25 && w.spring_info(j) is .None
+        assert !w.set_limits(j,0.0,1.0) && !w.set_motor(j,.Off)
+        assert w.sleep(b) && !w.set_rope_length(j,-1.0) && !w.set_rope_length(j,1000001.0)
+        assert w.activation(b).get()?.asleep && w.rope_info(j).get()?.joint.maximum_length==2.5
+        assert w.set_rope_length(j,2.0) && !w.activation(b).get()?.asleep
+        assert w.rope_info(j).get()?.slack== -0.25
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        let k = copy.restored_joint(j).get()?
+        let info = copy.rope_info(k).get()?
+        assert info.first==copy.restored_body(b).get()? && info.second==copy.restored_body(a).get()?
+        assert info.joint.contacts && info.joint.left_anchor.y== -0.25 && info.joint.right_anchor.y==0.5
+        assert copy.set_rope_length(k,3.0) && w.step(1.0/60.0,1) && copy.step(1.0/60.0,1)
+        assert w.coordinate(j).get()?<2.01 && copy.coordinate(k).get()?==2.25
+        assert w.remove(a) && !w.set_rope_length(j,2.0) && w.rope_info(j) is .None
+        let spring = w.attach_spring(c,b,SpringJoint { spring:Spring {
+            rest_length:1.0,stiffness:1.0,damping:1.0,maximum_force:1.0 } }).get()?
+        assert !w.set_rope_length(spring,2.0) && w.rope_info(spring) is .None
+        assert save.release() && copy.close() && w.close()
+    }
+}

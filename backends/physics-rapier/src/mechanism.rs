@@ -177,6 +177,65 @@ pub extern "C" fn bsp_axis_joint(
     })
 }
 
+fn rope(data: &GenericJoint) -> bool {
+    data.locked_axes.is_empty()
+        && data.coupled_axes == JointAxesMask::LIN_AXES
+        && data.motor_axes.is_empty()
+        && data.limits(JointAxis::LinX).is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_rope(
+    w: u32,
+    a: u32,
+    b: u32,
+    ax: f32,
+    ay: f32,
+    az: f32,
+    bx: f32,
+    by: f32,
+    bz: f32,
+    contacts: u32,
+    length: f32,
+) -> u32 {
+    with(w, |s| {
+        let left = s.ids.get(&a)?.0;
+        let right = s.ids.get(&b)?.0;
+        if a == b
+            || !(s.bodies[left].is_dynamic() || s.bodies[right].is_dynamic())
+            || contacts > 1
+            || !bounded(&[ax, ay, az, bx, by, bz])
+            || !(1e-6..=1e6).contains(&length)
+        {
+            return None;
+        }
+        let mut joint = RopeJoint::new(length);
+        joint
+            .set_local_anchor1(point![ax, ay, az])
+            .set_local_anchor2(point![bx, by, bz])
+            .set_contacts_enabled(contacts != 0);
+        let key = id()?;
+        s.links
+            .insert(key, s.joints.insert(left, right, joint, true));
+        Some(key)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_rope_length(w: u32, key: u32, length: f32) -> u32 {
+    with(w, |s| {
+        let handle = *s.links.get(&key)?;
+        if !(1e-6..=1e6).contains(&length) || !rope(&s.joints.get(handle)?.data) {
+            return None;
+        }
+        let j = s.joints.get_mut(handle)?;
+        j.data.set_limits(JointAxis::LinX, [0., length]);
+        s.bodies[j.body1].wake_up(true);
+        s.bodies[j.body2].wake_up(true);
+        Some(1)
+    })
+}
+
 fn spring(data: &GenericJoint) -> bool {
     data.locked_axes.is_empty()
         && data.coupled_axes == JointAxesMask::LIN_AXES
@@ -328,7 +387,7 @@ pub extern "C" fn bsp_coordinate(w: u32, key: u32) -> f32 {
         if let Some(hinge) = j.data.as_revolute() {
             return Some(Some(hinge.angle(a.rotation(), b.rotation())));
         }
-        if spring(&j.data) {
+        if spring(&j.data) || rope(&j.data) {
             let delta =
                 b.position() * j.data.local_anchor2() - a.position() * j.data.local_anchor1();
             return Some(Some(delta.norm()));
@@ -366,6 +425,8 @@ pub extern "C" fn bsp_joint_info(w: u32, key: u32, field: u32) -> u64 {
             (1, None)
         } else if data.as_spherical().is_some() {
             (2, None)
+        } else if rope(data) {
+            (6, Some(JointAxis::LinX))
         } else if spring(data) {
             (5, Some(JointAxis::LinX))
         } else {
