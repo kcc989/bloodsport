@@ -5,6 +5,12 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/mac/shaders/pathtrace_svgf.metal.inc",
+      "sha256": "9819320cb3e3fce516510a62185a245edc60b1ebfc4808229525999c5fc242bd",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Adapt motion_vectors prior-minus-current projection, predicted depth and confidence convention to packages/gfx/temporal.wgsl. Transit supplies analytic motion for the reference test."
+    },
+    {
       "path": "src/mac/pathtrace_exec_mac.m",
       "sha256": "347d52a9d49d9c80783d3efbe48a5db02fada2c9d8ab3866b4551c3610176e12",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],

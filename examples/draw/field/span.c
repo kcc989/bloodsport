@@ -4,6 +4,7 @@
 #include "capture.h"
 
 static const char scene[]={
+#embed "city.wgsl" suffix(,)
 #embed "span.wgsl"
 },filter[]={
 #embed "edge_aa.wgsl"
