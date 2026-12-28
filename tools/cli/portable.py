@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+import hosts
+
 ROOT = Path(__file__).resolve().parents[2]
 WASM = "wasm32-unknown-unknown"
 HOSTS = ("graphics", "physics")
@@ -37,7 +39,7 @@ def create(folder, template):
         shutil.copy(source / "lib.blood", app)
         manifest = (source / "package.blood").read_text().replace("../../packages/", "../packages/")
         (app / "package.blood").write_text(manifest)
-    shutil.copy(source / "index.html", web)
+    hooks = hosts.install(source, web, physics)
     shutil.copy(ROOT / "backends/gfx-web/triangle.js", web)
     for file in ("LICENSE", "THIRD-PARTY-NOTICES.md", "src/linux/geometry.wgsl.inc"):
         shutil.copy(ROOT / "vendor/bloodshot" / file, web)
@@ -45,7 +47,7 @@ def create(folder, template):
         "geometry.wgsl.inc from Bloodshot src/linux at 9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96\n")
     return (["packages/gfx"] + (["packages/input", "packages/physics"] if physics else []),
             dict(name=template, entry="launch" if physics else "draw", protocol=PROTOCOL,
-                 module="scene" if physics else "draw", solver=physics))
+                 module="scene" if physics else "draw", solver=physics, **hooks))
 
 
 def doctor(config):
@@ -114,13 +116,39 @@ def build(folder, config, out, native=False, tests=False):
         shutil.rmtree(work)
 
 
-def serve(folder, port):
+def server(folder, port, content=None):
+    class Handler(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/content.json" and content:
+                try:
+                    if content.is_symlink() or not content.is_file():
+                        raise ValueError()
+                    with content.open("rb") as file:
+                        data = file.read(65537)
+                    if len(data) > 65536:
+                        raise ValueError()
+                except (ValueError, OSError):
+                    self.send_error(400)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                super().do_GET()
+
+
     if not 0 <= port <= 65535:
         raise ValueError("invalid port")
-    handler = partial(SimpleHTTPRequestHandler, directory=str(folder))
-    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
-        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(folder)))
+
+
+def serve(folder, port, content):
+    with server(folder, port, content) as host:
+        print(f"http://127.0.0.1:{host.server_port}/", flush=True)
         try:
-            server.serve_forever()
+            host.serve_forever()
         except KeyboardInterrupt:
             pass

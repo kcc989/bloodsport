@@ -144,6 +144,11 @@ def prepare(args, tmp):
     if args.command == "doctor":
         return portable.doctor(config)
     web = config["protocol"] == portable.PROTOCOL
+    if args.command == "explore":
+        if not web or "explorer" not in config:
+            raise ValueError("project requires a browser explorer registration")
+        import explorer
+        raise SystemExit(explorer.main(args, folder, config, tmp))
     if args.command == "build":
         dest = args.output.absolute()
         if dest.exists() or dest.is_symlink():
@@ -165,7 +170,7 @@ def prepare(args, tmp):
         if args.command != "run" or args.inputs or args.live or args.record:
             raise ValueError("web host supports check, test, build and interactive run")
         portable.build(folder, config, tmp / "web")
-        return portable.serve(tmp / "web", args.port)
+        return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
     case = getattr(args, "scenario", None)
     if case and (config["protocol"] != adapters.FORMAT or getattr(args, "inputs", None)):
         raise ValueError("scenario requires an observable project and supplies its own inputs")

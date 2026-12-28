@@ -1,0 +1,182 @@
+"""Bounded browser exploration for application-authored WebGPU hosts."""
+import asyncio
+import hashlib
+import json
+import math
+import os
+from threading import Thread
+
+import adapters
+import portable
+import sessions
+
+FORMAT = "bloodsport.browser.1"
+
+
+def validate(config, args):
+    contract = config["explorer"]
+    if (contract["protocol"] != FORMAT or not contract["ranges"]
+            or not all(isinstance(contract[k], str) and contract[k] for k in ("frame", "tick"))):
+        raise ValueError("expected a registered browser contract")
+    for name, bounds in contract["ranges"].items():
+        if (not name or not isinstance(bounds, list) or len(bounds) != 2
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in bounds)
+                or bounds[0] > bounds[1]):
+            raise ValueError("invalid inclusive observation range")
+    if (not 1 <= args.cases <= 16 or not 1 <= args.steps <= 128
+            or not 0 <= args.shrink <= 12 or args.seed is not None and not 0 <= args.seed < 2**64):
+        raise ValueError("expected 1..16 cases, 1..128 steps, u64 seed, 0..12 shrink attempts")
+    if args.on_failure and args.on_failure.exists():
+        raise ValueError("failure output already exists")
+    corpus = json.loads(args.inputs.read_text()) if args.inputs else contract["corpus"]
+    if (not isinstance(corpus, list) or not 1 <= len(corpus) <= 128
+            or len(adapters.canonical(corpus)) > 65536):
+        raise ValueError("expected 1..128 commands up to 64 KiB")
+    for cmd in corpus:
+        if (not isinstance(cmd, dict) or type(cmd.get("steps")) is not int
+                or not 1 <= cmd["steps"] <= 8 or cmd.get("key") not in (None, "Space")
+                or type(cmd.get("click", False)) is not bool
+                or cmd.keys() - {"key", "steps", "move", "click", "content", "input"}):
+            raise ValueError("invalid browser command")
+        if "move" in cmd:
+            x, y = cmd["move"]
+            if type(x) is not int or type(y) is not int or not 0 <= x < 640 or not 0 <= y < 400:
+                raise ValueError("pointer outside 640x400 viewport")
+    return [corpus] if args.inputs else [
+        list(sessions.generate(args.seed, i, args.steps, corpus)) for i in range(args.cases)]
+
+
+def check(contract, row, frame, tick):
+    for name, expected in ((contract["frame"], frame), (contract["tick"], tick)):
+        if type(row.get(name)) is not int or row[name] != expected:
+            return dict(kind="progress", stream=name, expected=expected, actual=row.get(name))
+    for name, (lo, hi) in contract["ranges"].items():
+        v = row.get(name)
+        if type(v) not in (int, float) or not lo <= v <= hi:
+            return dict(kind="range", stream=name, expected=[lo, hi], actual=v)
+
+
+async def trial(browser, url, commands, contract):
+    from playwright.async_api import Error
+    page = await browser.new_page(viewport={"width": 640, "height": 400})
+    rows, errors = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    result = dict(rows=rows, failure=None)
+    async def execute():
+        await page.goto(url + "?controlled=1")
+        await page.wait_for_function("() => !!window.bloodsport", timeout=8000)
+        result["renderer"] = await page.evaluate("window.bloodsport.renderer")
+        tick = 0
+        for i, cmd in enumerate(commands):
+            result["index"] = i
+            if "move" in cmd:
+                await page.mouse.move(*cmd["move"])
+            if cmd.get("click"):
+                await page.locator("canvas").click()
+            if cmd.get("key"):
+                await page.keyboard.press(cmd["key"])
+            row = await page.evaluate("cmd => window.bloodsport.step(cmd)", cmd)
+            if not isinstance(row, dict):
+                raise ValueError("expected an observation map")
+            adapters.canonical(row)
+            rows.append(row)
+            tick += cmd["steps"]
+            result["failure"] = check(contract, row, i+1, tick)
+            if result["failure"]:
+                break
+        if errors:
+            result["failure"] = dict(kind="browser", message=errors[0])
+
+    try:
+        await asyncio.wait_for(execute(), 20)
+    except asyncio.TimeoutError:
+        result["failure"] = dict(kind="timeout")
+    except (Error, ValueError, TypeError) as error:
+        result["failure"] = dict(kind="host", message=(errors or [str(error)])[0])
+    finally:
+        await asyncio.wait_for(page.close(), 5)
+    return result
+
+
+async def verify(browser, url, commands, contract):
+    first = await trial(browser, url, commands, contract)
+    if first["failure"]:
+        return first
+    second = await trial(browser, url, commands, contract)
+    if not second["failure"]:
+        for i, (left, right) in enumerate(zip(first["rows"], second["rows"], strict=True)):
+            if adapters.canonical(left) != adapters.canonical(right):
+                second.update(index=i, failure=dict(kind="divergence", expected=left, actual=right))
+                break
+    return second
+
+
+async def shrink(commands, result, budget, run):
+    # Keep only reductions that reproduce the same failing assertion.
+    failure = result["failure"]
+    if failure["kind"] not in ("progress", "range"):
+        return commands, result, 0
+    attempts = 0
+    size = len(commands) // 2
+    while size and attempts < budget:
+        for i in range(0, len(commands), size):
+            shorter = commands[:i] + commands[i+size:]
+            if not shorter or attempts == budget:
+                break
+            attempts += 1
+            candidate = await run(shorter)
+            other = candidate["failure"]
+            if other and (other["kind"], other.get("stream")) == (failure["kind"], failure["stream"]):
+                commands, result = shorter, candidate
+                break
+        else:
+            size //= 2
+            continue
+        size = min(size, len(commands)//2)
+    return commands, result, attempts
+
+
+async def explore(args, config, batches, site, url):
+    from playwright.async_api import async_playwright
+    contract = config["explorer"]
+    report = dict(project=config["name"], seed=args.seed, contract=contract,
+                  files={str(f.relative_to(site)): hashlib.sha256(f.read_bytes()).hexdigest()
+                         for f in sorted(site.rglob("*")) if f.is_file()}, cases=[])
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
+            args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        report.update(browser=browser.version, mode="SwiftShader requested")
+        for case, commands in enumerate(batches):
+            async def run(inputs):
+                return await verify(browser, url, inputs, contract)
+            result = await run(commands)
+            digest = lambda data: hashlib.sha256(adapters.canonical(data).encode()).hexdigest()
+            report["cases"].append(dict(index=case, steps=len(commands), inputs=digest(commands),
+                                        observations=digest(result["rows"]), renderer=result.get("renderer")))
+            if result["failure"]:
+                reduced, proof, attempts = await shrink(commands, result, args.shrink, run)
+                report.update(failure=result["failure"], index=result.get("index"),
+                              attempts=attempts, reduced_length=len(reduced))
+                if args.on_failure:
+                    args.on_failure.mkdir(parents=True)
+                    for key, value in (("report", report), ("inputs", commands), ("trace", result),
+                                       ("reduced", reduced), ("reduced-trace", proof)):
+                        (args.on_failure / (key + ".json")).write_text(adapters.canonical(value) + "\n")
+                break
+        await browser.close()
+    print(adapters.canonical(report))
+    return int("failure" in report)
+
+
+def main(args, folder, config, tmp):
+    batches = validate(config, args)
+    site = tmp / "web"
+    portable.build(folder, config, site)
+    with portable.server(site, 0) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            return asyncio.run(explore(args, config, batches, site, f"http://127.0.0.1:{server.server_port}/"))
+        finally:
+            server.shutdown()
