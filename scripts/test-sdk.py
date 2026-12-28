@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import hashes, hosts
+from sdk import hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -55,8 +55,19 @@ assert (nav / "packages/nav/detour.cpp").is_file()
 assert (nav / "backends/nav-web/steering.mjs").is_file()
 assert not (nav / "backends/physics-rapier").exists()
 assert set(json.loads((nav / "sdk.lock.json").read_text())["hosts"]) == {"bloodsport.nav"}
+nested = {"root/package.blood": b"", "root/core/x.blood": b"", "root/other/package.blood": b"",
+          "root/other/deep/x.blood": b""}
+assert set(dict(sources(nested, ["root"]))) == {"root/package.blood", "root/core/x.blood"}
+assert set(dict(sources(nested, ["root/other"]))) == {"root/other/package.blood", "root/other/deep/x.blood"}
+# The optional child is deliberately outside the checkout's development registry.
+graph["character"] = dict(path="packages/physics/character", version="0.1.0",
+                          deps=["physics"], caps=[], allow_ffi=False)
+install(extended, "controller", ["character"])
+assert (stage / "controller/packages/physics/character/lib.blood").is_file()
+assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == {"physics"}
 install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
+assert not (scene / "packages/physics/character").exists()
 assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
 assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
 assert not (scene / "packages/audio").exists()
