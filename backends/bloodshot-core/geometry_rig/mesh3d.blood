@@ -1,5 +1,7 @@
 namespace bloodshot
 
+priv const SPAN_COUNT_MASK: u32 = 0x1fff_ffffu32
+
 @derive(Copy)
 pub struct UV3D { pub u: f32, pub v: f32 }
 /// Indexed triangle mesh in local space. Structurally implements `std.Clone`
