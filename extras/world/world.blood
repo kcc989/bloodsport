@@ -49,3 +49,12 @@ test "reuse does not resurrect stale ids" {
     let b = allocate(mut pool)
     assert b.slot == a.slot && alive(pool, b) && !alive(pool, a)
 }
+
+test "the last generation retires instead of wrapping" {
+    let pool = Slots { generations: [std.u64.MAX], free: [] }
+    let old = Id { slot: 0, generation: std.u64.MAX }
+    assert release(mut pool, old)
+    assert !alive(pool, old) && !alive(pool, Id { slot: 0, generation: 0 })
+    let next = allocate(mut pool)
+    assert next.slot == 1 && alive(pool, next)
+}
