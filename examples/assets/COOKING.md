@@ -178,9 +178,14 @@ trusted local build inputs. These checks do not authenticate the producer.
 
 A hit skips GLB parsing and BMAS encoding. The host still stages and builds
 the cooker, reads the GLB, and copies and decodes the cached artifacts.
-When supplied, the optional texture always cooks independently. No cache
-server or automatic directory search is involved.
+The [texture cooker](../../packages/assets/TEXTURES.md) independently
+checks the previous texture against its encoded source, decoder versions,
+canonical dependency manifest and BMAS payload. A hit skips pixel conversion.
+Changing the sampler only rewrites the material binding. Recoloring the
+atlas can reuse the skin, and changing clips can reuse the atlas.
+Each command produces a new output directory. There is no cache server or
+automatic directory search.
 
-Run `python3 examples/assets/check_reuse.py` to compare cold and reused
-outputs and check changes to the source or selection, a corrupt or missing
-clip, and a malformed manifest.
+With Pillow installed, run `python3 examples/assets/check_reuse.py`
+to compare cold and reused outputs. The test changes the GLB, selection,
+atlas color and sampler and exercises corrupt, missing and malformed files.
