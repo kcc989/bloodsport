@@ -1,0 +1,60 @@
+namespace rig_view
+
+/// Bake the example's two independent channels at the same 120 phases as
+/// the clip. The renderer accepts arbitrary weights from the application.
+@export("rig_morph")
+pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices:[u32],
+    mut counts:[u32], mut deltas:[f32], mut curves:[f32]) -> u32 {
+    let (skin,shape) = try { assets.load_morph_skin(data,node.to_u64(),0,.Some(0))? }
+        catch { _ => return 0 }
+    let n = shape.vertices
+    if gfx.morph_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None { return 0 }
+    if shape.targets.len()!=2 || n!=skin.mesh.positions.len() || curves.len<240 || deltas.len<6*n { return 0 }
+    for t in 0..2 {
+        let points=shape.targets[t].positions.view_of()
+        if points.len!=n { return 0 }
+        for i in 0..n {
+            let v=pack(points[i])
+            for j in 0..3 { deltas[(t*n+i)*3+j]=v[j] }
+        }
+    }
+    for i in 0..120 {
+        try { animation.morph_weights(shape,i.to_f32()*0.8/120.0,mut curves[i*2..i*2+2])? }
+            catch { _ => return 0 }
+    }
+    prepare(skin,node,mut bind,mut poses,mut indices,mut counts,true,0.8,false)
+}
+
+@export("rig_morph_batch")
+pub fn morph_batch(bind:[Bind], poses:[Pose], mut vertices:[gfx.LitVertex], mut view:[gfx.LitView],
+    mut joints:[gfx.Joint], tick:u32, count:u32, width:u32, height:u32, x:f32,
+    shadows:u32, gpu:u32, pan:f32, curves:[f32], mut weights:[f32]) -> u32 {
+    if gpu!=1 || curves.len!=240 || weights.len<count.to_u64()*2 || poses.len%120!=0 { return 0 }
+    batch_frame(bind,poses,mut vertices,mut view,mut joints,tick,count,width,height,x,
+        shadows,gpu,pan,curves,mut weights)
+}
+
+/// Single-instance CPU oracle. Separate from real-time submission.
+@export("rig_reference")
+pub fn reference(data:[u8],tick:u32,mut xyz:[f32]) -> u32 {
+    let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    let n=shape.vertices
+    if n>4096 || xyz.len<3*n || skin.joints.len()>64 || skin.nodes.len()>128 || shape.targets.len()!=2 { return 0 }
+    let local=[bloodshot.v3(0.0,0.0,0.0);4096]
+    let world=[bloodshot.Transform3D {};128]
+    let palette=[bloodshot.Transform3D {};64]
+    let out=local
+    let w=[0.0f32;2]
+    let seconds=(tick%120).to_f32()*0.8/120.0
+    try {
+        animation.morph_weights(shape,seconds,mut w)?
+        animation.morph_vectors(shape,.Position,w,skin.mesh.positions.view_of(),mut local)?
+        animation.sample_skin(skin,seconds,mut world,mut palette)?
+        animation.skin_positions(local[0..n],skin.influences.view_of(),palette[0..skin.joints.len()],mut out)?
+    } catch { _ => return 0 }
+    for i in 0..n {
+        let p=pack(out[i])
+        for j in 0..3 { xyz[3*i+j]=p[j] }
+    }
+    n.to_u32()
+}

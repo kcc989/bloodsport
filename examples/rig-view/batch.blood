@@ -6,7 +6,8 @@ namespace rig_view
 pub fn batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32,
     shadows: u32, gpu: u32, pan: f32) -> u32 {
-    batch_frame(bind, poses, mut vertices, mut view, mut joints, tick, count, width, height, x, shadows, gpu, pan)
+    let unused = [0.0f32]
+    batch_frame(bind, poses, mut vertices, mut view, mut joints, tick, count, width, height, x, shadows, gpu, pan, [], mut unused)
 }
 
 /// The authored shell has 257 rings of 40 vertices. Select every fourth

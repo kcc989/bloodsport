@@ -37,6 +37,64 @@
     "offline_tools": "NumPy 2.3.5, Pillow 13.0.0, meshoptimizer 0.2.30a0 (MIT)",
     "benchmark": "evidence/character.json"
   },
+  "morph": {
+    "source": "The character above with two generated XYZ offsets and a signed weight track added by knight.py --morph",
+    "benchmark": "RIG_LOW=1 RIG_MORPH=1 examples/rig-view/native.sh --bench",
+    "scope": "960x540, 512 shadow, native SwiftShader, first 10 skipped, 40 samples, nearest-rank milliseconds [Blood frame preparation, encode and submit, total through blocking completion]. No readback.",
+    "instances": {
+      "1": {
+        "p50": [
+          0.00696,
+          0.165559,
+          53.293167
+        ],
+        "p95": [
+          0.089635,
+          2.13148,
+          88.070865
+        ],
+        "p99": [
+          0.696189,
+          7.166751,
+          166.070123
+        ]
+      },
+      "10": {
+        "p50": [
+          0.013269,
+          0.151328,
+          73.675742
+        ],
+        "p95": [
+          0.097537,
+          2.906296,
+          99.1127
+        ],
+        "p99": [
+          0.960847,
+          3.991801,
+          157.785523
+        ]
+      },
+      "50": {
+        "p50": [
+          0.036856,
+          0.157948,
+          171.323674
+        ],
+        "p95": [
+          0.091778,
+          1.047437,
+          431.320925
+        ],
+        "p99": [
+          0.421464,
+          5.519676,
+          500.85463
+        ]
+      }
+    }
+  },
   "studio": {
     "benchmark": "evidence/studio.json",
     "clock": "wgpu-native timestamp queries on SwiftShader CPU adapter, 1 ns/tick",

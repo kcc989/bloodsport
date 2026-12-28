@@ -108,16 +108,17 @@ priv fn prepare(asset:bloodshot.SkinAsset, node:u32, mut bind:[Bind], mut poses:
 pub fn frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32) -> u32 {
     let scratch = [gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] }]
-    batch_frame(bind, poses, mut vertices, mut view, mut scratch, tick, count, width, height, x, shadows, 0, 0.0)
+    let unused = [0.0f32]
+    batch_frame(bind, poses, mut vertices, mut view, mut scratch, tick, count, width, height, x, shadows, 0, 0.0, [], mut unused)
 }
 
 /// GPU mode writes only compacted palettes and receiver vertices. CPU mode
 /// supplies the identical transforms to animation.skin_positions.
 priv fn batch_frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32,
-    shadows: u32, gpu: u32, pan: f32) -> u32 {
+    shadows: u32, gpu: u32, pan: f32, curves:[f32], mut weights:[f32]) -> u32 {
     let nv = bind.len
-    let shell = nv == 10280 || nv == 1300
+    let shell = curves.len==0 && (nv == 10280 || nv == 1300)
     let frames = if shell { 240u64 } else { 120u64 }
     let nj = poses.len / frames
     let n = count.to_u64()
@@ -167,6 +168,9 @@ priv fn batch_frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], 
             }
         }
         if gpu == 0 && !skin_cpu(bind, palette[0..nj], mut vertices[visible*nv..(visible+1)*nv]) { return 0 }
+        if curves.len != 0 {
+            for j in 0..2 { weights[visible*2+j]=curves[phase*2+j] }
+        }
         visible += 1
     }
     let tail = if gpu == 1 { 0u64 } else { visible*nv }

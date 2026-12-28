@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run from a clean committed revision. SDK archives are packed from HEAD.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+export PATH="$root/.tools/blood:$PATH"
+project=$(mktemp -d)
+trap 'rm -rf "$project"' EXIT
+args=(--package gfx --package assets --package animation)
+python3 scripts/sdk.py "$project/kit.tar.gz" --with-hosts
+python3 scripts/sdk.py "$project/kit.tar.gz" --install "$project/sdk" "${args[@]}" > "$project/installed.json"
+python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
+demo=examples/rig-view
+out=target/rig-view
+mkdir -p "$project/$demo" "$project/$out/web"
+cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,knight.py,native.sh,check_web.py} "$project/$demo/"
+if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
+cd "$project"
+python3 - <<'PY'
+import json
+from pathlib import Path
+packages=json.loads(Path("sdk/sdk.lock.json").read_text())["packages"]
+members=["examples/rig-view"]+["sdk/"+p["path"] for p in packages.values()]
+Path("workspace.blood").write_text('Workspace {toolchain:"0.0.25", members:'+json.dumps(members)+'}')
+PY
+blood check
+blood test
+blood build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/rig.wasm"
+blood build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so"
+# Preserve native.sh's normal source paths within this independent install.
+ln -s sdk/backends backends
+ln -s sdk/vendor vendor
+cp "$demo"/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
+python3 "$demo/knight.py" --morph
+RIG_LOW=1 RIG_MORPH=1 "$demo/native.sh"
+python3 "$demo/check_web.py" --morph --low --compare
+mkdir -p "$root/$out"
+cp -R "$out/morph-gpu-512" "$root/$out/"

@@ -12,6 +12,10 @@ static uint32_t indices[MaxIndices];
 static gfx_Joint joints[MaxInstances*64];
 static uint32_t nv, ni, nj, frames, shadow_size;
 static bool linear=true;
+static bool morph;
+static float offsets[6*Rows], curves[240], weights[2*MaxInstances];
+static unsigned char bytes[1<<20];
+static size_t file_size;
 static bool gpu, shell, knight, studio, coverage;
 static gfx_Lighting lights;
 static unsigned light_flags = 7;
@@ -36,16 +40,18 @@ static size_t read_asset(const char *path,unsigned char *data,size_t capacity) {
 static void load_rig(void) {
   bool cooked=enabled("RIG_COOKED");
   studio = cooked || enabled("RIG_STUDIO");
-  knight = studio || enabled("RIG_KNIGHT");
+  morph = enabled("RIG_MORPH");
+  knight = morph || studio || enabled("RIG_KNIGHT");
   shell = !knight && enabled("RIG_SHELL");
   bool preview = (shell || knight) && enabled("RIG_LOD");
   gpu = !enabled("RIG_CPU");
   CHECK(!studio || gpu);
+  CHECK(!morph || (gpu && !studio && !preview));
   frames = shell ? 240 : 120;
   shadow_size = enabled("RIG_LOW") ? 512 : 1024;
-  snprintf(prefix, sizeof prefix, "%s-%s-%u", cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", morph ? "morph" : cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
            gpu ? "gpu" : "cpu", shadow_size);
-  static unsigned char bytes[1<<20];
+
   uint32_t counts[4];
   if (cooked) {
     static unsigned char manifest[4096],material[4096],clip[1<<20],texture[64+sizeof pixels];
@@ -60,11 +66,14 @@ static void load_rig(void) {
     CHECK(offset && offset+sizeof pixels==tn);
     memcpy(pixels,texture+offset,sizeof pixels);
   } else {
-    size_t size=read_asset(knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
+    size_t size=read_asset(morph ? "web/morph.glb" : knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
                            shell ? "web/shell.glb" : "web/robot.glb",bytes,sizeof bytes);
     if (knight) {
       CHECK(read_asset("web/knight.rgba",pixels,sizeof pixels)==sizeof pixels);
-      CHECK((studio ? rig_smooth : rig_textured)(bytes,size,50,bind_rows,Rows,poses,Samples,
+      file_size=size;
+      if (morph) CHECK(rig_morph(bytes,size,50,bind_rows,Rows,poses,Samples,indices,MaxIndices,
+                                 counts,3,offsets,6*Rows,curves,240));
+      else CHECK((studio ? rig_smooth : rig_textured)(bytes,size,50,bind_rows,Rows,poses,Samples,
                                                 indices,MaxIndices,counts,3,0.8f));
     } else CHECK(rig_load(bytes,size,shell ? 0 : 11,bind_rows,Rows,poses,Samples,
                            indices,MaxIndices,counts,3));
@@ -98,12 +107,14 @@ static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32
     atlas.blend = enabled("RIG_ADD") ? LitAdd : LitOver;
     atlas.overlay = enabled("RIG_OVERLAY");
   }
-  return lit_material_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
-                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0, atlas, limits);
+  return lit_morph_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
+                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0, atlas, limits, offsets, morph ? nv*6 : 0);
 }
 
 static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, uint32_t h,
                     float orbit, bool shadows, float pan) {
+  if (morph) return rig_morph_batch(bind_rows,nv,poses,frames*nj,vertices,4,view,1,joints,
+      MaxInstances*64,tick,n,w,h,orbit,shadows,gpu,pan,curves,240,weights,MaxInstances*2);
   if (!rig_batch(bind_rows, nv, poses, frames*nj, vertices, (gpu ? 0 : n*nv)+4,
       view, 1, joints, MaxInstances*64, tick, n, w, h, orbit, shadows, gpu, pan)) return false;
   if (studio) {
@@ -116,6 +127,13 @@ static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, ui
 static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTextureView output,
                    const gfx_LitView *view) {
   size_t records = gpu ? 4 : view->instances*nv+4;
+  if (morph) {
+    LitDraw draw;
+    return lit_upload_morph(pass,c.queue,&draw,view,sizeof(*view),vertices,64,joints,
+             view->instances*nj*48ull,weights,view->instances*2) &&
+           lit_deform(pass,enc,draw) && lit_draw(pass,enc,draw,true,NULL) &&
+           lit_draw(pass,enc,draw,false,output);
+  }
   return lit_encode(pass, c.queue, enc, output, studio ? (void *)&lights : (void *)view,
       studio ? light_bytes : sizeof(*view), vertices,
       records*sizeof(*vertices), joints, view->instances*nj*sizeof(*joints));

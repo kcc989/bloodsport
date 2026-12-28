@@ -39,7 +39,8 @@ typedef struct {
   WGPUQuerySet timestamps; // borrowed, optional six pass-boundary queries
   WGPUComputePipeline skin;
   WGPUBindGroup caster, surface, deform;
-  WGPUBuffer rows, palette;
+  WGPUBuffer rows, palette, offsets, coefficients;
+  uint32_t targets;
   uint32_t joints;
   WGPUTextureView shadow, depth, atlas;
   size_t initial_bytes, frame_bytes, frame_limit;
@@ -54,6 +55,8 @@ static void lit_close(LitPass *p) {
   if (p->deform) wgpuBindGroupRelease(p->deform);
   if (p->skin) wgpuComputePipelineRelease(p->skin);
   if (p->rows) wgpuBufferRelease(p->rows);
+  if (p->offsets) wgpuBufferRelease(p->offsets);
+  if (p->coefficients) wgpuBufferRelease(p->coefficients);
   if (p->palette) wgpuBufferRelease(p->palette);
   if (p->surface) wgpuBindGroupRelease(p->surface);
   if (p->caster) wgpuBindGroupRelease(p->caster);
@@ -99,13 +102,14 @@ static bool lit_compute(WGPUDevice device, WGPUQueue queue, LitPass *p,
                         WGPUShaderModule module, const void *bind, uint32_t joints) {
   WGPUComputePipelineDescriptor d = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
   d.compute.module = module;
-  d.compute.entryPoint = (WGPUStringView){"skin", WGPU_STRLEN};
+  d.compute.entryPoint = (WGPUStringView){p->targets ? "morph_skin" : "skin", WGPU_STRLEN};
   p->skin = wgpuDeviceCreateComputePipeline(device, &d);
   p->rows = lit_buffer(device, 48ull*p->stride, WGPUBufferUsage_Storage);
   p->palette = lit_buffer(device, 48ull*p->capacity*joints, WGPUBufferUsage_Storage);
   if (!p->skin || !p->rows || !p->palette) return false;
   wgpuQueueWriteBuffer(queue, p->rows, 0, bind, 48ull*p->stride);
   WGPUBindGroupEntry entries[] = { WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                  WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
                                   WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT };
   entries[0].binding = 0;
   entries[0].buffer = p->constants;
@@ -118,7 +122,13 @@ static bool lit_compute(WGPUDevice device, WGPUQueue queue, LitPass *p,
   WGPUBindGroupDescriptor group = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   group.layout = wgpuComputePipelineGetBindGroupLayout(p->skin, 0);
   if (!group.layout) return false;
-  group.entryCount = 4;
+  if (p->targets) {
+    entries[4].binding = 8;
+    entries[4].buffer = p->offsets;
+    entries[5].binding = 9;
+    entries[5].buffer = p->coefficients;
+  }
+  group.entryCount = p->targets ? 6 : 4;
   group.entries = entries;
   p->deform = wgpuDeviceCreateBindGroup(device, &group);
   wgpuBindGroupLayoutRelease(group.layout);
@@ -127,11 +137,11 @@ static bool lit_compute(WGPUDevice device, WGPUQueue queue, LitPass *p,
 
 // indices contains count shared caster indices followed by tail receiver indices.
 // Each receiver index is relative to the end of a single instance.
-static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
+static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
                         uint32_t w, uint32_t h, const uint32_t *indices, uint32_t count,
                         uint32_t tail, uint32_t stride, uint32_t capacity, uint32_t receivers,
                         uint32_t shadow_size, const void *bind, size_t bind_bytes, uint32_t joints,
-                        LitAtlas atlas, LitBudget limits) {
+                        LitAtlas atlas, LitBudget limits, const float *offsets, size_t floats) {
   LitPass p = {0};
   if ((unsigned)atlas.format > LitBGRA8 || (unsigned)atlas.filter > LitLinear ||
       (unsigned)atlas.address > LitRepeat || (unsigned)atlas.cull > LitFront ||
@@ -164,7 +174,18 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
     if (indices[i] < stride || indices[i] >= stride+receivers) return p;
   if (!atlas.rgba || !atlas.width || !atlas.height || atlas.width > 8192 || atlas.height > 8192 ||
       atlas.bytes != 4ull*atlas.width*atlas.height) return p;
-  size_t initial = 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
+  if (floats) {
+    WGPULimits l = WGPU_LIMITS_INIT;
+    if (!offsets || !joints || atlas.smooth || floats > 3ull*4194304 ||
+        floats % (3ull*stride) || floats/(3ull*stride) > 256 ||
+        wgpuDeviceGetLimits(device,&l)!=WGPUStatus_Success ||
+        l.maxStorageBuffersPerShaderStage<5 || l.maxBindingsPerBindGroup<10 ||
+        floats*4>l.maxStorageBufferBindingSize ||
+        capacity*(floats/(3ull*stride))*4>(128ull<<20) ||
+        capacity*(floats/(3ull*stride))*4>l.maxStorageBufferBindingSize) return p;
+    for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
+  }
+  size_t initial = 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
   if (initial > limits.initial) return p;
   static const char code[] = {
 #embed "lit.wgsl"
@@ -228,9 +249,20 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
   p.stride = stride;
   p.capacity = capacity;
   p.joints = joints;
+  p.targets = floats/(3ull*stride);
+  if (p.targets) {
+    p.offsets = lit_buffer(device, floats*4, WGPUBufferUsage_Storage);
+    p.coefficients = lit_buffer(device, 4ull*capacity*p.targets, WGPUBufferUsage_Storage);
+    if (!p.offsets || !p.coefficients) {
+      wgpuShaderModuleRelease(module);
+      lit_close(&p);
+      return p;
+    }
+    wgpuQueueWriteBuffer(queue,p.offsets,0,offsets,floats*4);
+  }
   p.shadow = lit_depth(device, shadow_size, shadow_size, true);
   p.depth = lit_depth(device, w, h, false);
-  p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage);
+  p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
   p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
   p.indices = lit_buffer(device, 4ull*(count+tail), WGPUBufferUsage_Index);
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -285,6 +317,15 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
   return p;
 }
 
+static inline LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
+                        uint32_t w, uint32_t h, const uint32_t *indices, uint32_t count,
+                        uint32_t tail, uint32_t stride, uint32_t capacity, uint32_t receivers,
+                        uint32_t shadow_size, const void *bind, size_t bind_bytes, uint32_t joints,
+                        LitAtlas atlas, LitBudget limits) {
+  return lit_morph_open(device,queue,format,w,h,indices,count,tail,stride,capacity,receivers,
+                        shadow_size,bind,bind_bytes,joints,atlas,limits,NULL,0);
+}
+
 static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
                         uint32_t w, uint32_t h, const uint32_t *indices, uint32_t count,
                         uint32_t tail, uint32_t stride, uint32_t capacity, uint32_t receivers,
@@ -299,9 +340,9 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
 // submit before overwriting the slot. The caller owns ordering between stages.
 typedef struct { uint32_t instances, strips; bool shadows; } LitDraw;
 
-static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
+static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
-                       const void *palette, size_t palette_bytes) {
+                       const void *palette, size_t palette_bytes, const float *weights, size_t floats) {
   if (!p->surface || !draw || !constants || bytes < 112 || !vertices) return false;
   float mode;
   memcpy(&mode, (const unsigned char *)constants+92, 4);
@@ -317,15 +358,24 @@ static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *c
   if (layout[0] != p->stride || n > p->capacity || layout[3] != p->joints ||
       vertex_bytes != 16ull*((p->skin ? 0 : p->stride*n) + p->receivers) ||
       (p->skin && (!palette || palette_bytes != 48ull*n*p->joints))) return false;
-  size_t cost = bytes + vertex_bytes + (p->skin ? palette_bytes : 0);
+  if (floats != (size_t)n*p->targets || (floats && !weights)) return false;
+  for (size_t i=0;i<floats;i++) if (!isfinite(weights[i])) return false;
+  size_t cost = floats*4 + bytes + vertex_bytes + (p->skin ? palette_bytes : 0);
   if (cost > p->frame_limit) return false;
   *draw = (LitDraw){n, strips, layout[2] != 0};
   p->frame_bytes = cost;
   wgpuQueueWriteBuffer(queue, p->constants, 0, constants, bytes);
   if (vertex_bytes) wgpuQueueWriteBuffer(queue, p->vertices,
       p->skin ? 16ull*n*p->stride : 0, vertices, vertex_bytes);
+  if (floats) wgpuQueueWriteBuffer(queue,p->coefficients,0,weights,floats*4);
   if (n && p->skin) wgpuQueueWriteBuffer(queue, p->palette, 0, palette, palette_bytes);
   return true;
+}
+
+static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
+                       const void *vertices, size_t vertex_bytes,
+                       const void *palette, size_t palette_bytes) {
+  return lit_upload_morph(p,queue,draw,constants,bytes,vertices,vertex_bytes,palette,palette_bytes,NULL,0);
 }
 
 static bool lit_deform(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw) {
