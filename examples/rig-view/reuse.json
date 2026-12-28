@@ -109,6 +109,12 @@
     "benchmark": "evidence/compact.json",
     "scope": "SwiftShader only. Compare full and compacted draws under the same camera and animation phases. See COMPACT.md."
   },
+  "moving": {
+    "source": "CC0 KayKit Knight above and the position morph fixture. Uses the existing lit compute and projection shader.",
+    "method": "Group identical local poses by exact animation phase and apply instance translations in both vertex passes.",
+    "benchmark": "evidence/moving.json",
+    "scope": "SwiftShader software Vulkan. Compare changing local palettes and the original world-space path. See MOVING.md."
+  },
   "dense": {
     "source": "CC0 KayKit Knight above, with the position morph fixture and the same shared lit shader.",
     "method": "Compare full submission and camera-only redraw against the same poses and caster lists on both hosts.",
