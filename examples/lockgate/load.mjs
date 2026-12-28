@@ -24,6 +24,10 @@ export async function createProducer(){
         throw Error("Invalid isolated playback");
       if(batch.stallMs!==undefined && (!Number.isInteger(batch.stallMs)||batch.stallMs<0||batch.stallMs>200))
         throw RangeError("Invalid producer stress interval");
+      if(batch.floor!==undefined && (!Number.isInteger(batch.floor)||batch.floor<2||batch.floor>8))
+        throw RangeError("Invalid queue floor");
+      if(batch.catchUp!==undefined && (!Number.isInteger(batch.catchUp)||batch.catchUp<0||batch.catchUp>8))
+        throw RangeError("Invalid catch-up allowance");
       busy=true;
       try{return await play(false,batch,shared)}
       finally{busy=false}
@@ -88,7 +92,8 @@ async function play(guarded,batch,shared){
   const size=batch?.topology?42:18;
   const budget=shared?.budget??alloc(2),stats=shared?.stats??alloc(size);
   const state=()=>new Uint32Array(api.memory.buffer,budget,2);
-  state().set([3840,0]);
+  const floor=shared?(batch.floor??4):4;
+  state().set([floor*960,0]);
   const result=()=>new Float32Array(api.memory.buffer,stats,size);
   const config=options?alloc(options.length):0, output=options?alloc(1000):0;
   const traceView=()=>new Uint32Array(api.memory.buffer,output,1000);
@@ -117,7 +122,7 @@ async function play(guarded,batch,shared){
       timeout=setTimeout(()=>reject(Error("Monitor timeout")),15000);
     });
     sink.connect(context.destination);
-    stream=await openStream(context,7680,sink);
+    stream=await openStream(context,7680,sink,batch?.trace?150:0);
     const block=i=>pcm.subarray(i*1920,(i+1)*1920);
     check(stream.push(block(1)) && await stream.reset() && stream.stats().discarded===960);
     check(stream.health().lastDiscardAt===0 && stream.health().lastDiscardFrames===960);
@@ -150,22 +155,33 @@ async function play(guarded,batch,shared){
         const pending=stream.stats().pending;
         peak=Math.max(peak,pending);
         sum+=pending;
-        if(++i===4 && !stream.start(context.currentTime+.02))return false;
+        if(++i===floor && !stream.start(context.currentTime+.02))return false;
       }
       return true;
     };
     const stalls=[];
+    let catchUpBlocks=0;
     const started=performance.now();
     while(i<150){
       check(await stream.waitForRoom(state()[0],960,3000));
       const [pending,consumed,missing]=observe();
-      const room=api.lockgate_queue(4,8,pending,consumed,missing,budget,2);
+      const room=api.lockgate_queue(floor,8,pending,consumed,missing,budget,2);
       check(room>=0);
       if(!room)continue;
       const busy=batch?i===16:i===16+jobs.length*30;
       const stall=shared && batch.stallMs && i>0 && i<=120 && i%24===0;
       const extra=(busy && guarded || stall && batch.advance)?api.lockgate_cover(pending+960):0;
-      check(extra>=0 && submit(1+extra));
+      check(extra>=0);
+      let blocks=1+extra;
+      if(shared && batch.catchUp && !extra){
+        // Keep dispatch and the deliberate burst boundaries reproducible.
+        const limit=i<16?16:(batch.stallMs && i<120?24*(1+Math.floor(i/24)):150);
+        const advised=stream.refill(state()[0],960,batch.catchUp*960);
+        check(Number.isInteger(advised));
+        blocks=Math.max(1,Math.min(advised,limit-i));
+        catchUpBlocks+=Math.max(0,blocks-room);
+      }
+      check(submit(blocks));
       if(stall){
         // Exercise the producer with real main-thread solver and render
         // work. The isolated job owns a different mesh and result buffer.
@@ -227,6 +243,18 @@ async function play(guarded,batch,shared){
       !s.pending && h.gaps===h.resumed && peak<=7680);
     const detail=batch?{checks,longest,summary:[...result()],totalMs:performance.now()-started}:{};
     if(worker)Object.assign(detail,profile);
+    if(batch?.trace){
+      const snapshot=await stream.timeline();
+      check(snapshot && !snapshot.omitted && snapshot.blocks.length===150);
+      let due=observed.began;
+      for(const [j,b] of snapshot.blocks.entries()){
+        check(b.sourceFrame===j*960 && b.frames===960 && b.firstFrame>=b.arrivalFrame);
+        check(b.firstFrame-due===observed.gapFrames[j]);
+        due=b.firstFrame+b.frames;
+      }
+      detail.timeline=snapshot.blocks;
+      detail.catchUpBlocks=catchUpBlocks;
+    }
     if(stalls.length){
       check(stalls.length===5 && observed.gapFrames.reduce((a,b)=>a+b,0)===s.underruns);
       for(const stall of stalls)stall.silence=observed.gapFrames[stall.block];

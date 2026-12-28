@@ -93,7 +93,9 @@ export async function selectDevice(context, sink) {
 }
 
 const modules = new WeakMap();
-export async function openStream(context, capacity, destination = context.destination) {
+export async function openStream(context, capacity, destination = context.destination, traceBlocks = 0) {
+  if (!Number.isInteger(traceBlocks) || traceBlocks < 0 || traceBlocks > 4096)
+    throw new RangeError("Trace capacity must be 0–4096 blocks");
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576)
     throw new RangeError("Capacity must be 1–1048576 frames");
   if (!capabilities(context).streaming) throw new Error("AudioWorklet unavailable");
@@ -109,9 +111,12 @@ export async function openStream(context, capacity, destination = context.destin
   if (context.state === "closed") throw new Error("Audio context closed");
   const node = new AudioWorkletNode(context, "bloodsport-stereo-queue", {
     numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { capacity },
+    processorOptions: { capacity, traceBlocks },
   });
   const waiting = [];
+  const stamps = traceBlocks ? new Float64Array(traceBlocks * 7) : null;
+  const frame = () => Math.round(context.currentTime * context.sampleRate);
+  let submitted = 0, snapshot = null, ackEnd = -1, ackReceived = -1, ackPending = 0;
   let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
   let gaps=0, resumed=0, cancelled=0, openGap=0, longest=0, peak=0;
   let emptyQuanta=0, partialQuanta=0, firstGapAt=null, lastGapAt=null;
@@ -140,12 +145,30 @@ export async function openStream(context, capacity, destination = context.destin
     node.port.close();
     node.disconnect();
     pending = 0;
+    snapshot?.(null);
+    snapshot = null;
     resetting?.(false);
     resetting = null;
     for (const resolve of waiting.splice(0)) resolve(false);
     return true;
   }
   node.port.onmessage = ({ data }) => {
+    if (data.timeline && snapshot) {
+      const blocks = [];
+      for (let i = 0; i < Math.min(data.accepted, traceBlocks); ++i) {
+        const at = 7 * i;
+        blocks.push({
+          frames: stamps[at], wallMs: stamps[at+1], enqueueFrame: stamps[at+2],
+          postedFrame: stamps[at+3], pendingBefore: stamps[at+4],
+          ackEnd: stamps[at+5], ackReceived: stamps[at+6],
+          sourceFrame: data.timeline[3*i]-data.base, arrivalFrame: data.timeline[3*i+1],
+          firstFrame: data.timeline[3*i+2],
+        });
+      }
+      snapshot({blocks, omitted:data.accepted-blocks.length});
+      snapshot = null;
+      return;
+    }
     if (data === "sync") {
       waiting.shift()?.(true);
       return;
@@ -158,6 +181,9 @@ export async function openStream(context, capacity, destination = context.destin
         lastDiscardFrames = pending;
       }
       discarded += pending;
+      submitted = 0;
+      ackEnd = ackReceived = -1;
+      ackPending = 0;
       pending = 0;
       final = false;
       state = "ready";
@@ -168,6 +194,11 @@ export async function openStream(context, capacity, destination = context.destin
     const [frames, missed] = data;
     [,,gaps,resumed,cancelled,openGap,longest,emptyQuanta,partialQuanta,firstGapAt,lastGapAt] = data;
     pending -= frames;
+    if (frames) {
+      ackEnd = data[11];
+      ackPending = pending;
+      if (stamps) ackReceived = frame();
+    }
     consumed += frames;
     underruns += missed;
     if (wake && pending <= wake.limit) settle(true);
@@ -177,6 +208,13 @@ export async function openStream(context, capacity, destination = context.destin
   try { node.connect(destination); }
   catch (error) { finish("failed"); throw error; }
   return Object.freeze({
+    timeline() {
+      if (!stamps || snapshot || !usable()) return Promise.resolve(null);
+      return new Promise(resolve => {
+        snapshot = resolve;
+        node.port.postMessage("timeline");
+      });
+    },
     reset() {
       if (!usable()) return Promise.resolve(false);
       state = "resetting";
@@ -193,10 +231,18 @@ export async function openStream(context, capacity, destination = context.destin
         node.port.postMessage("sync");
       });
     },
-    refill(target, block) {
+    refill(target, block, maxExtraFrames = 0) {
       if (!Number.isSafeInteger(target) || !Number.isSafeInteger(block) ||
-          block < 1 || block > target || target > capacity) return "invalid";
+          block < 1 || block > target || target > capacity ||
+          !Number.isSafeInteger(maxExtraFrames) || maxExtraFrames < 0 || maxExtraFrames > capacity)
+        return "invalid";
       if (!usable()) return state;
+      // A delayed consumption report can include frames already played.
+      // Age is a hint only. Never release reservations or exceed capacity.
+      if (maxExtraFrames && ackEnd >= 0 && ackPending) {
+        const age = Math.max(0, frame() - ackEnd);
+        target = Math.min(capacity, target + Math.min(maxExtraFrames, age, ackPending));
+      }
       return Math.max(0, Math.floor((target - pending) / block));
     },
     health() {
@@ -227,7 +273,20 @@ export async function openStream(context, capacity, destination = context.destin
           samples.length % 2 || samples.length / 2 > capacity - pending) return false;
       const copy = new Float32Array(samples);
       for (const value of copy) if (!(Math.abs(value) <= 1)) return false;
+      const at = 7 * submitted;
+      if (stamps && submitted < traceBlocks) {
+        stamps[at] = samples.length / 2;
+        stamps[at+1] = performance.now();
+        stamps[at+2] = frame();
+        stamps[at+4] = pending;
+        stamps[at+5] = ackEnd;
+        stamps[at+6] = ackReceived;
+      }
       node.port.postMessage(last ? {last: copy} : copy, [copy.buffer]);
+      if (stamps && submitted < traceBlocks) {
+        stamps[at+3] = frame();
+        ++submitted;
+      }
       final = last;
       pending += samples.length / 2;
       peak = Math.max(peak, pending);

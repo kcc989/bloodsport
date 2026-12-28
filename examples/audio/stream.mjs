@@ -55,7 +55,12 @@ export async function testStream() {
   const ctx = new OfflineAudioContext(2, 4096, 48000);
   check(capabilities(ctx).streaming, "AudioWorklet missing");
   check(await selectDevice(ctx, "") === "unsupported", "offline selection");
-  const stream = await openStream(ctx, 1024);
+  for(const cap of [-1, 1.5, 4097]){
+    let rejected=false;
+    try{await openStream(ctx,1024,ctx.destination,cap)}catch(e){rejected=e instanceof RangeError}
+    check(rejected,"invalid trace bound");
+  }
+  const stream = await openStream(ctx, 1024, ctx.destination, 2);
   const block = new Float32Array(1024);
   block[0] = 0.75;
   block[1] = -0.25;
@@ -65,6 +70,10 @@ export async function testStream() {
   check(stream.push(block) && !stream.push(block), "backpressure");
   check(stream.start(33 / 48000) && !stream.start(0), "one start");
   check(await stream.sync(), "first sync");
+  const reading=stream.timeline();
+  check(await stream.timeline()===null,"overlapping snapshots");
+  const queued=await reading;
+  check(queued.blocks.length===2 && queued.blocks.every(b=>b.firstFrame===-1),"unplayed timing");
   const suspend = ctx.suspend(2048 / 48000);
   const begin = performance.now();
   const render = ctx.startRendering();
@@ -77,6 +86,9 @@ export async function testStream() {
   check(gap.firstGapAt===1024 && gap.lastGapAt===1024 && gap.emptyQuanta===7 &&
     gap.partialQuanta===1, "partial quantum and seven whole misses");
   check(stream.push(block) && stream.push(block), "reserve stale frames");
+  const trace=await stream.timeline();
+  check(trace.omitted===2 && trace.blocks.length===2 && trace.blocks[0].firstFrame===33 &&
+    trace.blocks[1].firstFrame===545 && trace.blocks[1].sourceFrame===512,"timing overflow and offset");
   const reset = stream.reset();
   check(stream.stats().state === "resetting" && !stream.push(block) && !stream.start(0), "reset fence");
   check(stream.refill(512,512)==="resetting" && !await stream.reset(), "no overlapping reset");
@@ -84,10 +96,15 @@ export async function testStream() {
   check(stream.health().lastDiscardAt===1024 && stream.health().lastDiscardFrames===1024, "discard interval");
   check(stream.health().cancelled===1 && stream.health().resumed===0, "reset during starvation");
   check(stream.stats().consumed===1024 && stream.stats().underruns===991,"preserved counters");
+  const cleared=await stream.timeline();
+  check(!cleared.blocks.length && !cleared.omitted,"reset timing epoch");
   check(stream.start(2048/48000),"restart");
   block[0] = 0.125;
   check(stream.push(block), "refill");
   check(await stream.sync(), "refill sync");
+  const restarted=await stream.timeline();
+  check(restarted.blocks.length===1 && restarted.blocks[0].sourceFrame===0 &&
+    restarted.blocks[0].ackEnd===-1 && restarted.blocks[0].firstFrame===-1,"restart timestamps");
   await ctx.resume();
   const buffer = await render;
   const elapsed = performance.now() - begin;
@@ -116,9 +133,10 @@ export async function testStream() {
     const count = changes.length;
     live.dispatchEvent(new Event("sinkchange"));
     check(count === changes.length, "unsubscribe");
-    const retiring = await openStream(live,128);
+    const retiring = await openStream(live,128,live.destination,1);
+    const readPending = retiring.timeline();
     const resetPending = retiring.reset();
-    check(retiring.close() && !await resetPending && !await retiring.reset(), "close during reset");
+    check(retiring.close() && await readPending===null && !await resetPending && !await retiring.reset(), "close during reset");
     await live.close();
     check(await selectDevice(live, "") === "closed", "closed selection");
     return { elapsed, first, selection, overlapMeanUs, spatialMaxError, realtime };
@@ -131,6 +149,7 @@ export async function testStream() {
 // frames independently of the offline sample-by-sample assertion above.
 async function pump(live) {
   const queue = await openStream(live, 2048);
+  check(await queue.timeline()===null,"timing disabled");
   try {
     const pcm = new Float32Array(1024);
     check(queue.refill(2048, 0) === "invalid" && queue.refill(2049, 1) === "invalid", "limits");

@@ -152,3 +152,47 @@ assert(end.heapUsed - baseline.heapUsed < 4*1024*1024);
 assert(end.arrayBuffers - baseline.arrayBuffers < 1024*1024);
 console.log({ frames: currentFrame, delivered, missing, rejected, ms: performance.now()-start,
               baseline, end, peakKiB: resourceUsage().maxRSS });
+
+// Hold acknowledgments after the first 512 frames. The producer then
+// wakes at frame 2048 and gets no more CPU for the next 1024 frames.
+async function delayed(maxExtra) {
+  currentFrame=0;
+  ctx.currentTime=0;
+  const stream=await openStream(ctx,3072);
+  for(let i=0;i<4;i++)assert(stream.push(samples));
+  assert(stream.start(0));
+  const pump=count=>{
+    for(let i=0;i<count;i++){
+      assert(node.processor.process([],outputs));
+      currentFrame+=128;
+      ctx.currentTime=currentFrame/48000;
+    }
+  };
+  pump(4);
+  const held=[],send=node.processor.port.postMessage;
+  node.processor.port.postMessage=data=>held.push(data);
+  pump(12);
+  assert.equal(stream.stats().pending,1536);
+  assert.equal(stream.refill(2048,512,-1),"invalid");
+  assert.equal(stream.refill(2048,512,3073),"invalid");
+  assert.equal(stream.refill(2048,512),1);
+  assert.equal(stream.refill(2048,512,512),2);
+  assert.equal(stream.refill(2048,512,3072),3);
+  const blocks=stream.refill(2048,512,maxExtra);
+  for(let i=0;i<blocks;i++)assert(stream.push(samples));
+  assert.equal(stream.refill(2048,512,maxExtra),0);
+  pump(8);
+  node.processor.port.postMessage=send;
+  held.forEach(send);
+  assert(await stream.sync());
+  const result=stream.stats();
+  assert.equal(result.consumed+result.pending,2048+blocks*512);
+  assert(stream.health().peakQueuedMs<=3072*1000/48000);
+  assert(await stream.reset());
+  assert.equal(stream.refill(2048,512,1024),4);
+  stream.close();
+  return result.underruns;
+}
+assert.equal(await delayed(0),512);
+assert.equal(await delayed(1024),0);
+console.log("Delayed acknowledgments: 512 silent frames at target, 0 with 1024 frames of headroom");
