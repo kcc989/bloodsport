@@ -12,8 +12,8 @@ static uint32_t indices[MaxIndices];
 static gfx_Joint joints[MaxInstances*64];
 static uint32_t nv, ni, nj, frames, shadow_size;
 static bool linear=true;
-static bool morph;
-static float offsets[6*Rows], curves[240], weights[2*MaxInstances];
+static bool morph, directions;
+static float offsets[25*Rows], curves[240], weights[2*MaxInstances];
 static unsigned char bytes[1<<20];
 static size_t file_size;
 static bool gpu, shell, knight, studio, coverage;
@@ -40,7 +40,8 @@ static size_t read_asset(const char *path,unsigned char *data,size_t capacity) {
 static void load_rig(void) {
   bool cooked=enabled("RIG_COOKED");
   studio = cooked || enabled("RIG_STUDIO");
-  morph = enabled("RIG_MORPH");
+  directions = enabled("RIG_FRAMES");
+  morph = directions || enabled("RIG_MORPH");
   knight = morph || studio || enabled("RIG_KNIGHT");
   shell = !knight && enabled("RIG_SHELL");
   bool preview = (shell || knight) && enabled("RIG_LOD");
@@ -49,7 +50,7 @@ static void load_rig(void) {
   CHECK(!morph || (gpu && !studio && !preview));
   frames = shell ? 240 : 120;
   shadow_size = enabled("RIG_LOW") ? 512 : 1024;
-  snprintf(prefix, sizeof prefix, "%s-%s-%u", morph ? "morph" : cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", directions ? "frames" : morph ? "morph" : cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
            gpu ? "gpu" : "cpu", shadow_size);
 
   uint32_t counts[4];
@@ -66,13 +67,13 @@ static void load_rig(void) {
     CHECK(offset && offset+sizeof pixels==tn);
     memcpy(pixels,texture+offset,sizeof pixels);
   } else {
-    size_t size=read_asset(morph ? "web/morph.glb" : knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
+    size_t size=read_asset(directions ? "web/frames.glb" : morph ? "web/morph.glb" : knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
                            shell ? "web/shell.glb" : "web/robot.glb",bytes,sizeof bytes);
     if (knight) {
       CHECK(read_asset("web/knight.rgba",pixels,sizeof pixels)==sizeof pixels);
       file_size=size;
       if (morph) CHECK(rig_morph(bytes,size,50,bind_rows,Rows,poses,Samples,indices,MaxIndices,
-                                 counts,3,offsets,6*Rows,curves,240));
+                                 counts,3,offsets,directions ? 25*Rows : 6*Rows,curves,240));
       else CHECK((studio ? rig_smooth : rig_textured)(bytes,size,50,bind_rows,Rows,poses,Samples,
                                                 indices,MaxIndices,counts,3,0.8f));
     } else CHECK(rig_load(bytes,size,shell ? 0 : 11,bind_rows,Rows,poses,Samples,
@@ -95,6 +96,7 @@ static void load_rig(void) {
 static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32_t h) {
   unsigned white = UINT32_MAX;
   LitAtlas atlas = knight ? (LitAtlas){pixels,1024,1024,sizeof pixels} : (LitAtlas){&white,1,1,4};
+  atlas.frames = directions;
   atlas.coverage = coverage;
   if (studio) {
     atlas.smooth = true;
@@ -108,13 +110,17 @@ static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32
     atlas.overlay = enabled("RIG_OVERLAY");
   }
   return lit_morph_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
-                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0, atlas, limits, offsets, morph ? nv*6 : 0);
+                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0, atlas, limits, offsets, directions ? nv*25 : morph ? nv*6 : 0);
 }
 
 static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, uint32_t h,
                     float orbit, bool shadows, float pan) {
-  if (morph) return rig_morph_batch(bind_rows,nv,poses,frames*nj,vertices,4,view,1,joints,
-      MaxInstances*64,tick,n,w,h,orbit,shadows,gpu,pan,curves,240,weights,MaxInstances*2);
+  if (morph) {
+    if (!rig_morph_batch(bind_rows,nv,poses,frames*nj,vertices,4,view,1,joints,
+      MaxInstances*64,tick,n,w,h,orbit,shadows,gpu,pan,curves,240,weights,MaxInstances*2)) return false;
+    if (directions) view->focus[3]=2;
+    return true;
+  }
   if (!rig_batch(bind_rows, nv, poses, frames*nj, vertices, (gpu ? 0 : n*nv)+4,
       view, 1, joints, MaxInstances*64, tick, n, w, h, orbit, shadows, gpu, pan)) return false;
   if (studio) {

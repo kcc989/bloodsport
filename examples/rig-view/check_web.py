@@ -19,6 +19,8 @@ if "--knight" in sys.argv:
     mesh = "knight-low" if "--lod" in sys.argv else "knight"
 if "--morph" in sys.argv:
     mesh = "morph"
+if "--frames" in sys.argv:
+    mesh = "frames"
 if "--studio" in sys.argv:
     mesh = "studio"
 if "--cooked" in sys.argv:
@@ -76,12 +78,24 @@ with sync_playwright() as playwright:
         page.mouse.move(x, 300)
         page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
-        if mesh=="morph" and "--compare" in sys.argv and name!="flat":
+        if mesh in ("morph","frames") and "--compare" in sys.argv and name!="flat":
             import numpy as np
             with page.expect_download() as event:
                 page.keyboard.press("v")
-            xyz=np.fromfile(event.value.path(),"<f4").reshape(-1,4)[:,:3]
-            expected=np.fromfile(out/f"reference-{x//8}.bin","<f4").reshape(-1,3)
+            raw=np.fromfile(event.value.path(),"<f4")
+            ref=np.fromfile(out/f"reference-{x//8}.bin","<f4")
+            n=3716
+            xyz=raw[:n*4].reshape(-1,4)[:,:3]
+            expected=ref[:n*3].reshape(-1,3)
+            if mesh=="frames":
+                frame=raw[4*n:].reshape(n,8)
+                cpu=ref[3*n:].reshape(n,7)
+                normal,tangent=frame[:,:3],frame[:,4:7]
+                peaks=[np.abs(normal-cpu[:,:3]).max(),np.abs(tangent-cpu[:,3:6]).max()]
+                assert all(v<1e-5 for v in peaks)
+                assert np.array_equal(frame[:,7],cpu[:,6]) and set(frame[:,7])=={-1,1}
+                assert np.abs(np.sum(normal*tangent,axis=1)).max()<1e-5
+                print("normal and tangent errors",peaks)
             peak=np.abs(xyz-expected).max()
             assert xyz.shape==(3716,3) and peak<1e-5,peak
             print("WebGPU vs Blood CPU",name,peak)
@@ -147,15 +161,15 @@ with sync_playwright() as playwright:
             page.reload()
             page.get_by_text("Invalid cooked rig or texture",exact=True).wait_for()
             page.unroute(pattern)
-    if mesh=="morph":
+    if mesh in ("morph","frames"):
         page.evaluate("""async()=>{
           const {litTarget}=await import("./lit.js");
           const adapter=await navigator.gpu.requestAdapter(), device=await adapter.requestDevice();
           const code=await (await fetch("./lit.wgsl")).text(), canvas=document.createElement("canvas");
           const bind=new Uint8Array(144);
           for (let i=0;i<3;i++) new DataView(bind.buffer).setFloat32(i*48+28,1,true);
-          const open=(morph,initialLimit=196)=>litTarget(canvas,device,code,
-            new Uint32Array([0,1,2]),3,1,3,0,{bind,joints:1,morph,initialLimit,frameLimit:164});
+          const open=(morph,initialLimit=196,frames=false)=>litTarget(canvas,device,code,
+            new Uint32Array([0,1,2]),3,1,3,0,{bind,joints:1,morph,frames,initialLimit,frameLimit:164});
           const reject=async fn=>{
             try { await fn(); } catch(error) { if (error instanceof RangeError) return; throw error; }
             throw Error("Expected device preflight rejection");
@@ -178,7 +192,28 @@ with sync_playwright() as playwright:
           const first=await before, second=await target.readVertices(48);
           if (new DataView(first.buffer).getFloat32(0,true)!==-0.5 ||
               new DataView(second.buffer).getFloat32(0,true)!==1.25) throw Error("Snapshot ordering");
+          await reject(()=>target.readVertices(144,true));
           target.close();
+          const frames=new Float32Array(48);
+          for(let i=0;i<3;i++) frames.set([0,0,1,1,0,0,1],7*i);
+          await reject(()=>open(frames.subarray(1),352,true));
+          frames[6]=0;
+          await reject(()=>open(frames,352,true));
+          frames[6]=1;
+          const full=await open(frames,352,true);
+          const drawFrame=()=>full.submit(16,16,view,new Uint8Array(),new Uint8Array(rows.buffer),new Float32Array(1));
+          await reject(drawFrame);
+          new Float32Array(view.buffer)[23]=2;
+          rows[0]=-2;
+          drawFrame();
+          await reject(()=>full.readVertices(143,true));
+          const reflected=new Float32Array((await full.readVertices(144,true)).buffer);
+          if(reflected[14]!==1 || reflected[16]!==-1 || reflected[19]!==-1) throw Error("Reflection");
+          rows[0]=0;
+          drawFrame();
+          const singular=new Float32Array((await full.readVertices(144,true)).buffer);
+          if(singular.subarray(12).some(v=>v!==0)) throw Error("Stale frame after singular blend");
+          full.close();
           device.destroy();
         }""")
     assert not errors, errors

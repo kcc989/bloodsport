@@ -31,8 +31,10 @@ blood build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so
 ln -s sdk/backends backends
 ln -s sdk/vendor vendor
 cp "$demo"/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
-python3 "$demo/knight.py" --morph
+mode=morph
+if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
+python3 "$demo/knight.py" "--$mode"
 RIG_LOW=1 RIG_MORPH=1 "$demo/native.sh"
-python3 "$demo/check_web.py" --morph --low --compare
+python3 "$demo/check_web.py" "--$mode" --low --compare
 mkdir -p "$root/$out"
-cp -R "$out/morph-gpu-512" "$root/$out/"
+cp -R "$out/$mode-gpu-512" "$root/$out/"

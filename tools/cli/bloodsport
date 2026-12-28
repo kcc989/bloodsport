@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import adapters
+import diagnose
 import frames
 import projects
 import parity
@@ -214,6 +215,13 @@ def main():
     sample.add_argument("--backend", required=True)
     sample.add_argument("--inputs", type=Path, required=True)
     sample.add_argument("--output", type=Path, required=True)
+    diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare exact observations")
+    diagnosis.add_argument("baseline", type=Path)
+    diagnosis.add_argument("candidate", type=Path)
+    diagnosis.add_argument("--select", required=True, action="append", metavar="STREAM",
+                           help="registered stream to compare (repeatable)")
+    diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
+    diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
     diff = subs.add_parser("diff", help="compare sampled inputs and state at every tick")
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
@@ -298,6 +306,8 @@ def main():
         return parity.aggregate(args.reports)
     if args.command == "sample":
         return parity.sample(args.adapter, args.backend, args.inputs, args.output)
+    if args.command == "diagnose":
+        sys.exit(diagnose.run(args, (*APPS, "dispatch")))
     if args.command == "diff":
         sys.exit(parity.compare(args.baseline, args.candidate, args.atol))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
@@ -328,6 +338,9 @@ def main():
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()
                                              if path.is_file() and not path.suffix),
+                              diagnose=dict(format=diagnose.FORMAT, project_protocol=adapters.FORMAT,
+                                            backend="native-stdio", max_inputs=diagnose.LIMIT,
+                                            comparison="exact per selected stream"),
                               sample_protocol=parity.FORMAT, samplers=sorted(
                                   path.name for path in Path(__file__).with_name("samplers").iterdir()
                                   if path.is_file() and not path.suffix),

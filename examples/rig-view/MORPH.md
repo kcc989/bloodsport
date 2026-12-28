@@ -1,5 +1,7 @@
 # Morph before skinning
 
+See [surface frames](FRAMES.md) for normal and tangent morphing, nonuniform scale and reflected handedness.
+
 ![Chromium at the broad shape key](evidence/morph-wide.png)
 
 [Second shape key](evidence/morph-tall.png) · [50 instances in SDL](evidence/morph-window.png)
