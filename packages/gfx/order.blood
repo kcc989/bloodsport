@@ -1,0 +1,50 @@
+namespace gfx
+
+/// Retain the first budget visible records in source order, then optionally
+/// order that selection by descending positive view depth. Equal depths retain
+/// input order. The caller owns the pipeline, blend state and draw.
+pub struct ParticleOrder {
+    pub count:u32
+    pub budget:u32
+    pub width:u32
+    pub height:u32
+    pub back_to_front:bool = false
+}
+
+/// Indirect draw, statistics and two arrays of source indices.
+pub fn particle_order_bytes(capacity:u32) -> u32 {
+    if capacity==0 || capacity>8192 { return 0 }
+    32+8*capacity
+}
+
+/// Emit a 32-byte upload and one workgroup. Bind uniform, projected records,
+/// output records and an indirect buffer sized by particle_order_bytes.
+pub fn order_particles(mut data:[u32],mut ops:[Command],offset:u32,uniform:u32,group:u32,
+    capacity:u32,d:ParticleOrder) -> u32 {
+    let i=(offset/4).to_u64()
+    if ops.len<2 || offset%4!=0 || i+8>data.len || uniform%64==0 || group%64==0 ||
+       particle_order_bytes(capacity)==0 || d.count>capacity || d.budget>capacity ||
+       d.width==0 || d.height==0 || d.width>8192 || d.height>8192 { return 0 }
+    data[i]=d.width.to_f32().to_bits()
+    data[i+1]=d.height.to_f32().to_bits()
+    data[i+2]=d.count
+    data[i+3]=d.budget
+    data[i+4]=if d.back_to_front {1u32} else {0u32}
+    for j in 5..8 { data[i+j]=0 }
+    ops[0]=upload(uniform,0,offset,32)
+    ops[1]=dispatch(Dispatch {group,x:1})
+    2
+}
+
+test "ordering validates budgets and allows zero to clear stale indirect draws" {
+    assert particle_order_bytes(8193)==0 && particle_order_bytes(8192)==65568
+    let ops=[Command {};2]
+    let data=[17u32;9]
+    let d=ParticleOrder {width:640,height:384,count:5000,budget:5000}
+    assert order_particles(mut data,mut ops,4,1,2,4999,d)==0
+    d.count=0
+    assert order_particles(mut data,mut ops,4,1,2,4999,d)==0 && data[1]==17
+    d.budget=0
+    assert order_particles(mut data,mut ops,4,1,2,5000,d)==2
+    assert ops[1].args[0]==1 && data[0]==17 && data[3]==0 && data[4]==0
+}
