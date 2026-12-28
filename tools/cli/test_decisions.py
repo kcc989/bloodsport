@@ -52,6 +52,45 @@ class Decisions(unittest.TestCase):
         self.assertIn("routing.choice mismatch at tick 1", error)
         self.call("test", "--on-failure", "invalid", code=2)
 
+    def test_generate(self):
+        self.call("test", *self.project, "--scenario", "weights", "--record", "trace")
+        trace = json.loads((self.root / "trace").read_text())
+        trace["ticks"][0]["snapshot"]["payload"] = '"private snapshot"'
+        trace["trace_schema"]["private"] = "local metadata"
+        (self.root / "trace").write_text(json.dumps(trace))
+        args = ["scenario", "trace", "--name", "priority", "--through", "1",
+                "--stream", "routing.choice", "--stream", "routing.eligible"]
+        result = json.loads(self.call(*args, "--output", "priority.json"))
+        self.assertEqual((result["inputs"], result["assertions"]), (2, 4))
+        path = self.root / "priority.json"
+        self.assertNotIn("private snapshot", path.read_text())
+        self.assertNotIn("local metadata", path.read_text())
+        suite = json.loads(path.read_text())
+        case = suite["scenarios"]["priority"]
+        self.assertEqual(case["inputs"], trace["inputs"][:2])
+        self.assertEqual({c["stream"] for c in case["expect"]}, {"routing.choice", "routing.eligible"})
+        self.call("build", *self.project, "--output", "bin")
+        self.call("play", "--adapter", "bin/station-router", "--suite", path, "--scenario", "priority")
+        self.call(*args, "--output", path, code=1)
+        self.call(*args, "--stream", "unknown", "--output", "bad", code=1)
+        self.call(*args, "--through", "4", "--output", "bad", code=1)
+        trace["ticks"][0]["streams"][0]["tick"] = 7
+        (self.root / "trace").write_text(json.dumps(trace))
+        self.call(*args, "--output", "bad", code=1)
+        self.assertFalse((self.root / "bad").exists())
+
+    def test_benchmark(self):
+        report = json.loads(self.call("bench", *self.project, "--scenario", "weights", "--repeat", "3"))
+        self.assertEqual(len(report["samples_ns"]), 3)
+        self.assertEqual(report["workload"]["observations"], 20)
+        self.assertEqual(report["workload"]["streams"]["routing.eligible"],
+                         dict(samples=4, min=0, max=2, last=1))
+        self.assertGreater(report["stdout_bytes"], 0)
+        self.assertGreater(report["stdin_bytes"], 0)
+        (self.root / "bench.json").write_text(json.dumps(report))
+        summary = json.loads(self.call("summarize", "bench.json"))
+        self.assertEqual(summary[0]["config"]["workload"], report["workload"])
+
     def test_invalid_weight(self):
         data = self.config["inputs"]
         data[0]["policy"]["capacity_weight"] = 1000001

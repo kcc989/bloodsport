@@ -118,3 +118,35 @@ and a new output directory. Follow the first failure in `timeline.html`,
 inspect `checks.json`, then run `play` with the saved `case.json`. A successful
 `replay` proves repeatability even when the expected behavior is wrong.
 Review local screenshots and observations before sharing.
+
+## Turn a verified decision trace into a focused regression
+
+Use a fresh directory and a known-good policy. For a generated router,
+compare the same readings at inputs 0 and 1. Confirm the tie-break at
+station 7 and the weight change that selects station 8. Inspect the audit
+before treating any recorded choice as expected behavior.
+
+```sh
+proof="$(mktemp -d)"
+app="$proof/router"
+"$cli" new "$app" --template decisions
+"$cli" test --project "$app" --isolated --scenario weights \
+  --record "$proof/run.json" --on-failure "$proof/failed"
+"$cli" inspect "$proof/run.json" --stream routing.policy --ticks 0:1
+"$cli" inspect "$proof/run.json" --stream routing.evaluations --ticks 0:1
+"$cli" inspect "$proof/run.json" --stream routing.choice --ticks 0:1
+"$cli" replay "$proof/run.json" --project "$app" --isolated --from-tick 1
+"$cli" scenario "$proof/run.json" --name priority --through 1 \
+  --stream routing.choice --stream routing.eligible --output "$proof/priority.json"
+"$cli" build --project "$app" --isolated --output "$proof/bin"
+"$cli" play --adapter "$proof/bin/station-router" --suite "$proof/priority.json" --scenario priority
+"$cli" bench --project "$app" --isolated --scenario weights --repeat 5 > "$proof/bench.json"
+"$cli" summarize "$proof/bench.json"
+```
+
+On failure, preserve the original `failed/case.json`. Read the first failed
+assertion and compare its expected and actual values with the corresponding
+command, policy and observation age. Reproduce with the saved case and the
+original scenario name. Avoid regenerating expectations from a failed run.
+Report the trace digest and selected input range. Compare benchmark workload,
+binary, input and output digests before attributing timing changes to code.

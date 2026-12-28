@@ -121,6 +121,9 @@ def aggregate(paths):
             key = {k: report[k] for k in ("name", "system", "machine", "blood", "scope",
                                           "binary_sha256", "input_sha256", "stdout_sha256")}
             key["verified"] = report.get("verified")
+            for field in ("workload", "stdin_bytes", "stdout_bytes"):
+                if field in report:
+                    key[field] = report[field]
             times = report["samples_ns"]
         if type(times) is not list or not times or any(type(t) is not int or t <= 0 for t in times):
             raise ValueError("expected positive integer nanosecond samples")
