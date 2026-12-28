@@ -1,5 +1,8 @@
 # Headless 3D physics
 
+Start with the [four-second physics loop](../../examples/physics/quickstart/)
+for capsule motion, a hinged arm and optional scene streaming.
+
 See the [coverage and gap matrix](COVERAGE.md) for fixtures and limits.
 
 Run `examples/physics/verify.sh --web` from the repository root. The script

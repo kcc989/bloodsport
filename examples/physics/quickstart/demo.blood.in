@@ -1,0 +1,81 @@
+namespace workshop
+
+// Two one-metre links beside the travel lane. Anchors use body-local metres.
+priv fn arm(w:physics.World) -> physics.Joint needs { physics.Solver } fails { std.NotFound } {
+    let parent=w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.05 },
+        position:physics.Vector { y:3.0,z:2.0 } }).get()?
+    let hinges=Vec.with_capacity<physics.Joint>(2)
+    for i in 0..2 {
+        let body=w.add(physics.Description { motion:.Dynamic,
+            position:physics.Vector { y:2.5-i.to_f32(),z:2.0 },
+            shape:.Box { half:physics.Vector { x:0.06,y:0.49,z:0.06 } },
+            material:physics.Material { mass:.Kilograms { value:1.0 } } }).get()?
+        let joint=w.attach_axis(parent,body,physics.AxisJoint {
+            kind:.Hinge,axis:physics.Vector { z:1.0 },
+            left_anchor:physics.Vector { y:if i==0 { 0.0 } else { -0.5 } },
+            right_anchor:physics.Vector { y:0.5 }
+        }).get()?
+        if !w.set_limits(joint,-0.7,0.7) { fail std.NotFound {} }
+        hinges.push(joint)
+        parent=body
+    }
+    hinges[0]
+}
+
+// Only the barrier streams. The ground and the arm keep their identities.
+priv fn barrier(w:physics.World) -> physics.Body needs { physics.Solver } fails { std.NotFound } {
+    let shape=w.store_shape(.Box { half:physics.Vector { x:0.10,y:1.0,z:0.75 } }).get()?
+    defer { let _=w.release_shape(shape) }
+    let bodies=w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape },
+        [physics.Placement { position:physics.Vector { x:5.5,y:1.0 } }]).get()?
+    bodies[0]
+}
+
+priv fn simulate(w:physics.World,brake:f32,stream:bool,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let _=w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.25 },
+        shape:.Box { half:physics.Vector { x:16.0,y:0.25,z:4.0 } } }).get()?
+    let hinge=arm(w)?
+    let wall:Option<physics.Body> = .None
+    let dt=1.0f32/60.0
+    let capsule=physics.Capsule { radius:0.25,half_segment:0.75 }
+    let state=character.State { center:physics.Vector { y:1.01 } }
+    let response=character.AxisResponse { acceleration:12.0,friction:brake }
+    for i in 0u64..240u64 {
+        if stream && i==90 { wall=.Some(barrier(w)?) }
+        if stream && i==180 {
+            if !w.remove_bodies([wall.get()?]) { return false }
+            wall=.None
+        }
+        if i%120==0 {
+            let target=if i==0 { 0.45f32 } else { -0.45f32 }
+            if !w.set_motor(hinge,.Position { target,stiffness:400.0,damping:35.0,maximum:60.0 }) { return false }
+        }
+
+        // The application selects a speed. The query reports achieved travel.
+        let speed=if i>=60 && i<90 { 0.0f32 } else { 3.0f32 }
+        state.velocity=character.axis_velocity(state.velocity,physics.Vector { x:1.0 },capsule.up,
+            speed,0.0,response,response,dt).get()?
+        let input=character.Intent { gravity:physics.Vector { y:-9.81 } }
+        let tick=character.advance(w,capsule.clone(),state,input,dt,0.1).get()?
+        state=tick.next
+        if !w.step(dt,1) { return false }
+
+        let k=5*i
+        rows[k]=state.center.x
+        rows[k+1]=tick.actual_velocity.x
+        rows[k+2]=tick.residual.x
+        rows[k+3]=w.coordinate(hinge).get()?
+        rows[k+4]=if tick.support==.Walkable { 1.0 } else { 0.0 }
+    }
+    true
+}
+
+@export("workshop_replay")
+pub fn replay(brake:f32,stream:u32,mut rows:[f32]) -> u32 {
+    if rows.len()!=1200 { return 0 }
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+        let ok=try { simulate(w,brake,stream==1,mut rows)? } catch { _ => false }
+        if w.close() && ok { 240u32 } else { 0u32 }
+    }
+}
