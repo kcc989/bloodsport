@@ -191,3 +191,54 @@ pub extern "C" fn bsp_coordinate(w: u32, key: u32) -> f32 {
     })
     .unwrap_or(f32::NAN)
 }
+
+/// Live joint state. Resolve endpoints through their primary collider so
+/// checkpoint restoration always returns handles from the destination world.
+#[no_mangle]
+pub extern "C" fn bsp_joint_info(w: u32, key: u32, field: u32) -> u64 {
+    with(w, |s| {
+        let j = s.joints.get(*s.links.get(&key)?)?;
+        let data = &j.data;
+        let pack = |x: f32, y: f32| u64::from(x.to_bits()) | (u64::from(y.to_bits()) << 32);
+        if field == 0 {
+            let owner = |b: RigidBodyHandle| {
+                let primary = *s.bodies.get(b)?.colliders().first()?;
+                u64::try_from(s.shapes.get(primary)?.user_data).ok()
+            };
+            return Some(owner(j.body1)? | (owner(j.body2)? << 32));
+        }
+        let (kind, axis) = if data.as_revolute().is_some() {
+            (3u64, Some(JointAxis::AngX))
+        } else if data.as_prismatic().is_some() {
+            (4, Some(JointAxis::LinX))
+        } else if data.as_fixed().is_some() {
+            (1, None)
+        } else if data.as_spherical().is_some() {
+            (2, None)
+        } else {
+            return None;
+        };
+        let left = data.local_anchor1();
+        let right = data.local_anchor2();
+        let dir = data.local_axis1();
+        let limit = axis.and_then(|a| data.limits(a));
+        let motor = axis.and_then(|a| data.motor(a));
+        Some(match field {
+            1 => {
+                kind | (u64::from(data.contacts_enabled()) << 3)
+                    | (u64::from(limit.is_some()) << 4)
+                    | (motor.map_or(0u64, |m| if m.stiffness == 0. { 1 } else { 2 }) << 5)
+            }
+            2 => pack(left.x, left.y),
+            3 => pack(left.z, right.x),
+            4 => pack(right.y, right.z),
+            5 => pack(dir.x, dir.y),
+            6 => pack(dir.z, 0.),
+            7 => pack(limit?.min, limit?.max),
+            8 => pack(motor?.target_pos, motor?.target_vel),
+            9 => pack(motor?.stiffness, motor?.damping),
+            10 => pack(motor?.max_force, 0.),
+            _ => return None,
+        })
+    })
+}

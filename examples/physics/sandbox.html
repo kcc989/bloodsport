@@ -40,6 +40,7 @@ footer{padding-top:12px;border-top:1px solid #314650}
 <label>Value <input id="value" type="number" value="0.05" step="0.05"></label>
 <button id="apply">Apply</button>
 </section>
+<section><output id="joint" hidden></output></section>
 <footer><span id="stats">Fixed step · 60 Hz</span><span id="status" role="status"></span></footer>
 </main>
 <script type="module">
@@ -74,7 +75,24 @@ function points(w) {
   }
   return p;
 }
+function inspect() {
+  const panel=$("joint"), index=$("index").valueAsNumber;
+  panel.hidden=$("action").value==="2";
+  if(panel.hidden)return;
+  const kind=Number.isInteger(index)&&index>=0&&index<256&&app.sandbox_joint(world,index,out,8);
+  if(!kind){panel.textContent="No joint at this index";return;}
+  const [first,second,q,limited,lo,hi,mode,target]=new Float32Array(app.memory.buffer,out,8);
+  const unit=kind===3?"rad":"m";
+  const parts=[["","Fixed","Spherical","Hinge","Slider"][kind],"Bodies "+first+" → "+second];
+  if(kind>=3){
+    parts.push(q.toFixed(3)+" "+unit);
+    parts.push(limited?"Limits "+lo.toFixed(2)+" to "+hi.toFixed(2)+" "+unit:"No limits");
+    parts.push(!mode?"Motor off":(mode===1?"Speed ":"Position ")+target.toFixed(2)+" "+unit+(mode===1?"/s":""));
+  }else parts.push("No motor");
+  panel.textContent=parts.join("  ·  ");
+}
 function draw(fit=false) {
+  inspect();
   const p=points(world);
   if(fit||!view) {
     const xs=p.map(v=>v[0]),ys=p.map(v=>v[1]);
@@ -148,10 +166,13 @@ $("action").onchange=()=>{
   $("target").textContent=$("action").value==="2"?"Body":"Joint";
   $("index").value=$("action").value==="2"?2:0;
   $("value").disabled=$("action").value==="4";
+  inspect();
 };
+$("index").oninput=inspect;
 $("apply").onclick=()=>{
   const op=+$("action").value,i=$("index").valueAsNumber,x=$("value").valueAsNumber;
   const ok=Number.isInteger(i)&&i>=0&&i<256&&Number.isFinite(x)&&control(op,i,x,op===3?60:0,op===3?20:0);
+  inspect();
   $("status").textContent=ok?"Applied · step or run to advance":"Check target type, index and value";
 };
 await choose();

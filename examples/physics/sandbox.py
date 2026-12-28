@@ -9,6 +9,7 @@ lib = c.CDLL(str(root/'drop.so'))
 lib.sandbox_open.argtypes = [c.c_void_p,c.c_size_t]
 lib.sandbox_open.restype = c.c_uint32
 lib.sandbox_control.argtypes = [c.c_uint32]*3 + [c.c_float]*3
+lib.sandbox_joint.argtypes = [c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
 lib.sandbox_lines.argtypes = [c.c_uint32,c.c_void_p,c.c_size_t]
 vertices = (c.c_float * (8192*6))()
 
@@ -24,6 +25,22 @@ def load(path):
     if not w:
         raise ValueError("invalid graph or sandbox budget exceeded")
     return w
+
+
+def inspect(w,index):
+    row = (c.c_float*8)()
+    kind = lib.sandbox_joint(w,index,row,8) if 0<=index<256 else 0
+    if not kind:
+        raise ValueError('invalid joint')
+    first,second,q,limited,lo,hi,mode,target = row
+    parts = [['','Fixed','Spherical','Hinge','Slider'][kind],f'bodies {int(first)} to {int(second)}']
+    if kind>=3:
+        unit = 'rad' if kind==3 else 'm'
+        parts.append(f'{q:.3f} {unit}')
+        parts.append(f'limits {lo:.2f} to {hi:.2f} {unit}' if limited else 'no limits')
+        parts.append('motor off' if not mode else
+                     f'speed {target:.2f} {unit}/s' if mode==1 else f'position {target:.2f} {unit}')
+    print(' · '.join(parts))
 
 
 def draw(w):
@@ -51,7 +68,7 @@ def main():
     w = load(path)
     try:
         draw(w)
-        print('step N | push BODY X Y Z | motor JOINT SPEED | off JOINT | reset | quit')
+        print('step N | push BODY X Y Z | motor JOINT SPEED | off JOINT | inspect JOINT | reset | quit')
         for line in sys.stdin:
             args = line.split()
             if not args:
@@ -60,6 +77,9 @@ def main():
                 op = args[0]
                 if op == 'quit':
                     break
+                if op == 'inspect' and len(args)==2:
+                    inspect(w,int(args[1]))
+                    continue
                 if op == 'reset':
                     new = load(path)
                     command(w,0)
