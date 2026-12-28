@@ -14,8 +14,8 @@ priv fn goal(left:u32,back:bool) -> bloodsport.nav.Position {
 }
 
 // Positive results count trace rows. Negative results identify bounded refusals.
-priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,mut trace:[f32])
-    -> i32 needs { physics.Solver,bloodsport.nav.Detour } fails { assets.CatalogError,std.NotFound } {
+priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,channel:i32,mut trace:[f32])
+    -> i32 needs { physics.Solver,bloodsport.nav.Detour,Transport } fails { assets.CatalogError,std.NotFound } {
     let catalog=assets.catalog([
         assets.Resource {bytes:8,sha256:"7ab30f63a81396f0a8a91103783229919bc2ff65ec979b660297f89e1ebde039"},
         assets.Resource {bytes:8,sha256:"f78476bfce4ba5fc92896ccf6bf65fa1a848ff146c6f05428f9bfa13ec14c57d"}
@@ -32,7 +32,10 @@ priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,
     let late=catalog.request(old).get()?
     if !catalog.cancel(old) || !catalog.release(old) {return -6}
     let pending=catalog.load(1)?
-    if supply_range(mut catalog,late,next,0) || catalog.status(old)!=.Stale {return -6}
+    let request=catalog.request(pending).get()?
+    let candidate=[0u8;8]
+    let staged=false
+    if channel<0 && (supply_range(mut catalog,late,next,0) || catalog.status(old)!=.Stale) {return -6}
 
     let mesh=window(.None,recipe,0,2).get()?
     defer {let _=mesh.close()}
@@ -50,7 +53,39 @@ priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,
     let path=plan(mesh,point(2.0),goal(left,back)).get()?
     let out=Vec.filled(8,point(0.0))
     for i in 0u64..1200u64 {
-        if i>=40 && catalog.request(pending) is .Some(r) {
+        // Overlap mode keeps at most one candidate. The transfer can finish
+        // while the ball moves, but only the caller's fixed boundary publishes.
+        if channel>=0 && i>=40 && i<600 {
+            let packet=[0u8;9]
+            let arrived=poll(channel,i.to_u32(),mut packet)
+            if arrived<0 {return -20}
+            if arrived==1 {
+                if packet[0]==1 {
+                    if catalog.supply(late,packet[1..9]) {return -21}
+                    trace[9600]=i.to_f32()
+                } else if packet[0]==2 && i<=240 && !staged {
+                    for k in 0..8 {candidate[k]=packet[k+1]}
+                    staged=true
+                    trace[9601]=i.to_f32()
+                } else if packet[0]==2 && i>240 {
+                    // No retry or rollback after publication or expiration.
+                    if catalog.supply(request,packet[1..9]) {return -21}
+                    trace[9602]=i.to_f32()
+                }
+            }
+            if i==240 {
+                if staged && !catalog.supply(request,candidate) {return -21}
+                if catalog.status(pending)==.Ready {
+                    let replacement=catalog.take(pending)?
+                    speed=(replacement[6]-48u8).to_f32()
+                    trace[9603]=i.to_f32()
+                } else {
+                    if !staged && !catalog.cancel(pending) {return -21}
+                    if !catalog.release(pending) {return -21}
+                }
+            }
+        }
+        if channel<0 && i>=40 && catalog.request(pending) is .Some(r) {
             if !supply_range(mut catalog,r,next,i.to_u32()) {return -6}
             if catalog.status(pending)==.Ready {
                 let replacement=catalog.take(pending)?
@@ -116,8 +151,12 @@ priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,
 }
 
 @export("crossing")
-pub fn crossing(active:u32,delivery:u32,files:[u8],crc:[u32],space:u32,first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,mut trace:[f32]) -> i32 {
-    if first.len!=8 || next.len!=REPLACEMENT_BYTES || trace.len<9600 || chunk==0 || changes>64 || bodies<3 || substeps==0 || substeps>8 {return -1}
+pub fn crossing(active:u32,delivery:u32,files:[u8],crc:[u32],space:u32,first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,channel:i32,mut trace:[f32]) -> i32 {
+    if first.len!=8 || next.len!=(if channel<0 {REPLACEMENT_BYTES} else {0u64}) || trace.len<9600 || chunk==0 || changes>64 || bodies<3 || substeps==0 || substeps>8 {return -1}
+    if channel>=0 {
+        if chunk!=8 || trace.len<9604 {return -1}
+        for i in 9600..9604 {trace[i]=0.0}
+    }
     if files.len!=700 || crc.len!=5 {return -18}
     let specs:Vec<bloodsport.nav.ChunkSpec>=[]
     for i in 0u64..5u64 {
@@ -128,8 +167,8 @@ pub fn crossing(active:u32,delivery:u32,files:[u8],crc:[u32],space:u32,first:[u8
     let n=match bloodsport.nav.assemble_chunks(active.to_u64(),delivery.to_u64(),1,specs,files,mut recipe) {
         .Ready(size) => size, .Stale => {return -19}, _ => {return -18}
     }
-    provide {physics.Solver,bloodsport.nav.Detour} {
-        try {travel(recipe[0..n],first,next,bytes,chunk,changes,bodies,substeps,mut trace)?}
+    provide {physics.Solver,bloodsport.nav.Detour,Transport} {
+        try {travel(recipe[0..n],first,next,bytes,chunk,changes,bodies,substeps,channel,mut trace)?}
         catch {assets.CatalogError.Budget => -2, _ => -17}
     }
 }

@@ -62,7 +62,7 @@ A superseded delivery and a bit flip must fail before a world opens. All
 five chunks arrive before the first physics step. Only two baked tiles
 stay live during travel.
 
-At tick 40, the browser suspends the Blood call for one HTTP range per
+In the default test at tick 40, the browser suspends the Blood call for one HTTP range per
 tick. Each receipt records generation, tick, offset, requested length,
 HTTP status and whether an exact range arrived. A well-formed reply can
 still fail the catalog's generation or digest check. An earlier generation
@@ -80,6 +80,78 @@ Every 25 trips it clears resource timing entries, requests garbage
 collection and records JS heap usage, backing storage and WASM buffer
 sizes in application, solver and Recast order. A fixed buffer size can
 hide allocations inside the buffer. The samples exclude process RSS.
+
+## Overlap delivery with simulation
+
+Run these after the [native](#install-and-run) or [paired](#compare-with-chromium)
+install respectively. The paired command also benchmarks the native host.
+
+```sh
+python3 ../my-causeway/overlap.py --trips 400 > ../my-causeway/native.json
+python3 ../paired-causeway/browser.py --overlap 400 > ../paired-causeway/paired.json
+```
+
+Here the [application](main.blood) reserves eight bytes for an incoming
+pace and owns one eight-byte staging slot. The [native worker](overlap.py)
+uses a private Unix datagram socket per trip. The simulation polls it
+without blocking. The [browser host](trip.mjs) issues loopback HTTP reads
+and retains their replies in a trip-local inbox. Workers never own a
+solver handle, a borrowed WASM view or a live catalog.
+
+| Tick | Caller policy |
+| ---: | --- |
+| 40 | Start reading a cancelled generation and its replacement. Continue stepping and steering at 4 m/s. |
+| 160 | Release the replies for polling, at most one per tick. Reject the cancelled generation. Stage only a current candidate. |
+| 240 | Validate the staged bytes through the catalog. Publish 6 m/s only on success. Release a failed or expired reservation and retain 4 m/s. |
+| 260 | Send a duplicate or a deliberately delayed reply. The consumed or expired request must reject it. |
+
+The gate at 160 makes the simulation cross a real slab and tile transition
+before it can use a reply. The observed distance measures progress while
+delivery was pending, not transport latency. The four cases cover success,
+bad digest, unavailable file or HTTP 404, and arrival after the deadline.
+The full movement and contact trace of each rejected case must match the
+others. Each accepted update remains visible through the rest of the trip.
+**Acceptance ends the decision.** There is no rollback of a published
+speed or a committed mesh. The separate tile refusal case checks cleanup
+of an unpublished body and continued use of the previous corridor.
+
+The two drivers yield for a requested millisecond every eight ticks from
+40 through 312 regardless of readiness. This gives workers time on an
+accelerated simulation. No tick waits for the request to finish. The initial
+reference cases require the expected delivery order. Measured trips
+count unexpected deadline misses as `expirations` and compare the entire
+result with the late-reply reference. Deliberately omitted and delayed
+candidates do not count as unexpected deadline misses. Stale and
+post-decision receipts must still be observed before tick 600. `receipt_ticks` lists the stale, staged,
+late and publication ticks. Zero denotes no such event.
+
+The reports give whole-trip p95 wall time including pacing. Linux also
+measures calling-thread CPU time and samples process RSS and open file
+descriptors. Chromium records time spent yielding, post-collection JS heap
+and WASM buffer sizes. The browser clock starts after geometry fetch and
+stops before hashing. These measurements include different host work.
+Do not use them as solver-only timings or display frame rates. Five source
+geometry files still load before travel. Only the pace reload overlaps.
+
+### Paired overlap results
+
+At [ba851c9](https://github.com/kcc989/bloodsport/commit/ba851c9999ac4c2757769ee91d7e796dfb8242d4),
+`browser.py --overlap 400` completed 100 trips per case on each host.
+Each host advanced 401,900 measured ticks with zero unexpected deadline
+misses. The first window swap occurred at tick 121. The ball advanced
+7.997 m from the end of tick 39 through tick 159. Good data activated at
+tick 240 and finished in 797 ticks. The three rejected cases reproduced
+one identical 1,074-tick trace. The longest gap in end-of-tick contact
+was 11 ticks with the new speed and six with the original speed.
+
+| Host | Paced trip p95 | Separate observation | Memory at first and last sample |
+| --- | ---: | --- | --- |
+| Linux x86-64 | 66.54 ms | Calling thread CPU p95 of 23.95 ms | Process RSS 31,404 → 31,484 KiB, 11 descriptors at both ends |
+| Chromium 156.0.8078.79 | 224.70 ms | Scheduled yields took 145.50 ms at p95 | Collected JS heap 2,979,560 → 3,118,428 bytes |
+
+The three WASM buffers stayed at 17, 19 and 1,024 pages across 17
+samples. The Linux process also hosted the test server and Playwright.
+The observations cover one short run and do not establish leak freedom.
 
 ## What each budget controls
 
@@ -116,9 +188,9 @@ total memory, solver time, temporary mesh storage or I/O.
 * [The catalog](../../../packages/assets/CATALOG.md) verifies the original
   pace and its replacement against digests embedded in the app. It rejects
   a delayed response from an earlier generation. Only a completed,
-  verified replacement changes the speed. The native host reads both
-  tiny files before the run. The application schedules range delivery, with no background
-  file watching.
+  verified replacement changes the speed. The default native host reads both
+  tiny files before the run. The overlapping test below requests the new
+  file during travel. Neither example watches the file system.
 * CSV rows pair the selected target and speed with the **post-step**
   position and end-of-step contact. A missing contact at a seam can occur
   while the route remains valid. Check the reported gap length separately

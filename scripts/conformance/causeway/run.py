@@ -37,22 +37,24 @@ FILES, CRC = geometry()
 
 
 def simulate(first, replacement, *, budget=8, chunk=2, changes=2, bodies=4,
-             substeps=2, recipe_bytes=448, files=FILES, active=1, delivery=1):
+             substeps=2, recipe_bytes=448, files=FILES, active=1, delivery=1, channel=-1, receipts=None):
     fn = c.CDLL(str(ROOT / "causeway.so")).crossing
     span = [c.c_void_p, c.c_size_t]
-    fn.argtypes = [c.c_uint32] * 2 + span * 2 + [c.c_uint32] + span * 2 + [c.c_uint32] * 5 + span
+    fn.argtypes = [c.c_uint32] * 2 + span * 2 + [c.c_uint32] + span * 2 + [c.c_uint32] * 5 + [c.c_int32] + span
     fn.restype = c.c_int32
-    trace = (c.c_float * (1200 * len(COLUMNS)))()
+    trace = (c.c_float * (1200 * len(COLUMNS) + 4))()
     ticks = fn(active, delivery, files, len(files), CRC, len(CRC), recipe_bytes,
                first, len(first), replacement, len(replacement),
-               budget, chunk, changes, bodies, substeps, trace, len(trace))
+               budget, chunk, changes, bodies, substeps, channel, trace, len(trace))
+    if receipts is not None:
+        receipts.extend(map(int, trace[-4:]))
     return ticks, bytes(trace)[:max(0, ticks) * len(COLUMNS) * c.sizeof(c.c_float)]
 
 
-def inspect_trace(ticks, raw, chunk, express):
+def inspect_trace(ticks, raw, chunk, express, *, boundary=None):
     rows = list(iter_unpack("=8f", raw))
     assert 0 < len(rows) == ticks <= 1200
-    activation = 40 + math.ceil(8 / chunk) - 1
+    activation = boundary if boundary is not None else 40 + math.ceil(8 / chunk) - 1
     cells, contact, gap, longest = [0], 0, 0, 0
     previous = 2
     returning = False

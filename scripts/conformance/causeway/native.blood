@@ -30,3 +30,25 @@ priv fn advance(path:bloodsport.nav.Corridor,here:bloodsport.nav.Position,mut ou
 priv fn supply_range(mut catalog:assets.Catalog,r:assets.Request,next:[u8],tick:u32) -> bool {
     catalog.supply(r,next[r.offset..r.offset+r.limit])
 }
+
+// Linux socketpair with one bounded datagram per receipt. MSG_DONTWAIT
+// keeps a slow worker from stalling the simulation thread.
+priv extern service Transport {
+    fn pace(us:u32) -> i32 = "usleep"
+    fn send(fd:i32,data:[u8],flags:i32) -> i64 = "send"
+    fn recv(fd:i32,mut out:[u8],flags:i32) -> i64 = "recv"
+}
+
+priv fn poll(fd:i32,tick:u32,mut packet:[u8]) -> i32 needs {Transport} {
+    if tick==40 && Transport.send(fd,[1u8],64)!=1 {return -1}
+    // Fixed test cadence regardless of whether the worker has replied.
+    if tick<320 && tick%8==0 {let _=Transport.pace(1000)}
+    if tick<160 {return 0}
+    // MSG_PEEK leaves the last envelope queued until the late-delivery
+    // gate. MSG_TRUNC reports the actual length even for oversized frames.
+    if Transport.recv(fd,mut packet,64+32+2)!=9 {return 0}
+    if packet[0]==3 && tick<260 {return 0}
+    if Transport.recv(fd,mut packet,64+32)!=9 {return -1}
+    if packet[0]==3 {packet[0]=2}
+    1
+}

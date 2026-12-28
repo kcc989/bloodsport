@@ -8,9 +8,9 @@ mkdir -p "$stage/app" web
 cp -R sdk workspace.blood "$stage/"
 cp "$stage/sdk/packages/nav/package.web" "$stage/sdk/packages/nav/package.blood"
 cp browser.blood.in "$stage/app/browser.blood"
-sed 's/bloodsport.nav.Detour/nav_web.Browser,Transport/g' app/main.blood > "$stage/app/main.blood"
+sed 's/bloodsport.nav.Detour/nav_web.Browser/g' app/main.blood > "$stage/app/main.blood"
 sed -e 's/deps:\[/deps:[Dep {name:"nav_web",allow_ffi:true},/' \
-    -e 's/symbols:\["crossing"\]/symbols:["crossing","trip_*"], common:Link {ld_flags:["--allow-undefined","--export-memory"]}/' \
+    -e 's/symbols:\["crossing","send","recv","usleep"\]/symbols:["crossing","trip_*"], common:Link {ld_flags:["--allow-undefined","--export-memory"]}/' \
     app/package.blood > "$stage/app/package.blood"
 (cd "$stage" && blood check && blood build causeway --target wasm32-unknown-unknown --emit cdylib -o trip.wasm)
 cp "$stage/trip.wasm" web/
