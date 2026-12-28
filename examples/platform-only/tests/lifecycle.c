@@ -74,6 +74,9 @@ int main(void) {
             empty();
         }
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
+        assert(bs_window_hide_cursor(a,1));
+        assert(bs_window_pointer_state(a)==3 && !(bs_window_pointer_state(b)&2));
+        assert(!bs_window_capture(b,0));
         assert(bs_window_text(a, 1));
         app(SDL_APP_WILLENTERBACKGROUND);
         app(SDL_APP_DIDENTERBACKGROUND);
@@ -85,6 +88,8 @@ int main(void) {
         expect(b, 4);
         empty();
         assert(!capture_owner && !text_owner);
+        assert(bs_window_pointer_state(a)==1);
+        assert(bs_window_hide_cursor(a,0) && bs_window_pointer_state(a)==0);
         assert(bs_window_suspended(a) && bs_window_suspended(b));
         assert(!bs_window_capture(a, 1) && !bs_window_text(a, 1));
         assert(bs_window_metrics(a, words, 12) && !words[7] && !words[8] && !words[9]);
@@ -100,6 +105,7 @@ int main(void) {
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
         fail_unlock = 1;
         bs_window_close(a);
+        assert(bs_window_pointer_state(a)==-1);
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(b);
         assert(bs_window_suspended(a) && bs_window_capture(b, 1));

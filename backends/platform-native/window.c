@@ -155,6 +155,12 @@ uint32_t bs_window_suspended(uint32_t id) {
     return !s || suspended(s);
 }
 
+int32_t bs_window_pointer_state(uint32_t id) {
+    Slot *s = lookup(id);
+    if (!s) return -1;
+    return (s->hidden ? 1 : 0) | (capture_owner == id ? 2 : 0);
+}
+
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled) {
     SDL_Window *window = bs_window_borrow(id);
     if (!window || enabled > 1 || (capture_owner && capture_owner != id)) return 0;

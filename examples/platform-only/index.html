@@ -196,7 +196,7 @@ const status = document.querySelector("#status");
 let active = false, relative = 0, taps = 0, locked = false, last = 0n, next = 0;
 function control(event) {
   if (event.repeat) return;
-  if (event.code === "KeyL") detach.capture();
+  if (event.code === "KeyL") detach.capture(event);
   if (event.code === "KeyU") detach.release();
   if (event.code === "KeyF") detach.fullscreen(document.fullscreenElement !== canvas);
   if (event.code === "KeyH") detach.hideCursor(canvas.style.cursor !== "none");
@@ -237,6 +237,7 @@ function frame() {
   context.textAlign = "center";
   context.fillText(held ? "Action down" : "Action up", canvas.width / 2, canvas.height / 2);
   const metrics = detach.metrics();
+  const pointer = detach.pointerState();
   const monitor = detach.monitor();
   const screenSize = monitor.status === 1 ? "Display " + monitor.words[2] + "×" + monitor.words[3] :
     "Display information unavailable";
@@ -254,7 +255,7 @@ function frame() {
     Math.round(view.width) + "×" + Math.round(view.height) + " · " +
     (caps.touch ? "Touch capacity " + caps.maxTouchPoints : "Touch unreported") +
     (caps.wheel ? " · Wheel supported" : " · Wheel unreported");
-  status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
+  status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : (pointer & 4) ? "Requesting" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
     metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains, diagnostics].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
