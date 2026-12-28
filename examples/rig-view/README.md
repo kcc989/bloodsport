@@ -45,6 +45,33 @@ the browser alone. [Native](evidence/native-right.png) ·
 [Opposite pose](evidence/left.png) · [Shadows disabled](evidence/flat.png) ·
 [50 robots](evidence/50.png)
 
+## Native window
+
+With the same `WGPU_HOME`, SDL2 development headers and an X11-capable Vulkan
+driver, run `examples/rig-view/native.sh --window` after building. The window
+uses the [platform bridge](../../backends/platform-native/surface.h), configures
+a surface-compatible adapter and presents directly. Only the depth attachment
+and surface configuration change on resize. There is no per-frame readback.
+A lost device or surface requires restarting this example.
+
+Move horizontally to orbit. Left-click to pause, then move to scrub.
+Click again to play. Press 1, 2 or 3 for 1, 10 or 50 robots respectively,
+S to switch shadows and Escape to exit.
+
+The optional X11 check needs XTest, xwininfo, Pillow, Xvfb and a presentation
+driver such as Mesa llvmpipe. It sends real pointer and key events inside a
+dedicated virtual display. Do not aim it at an existing desktop.
+
+```sh
+xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'RIG_XVFB=$DISPLAY python3 examples/rig-view/check_x11.py'
+```
+
+The [window capture](evidence/window-right.png) comes from X11 pixels.
+The check exercises play, a stable paused image, pose changes, shadows,
+50 instances, resize to 640×400 and shutdown. This run used Mesa llvmpipe
+25.0.7, SDL 2.32.4 and Xvfb 21.1.16. Wayland and physical GPU displays
+remain unverified.
+
 ## Measurement
 
 ```sh

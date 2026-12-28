@@ -40,22 +40,27 @@ static void mapped(WGPUMapAsyncStatus status, WGPUStringView msg, void *out, voi
   *(bool *)out = status == WGPUMapAsyncStatus_Success;
 }
 
-static uint64_t monotonic_ns(void) {
+static inline uint64_t monotonic_ns(void) {
   struct timespec t;
   CHECK(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
   return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-static Capture capture_open(uint32_t width, uint32_t height) {
-  CHECK(width && height && width % 64 == 0);
+static WGPUInstance example_instance(void) {
   WGPUInstanceDescriptor desc;
   WGPUInstanceExtras extras;
   bs_configure_compute_instance(&desc, &extras, getenv("BS_ALLOW_NONCOMPLIANT"));
   WGPUInstance instance = wgpuCreateInstance(&desc);
   CHECK(instance);
+  return instance;
+}
+
+static Capture example_device(WGPUInstance instance, WGPUSurface surface) {
+  WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+  options.compatibleSurface = surface;
   // wgpu-native 29 resolves adapter and device requests synchronously.
   WGPUAdapter adapter = NULL;
-  wgpuInstanceRequestAdapter(instance, NULL, (WGPURequestAdapterCallbackInfo){
+  wgpuInstanceRequestAdapter(instance, &options, (WGPURequestAdapterCallbackInfo){
     .mode = WGPUCallbackMode_AllowSpontaneous, .callback = adapter_ready, .userdata1 = &adapter});
   CHECK(adapter);
   WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
@@ -70,6 +75,14 @@ static Capture capture_open(uint32_t width, uint32_t height) {
     .mode = WGPUCallbackMode_AllowSpontaneous, .callback = device_ready, .userdata1 = &device});
   CHECK(device);
   WGPUQueue queue = wgpuDeviceGetQueue(device);
+  CHECK(queue);
+  return (Capture){.instance=instance, .adapter=adapter, .device=device, .queue=queue};
+}
+
+static inline Capture capture_open(uint32_t width, uint32_t height) {
+  CHECK(width && height && width % 64 == 0);
+  Capture c = example_device(example_instance(), NULL);
+  WGPUDevice device = c.device;
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size = (WGPUExtent3D){width, height, 1};
   td.format = WGPUTextureFormat_RGBA8Unorm;
@@ -80,10 +93,15 @@ static Capture capture_open(uint32_t width, uint32_t height) {
   bd.size = 4ull * width * height;
   bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
   WGPUBuffer readback = wgpuDeviceCreateBuffer(device, &bd);
-  return (Capture){instance, adapter, device, queue, texture, view, readback, width, height};
+  c.texture = texture;
+  c.view = view;
+  c.readback = readback;
+  c.width = width;
+  c.height = height;
+  return c;
 }
 
-static const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
+static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
   WGPUTexture texture = c.texture;
   WGPUBuffer readback = c.readback;
   WGPUQueue queue = c.queue;
@@ -111,9 +129,9 @@ static const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
 }
 
 static void capture_close(Capture c) {
-  wgpuBufferRelease(c.readback);
-  wgpuTextureViewRelease(c.view);
-  wgpuTextureRelease(c.texture);
+  if (c.readback) wgpuBufferRelease(c.readback);
+  if (c.view) wgpuTextureViewRelease(c.view);
+  if (c.texture) wgpuTextureRelease(c.texture);
   wgpuQueueRelease(c.queue);
   wgpuDeviceRelease(c.device);
   wgpuAdapterRelease(c.adapter);
