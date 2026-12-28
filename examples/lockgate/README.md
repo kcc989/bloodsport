@@ -447,7 +447,7 @@ async function simulate(signal, publish) {
   with `Busy`. There is no waiting list. Dispatch once or call
   `request.abort()` to release the reservation. Each reservation has a
   monotonically increasing ID within its session.
-- The worker holds a baked mesh and a single 18-float scratch area. Each
+- The worker holds a baked mesh and a single 42-float scratch area. Each
   job opens its own world and releases its paths. A successful response
   transfers a copy of the final summary. Errors during startup reject
   preparation. After dispatch, errors and cancellations resolve without
@@ -483,6 +483,112 @@ kernel, browser heap and process overhead. They cannot establish leak
 freedom. The fourth fresh worker run inserted 64 silent frames despite
 isolation. All source frames still matched in order. Scheduling, CPU
 contention and runtime warmup vary between trials.
+
+### Mixed route and topology soak
+
+After building Lockgate, run
+`python3 examples/lockgate/soak.py --cycles 8`. Use Chromium and
+Playwright as for the load tests. Allow several minutes. The script runs
+a six-job baseline on fresh workers and then eight cycles on a retained
+session. One extra topology job is cancelled at its start acknowledgment
+halfway through. The next request starts a replacement worker.
+
+Each cycle alternates two kinds of job in the order 50, 200, 100, 50,
+200, 100 bodies. The route jobs add 16,384 Detour searches at one tick.
+For a topology job use `session.prepare({count: 200, topology: true})`
+without a spike. This selects the selective barrier workload with a
+four-route budget. A closure and a reopening each rebuild one tile.
+The worker reads the latest mesh key for each dispatch and transfers 42
+floats only on success. A route job still returns 18. The same worker
+can handle both shapes.
+
+Native runs every case twice. Chromium checks each retained result
+against its fresh counterpart. The comparison excludes only the two
+rebuild durations. The script validates arrivals, route counts, stale
+handle accounting, replacement tile counts and the detour probe. Cross-host
+checks allow floating-point trajectories to diverge. Each completed
+browser job gets a separate 144,000-frame stream. The worklet verifies
+source frame order, transients and any intervening silence on a virtual
+sink. This exercises repeated stream creation and teardown.
+
+Chromium DevTools Protocol samples the job worker before and after
+requesting garbage collection at cycle boundaries. These probes occur
+outside playback. Collection changes future heap behavior. WASM values
+are linear memory capacities sampled after each job. Neither measure
+covers whole-process resident memory. Throughput counts ordinary route
+queries divided by elapsed solver time, including time spent on spike
+probes and topology edits. Warm-only samples omit the first 50-body job
+on each worker, so use the full retained set for the same case mix.
+
+An initial run with one new page engine per stream failed on stream 40
+when Chromium could not allocate another WASM memory. The retained job
+worker was still within its prior linear memory capacity. The repeated
+isolated trials now use `createProducer()` from `load.mjs`. One page
+engine and fixed scratch buffers serve sequential `producer.play(batch)`
+calls. Finish each stream before starting another or calling
+`producer.close()`. Page heap and linear memory are sampled separately
+without forcing garbage collection on the page.
+
+If an application wants a shorter worker lifetime, call
+`session.recycle()` between jobs. It returns true only when it retires
+an idle worker. A busy session keeps its reservation and result. The next
+job incurs cold startup and continues the existing ID sequence. No automatic
+retirement threshold is imposed.
+
+#### Chromium 156 results
+
+On Linux x86-64 the eight-cycle source kit run completed 54 streams.
+All 7,776,000 source frames matched. One 100-body route job had a gap of
+448 frames (9.33 ms). A separate two-cycle repository run inserted 384
+frames. These runs shared CPU with other builds and tests. The fresh
+baseline ran first, so the throughput difference also reflects changes
+in load and runtime warmup.
+
+| Worker | Jobs | Median setup ms | Route queries/s | Inserted frames |
+|---|---:|---:|---:|---:|
+| Fresh | 6 | 198.85 | 13,262 | 0 |
+| Retained, first after launch | 2 | 458.15 | 11,516 | 0 |
+| Retained, warm | 46 | 0.10 | 17,788 | 448 |
+| Retained, all | 48 | 0.10 | 17,665 | 448 |
+
+Worker Blood and Recast capacities stayed at 1.125 and 64 MiB. Rapier
+grew from 1.3125 to 2.125 MiB on the first 200-body topology job and
+stayed there until retirement. Worker JavaScript heap used after collection
+grew from 2.590 MB after six jobs to 2.649 MB after 24. After cancellation
+the replacement went from 2.588 to 2.645 MB over the same interval. The
+last baseline worker used 2.457 MB after one job. This shows modest
+continued growth, with no evidence of a long-term plateau for that heap.
+
+Reusing the page engine alone still left page backing storage at 63.85 MB
+by stream 54. The producer now also retains one immutable PCM and motion
+fixture and closes the monitor port. Backing storage stayed within
+2.79–2.80 MB at all nine checkpoints. Unforced page JavaScript heap used
+ranged from 4.14 to 8.97 MB and capacity reached 19.07 MB. Both retained
+workers were retired, with no pending requests at shutdown. All audio
+measurements use a silent browser sink.
+
+#### Running with the source kit
+
+This example also ran with the host-enabled kit at `5da9bb9`. The kit
+provides navigation, physics, Blood audio and the browser audio adapter.
+Copy the sample and the separate SDL adapter from the same checkout as
+the application. The normal Lockgate compiler and host prerequisites
+still apply. Set `BLOOD` to an absolute compiler path for the new tree.
+
+```sh
+stage=$(mktemp -d)
+python3 scripts/sdk.py "$stage/kit.tar.gz" --with-hosts
+python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/sdk" \
+    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics
+python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" \
+    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics
+mkdir -p "$stage/sdk/examples"
+cp -r examples/lockgate "$stage/sdk/examples/"
+cp -r backends/audio-sdl "$stage/sdk/backends/"
+cd "$stage/sdk"
+sh examples/lockgate/build.sh
+python3 examples/lockgate/soak.py --cycles 2
+```
 
 ## What the caller controls
 

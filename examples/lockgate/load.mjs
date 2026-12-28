@@ -4,7 +4,43 @@ import {paint} from "./paint.mjs";
 import {openStream} from "./output.mjs";
 
 function check(value){if(!value)throw Error("Load invariant failed")}
-export async function trial(guarded,batch=null){
+async function inputs(){
+  const read=async file=>new Float32Array(await (await fetch(file)).arrayBuffer());
+  const [pcm,trace]=await Promise.all([read("load.pcm"),read("native.bin")]);
+  check(pcm.length===288000 && trace.length>0);
+  return {pcm,trace};
+}
+
+// Reserve one page runtime and both scratch buffers across repeated streams.
+// This path is exclusively for simulations dispatched to a worker.
+export async function createProducer(){
+  const source=await inputs();
+  const engine=await create();
+  let shared={source,engine,budget:engine.alloc(2),stats:engine.alloc(42)};
+  let busy=false,closed=false;
+  return {
+    async play(batch){
+      if(busy || closed || !batch?.isolated || batch.options || batch.stride)
+        throw Error("Invalid isolated playback");
+      busy=true;
+      try{return await play(false,batch,shared)}
+      finally{busy=false}
+    },
+    memoryBytes(){
+      if(closed)throw Error("Closed");
+      return shared.engine.memoryBytes();
+    },
+    close(){
+      if(busy)throw Error("Busy");
+      if(!closed)shared.engine.close();
+      shared=null;
+      closed=true;
+    }
+  };
+}
+export function trial(guarded,batch=null){return play(guarded,batch,null)}
+
+async function play(guarded,batch,shared){
   // Only the simulation is suspended. Service the audio port between
   // completed steps, without re-entering the suspended WASM instance.
   let observe,submit,interrupted=false,checks=0,last=0,longest=0;
@@ -45,12 +81,13 @@ export async function trial(guarded,batch=null){
       return 1+(probe?3840:stream.stats().pending);
     }
   }:{};
-  const engine=await create(callbacks);
+  const engine=shared?.engine??await create(callbacks);
   const {api,key,alloc}=engine;
-  const budget=alloc(2),stats=alloc(18);
+  const size=batch?.topology?42:18;
+  const budget=shared?.budget??alloc(2),stats=shared?.stats??alloc(size);
   const state=()=>new Uint32Array(api.memory.buffer,budget,2);
   state().set([3840,0]);
-  const result=()=>new Float32Array(api.memory.buffer,stats,18);
+  const result=()=>new Float32Array(api.memory.buffer,stats,size);
   const config=options?alloc(options.length):0, output=options?alloc(1000):0;
   const traceView=()=>new Uint32Array(api.memory.buffer,output,1000);
   if(options){
@@ -68,8 +105,7 @@ export async function trial(guarded,batch=null){
     if(batch?.isolated)worker=await jobsHost.prepare(batch);
     const setupMs=performance.now()-prepareStart;
     await context.resume();
-    const pcm=new Float32Array(await (await fetch("load.pcm")).arrayBuffer());
-    const trace=new Float32Array(await (await fetch("native.bin")).arrayBuffer());
+    const {pcm,trace}=shared?.source??await inputs();
     await context.audioWorklet.addModule("./load-monitor.mjs");
     sink=new AudioWorkletNode(context,"lockgate-monitor",{
       channelCount:2,channelCountMode:"explicit",processorOptions:{pcm}
@@ -186,8 +222,9 @@ export async function trial(guarded,batch=null){
     if(!batch?.session)jobsHost?.close();
     clearTimeout(timeout);
     stream?.close();
+    sink?.port.close();
     sink?.disconnect();
     await context.close();
-    engine.close();
+    if(!shared)engine.close();
   }
 }

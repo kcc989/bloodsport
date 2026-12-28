@@ -5,8 +5,8 @@ blood=${BLOOD:-$PWD/.tools/blood/blood}
 backend=backends/physics-rapier
 out=$PWD/target/lockgate
 manifest=$backend/Cargo.toml
-packages/nav/build.sh
-backends/nav-web/build-steering.sh
+sh packages/nav/build.sh
+sh backends/nav-web/build-steering.sh
 cargo build --release --locked --manifest-path "$manifest" --target-dir "$backend/target"
 cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$manifest" --target-dir "$backend/target/lockgate"
 stage=$(mktemp -d)
