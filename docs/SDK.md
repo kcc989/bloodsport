@@ -17,6 +17,10 @@ The last command tests archive reproducibility, selection, invalid kits
 and a [standalone client](../scripts/check-sdk.sh). Its only dependency
 is `platform`. A 45 ms poll at 50 Hz reports two periods and a 15 ms wait.
 
+For a complete example, [Probe](../examples/probe/README.md) builds
+an independent application from a selected installation and compares
+native and browser results.
+
 ## Install selected packages
 
 From the SDK checkout, use the archive above and a fresh destination

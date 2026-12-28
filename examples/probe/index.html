@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Probe · Bloodsport</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10171c;color:#edf3ef;display:grid;place-items:center;min-height:100svh;font:16px system-ui}
+main{width:min(640px,92vw);padding:24px 0}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+small,output,span{font:12px ui-monospace,monospace;color:#97b1bb;letter-spacing:.08em}
+h1{font-size:34px;letter-spacing:-.05em;margin:6px 0 16px}
+canvas{display:block;width:100%;background:#17232b;cursor:none;touch-action:none;border-radius:12px}
+footer{margin:14px 0;color:#aac1cc;font-size:14px}
+button{background:#23343d;color:white;border:1px solid #435862;padding:9px 17px;border-radius:40px;font:inherit;cursor:pointer}
+output{color:#73e3c9;text-align:right}
+</style>
+<main>
+<small>BLOODSPORT &nbsp; / &nbsp; SPATIAL MATH</small>
+<header><h1>Probe</h1><output>Loading…</output></header>
+<canvas width="640" height="480" tabindex="0" aria-label="A box viewed in perspective. Use arrow keys to rotate."></canvas>
+<footer>Move to inspect · Drag or use ← → to rotate<button>Reset</button></footer>
+</main>
+<script type="module">
+const canvas=document.querySelector("canvas"), ctx=canvas.getContext("2d"), status=document.querySelector("output");
+const {instance:{exports:api}}=await WebAssembly.instantiate(await (await fetch("probe.wasm")).arrayBuffer());
+api.__wasm_call_ctors?.();
+if ((api.probe_abi()>>>16)!==1) throw Error("Probe ABI mismatch");
+const ptr=api.blood_alloc(72,16)>>>0;
+if (!ptr) throw Error("No frame storage");
+let x=320,y=240,yaw=.65;
+function line(a,b,c,d,color,width=1) {
+  ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+}
+function draw() {
+  const hit=api.probe_frame(ptr,18,3,x,y,yaw);
+  if (!hit) throw Error("Invalid frame");
+  const p=Array.from(new Float32Array(api.memory.buffer,ptr,18));
+  const color=hit===2?"#76ebc9":"#a5b8c5";
+  ctx.clearRect(0,0,640,480);
+  for(let i=0;i<640;i+=40) line(i,0,i,480,"#22333c");
+  for(let i=0;i<480;i+=40) line(0,i,640,i,"#22333c");
+  for(const face of [[0,1,3,2],[4,5,7,6],[0,1,5,4],[2,3,7,6],[0,2,6,4],[1,3,7,5]]){
+    ctx.beginPath();
+    for(const j of face)ctx.lineTo(p[2*j],p[2*j+1]);
+    ctx.closePath();ctx.fillStyle=color+"10";ctx.fill();
+  }
+  for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit)){
+    const j=i|bit;
+    line(p[2*i],p[2*i+1],p[2*j],p[2*j+1],color,1.8);
+  }
+  for(let i=0;i<16;i+=2){ctx.fillStyle=color;ctx.fillRect(p[i]-3,p[i+1]-3,6,6)}
+  const gold="#ffbe68";
+  line(x,0,x,480,gold+"55");line(0,y,640,y,gold+"55");
+  line(x-12,y,x+12,y,gold,2);line(x,y-12,x,y+12,gold,2);
+  ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.stroke();
+  status.textContent=hit===2?"HIT  /  Z "+p[16].toFixed(2)+" – "+p[17].toFixed(2):"MISS";
+  status.style.color=color;
+  canvas.dataset.frame=JSON.stringify({x,y,yaw,hit,p});
+}
+function move(e){
+  const r=canvas.getBoundingClientRect();
+  const next=Math.round((e.clientX-r.left)*640/r.width);
+  if(e.type==="pointermove"&&canvas.hasPointerCapture(e.pointerId))yaw+=(next-x)/100;
+  x=next;y=Math.round((e.clientY-r.top)*480/r.height);draw();
+}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);move(e)};
+canvas.onpointermove=move;
+canvas.onkeydown=e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();yaw+=e.key==="ArrowLeft"?-.15:.15;draw()}};
+document.querySelector("button").onclick=()=>{x=320;y=240;yaw=.65;draw()};
+addEventListener("pagehide",e=>{if(!e.persisted)api.blood_free(ptr,72)});
+draw();
+</script>
+</html>

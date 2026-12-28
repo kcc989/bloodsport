@@ -27,6 +27,12 @@ adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire work
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
+## Try two packages together
+
+[Probe](examples/probe/README.md) installs only math and input in an
+external workspace, then builds a Linux library and a browser app.
+Rotate the box and inspect where the pointer ray enters and exits.
+
 ## Play Relay
 
 [Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.

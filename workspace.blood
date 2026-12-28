@@ -20,6 +20,7 @@ Workspace {
         "examples/platform-only",
         "examples/platform-only/replay",
         "examples/platformer",
+        "examples/probe",
         "examples/rig-view",
         "examples/skin",
         "extras/action",

@@ -1,0 +1,5 @@
+Package {
+    name: "probe"
+    deps: [Dep { name: "bs_math" }, Dep { name: "input" }]
+    ffi: Ffi { symbols: ["probe_abi", "probe_frame"] }
+}

@@ -14,7 +14,7 @@ mkdir -p target
 python3 scripts/check-web-manifests.py
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
-    examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer} extras \
+    examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer,probe} extras \
     packages/{animation,assets,audio,gfx,input,math,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
 "$blood" run courier.main
