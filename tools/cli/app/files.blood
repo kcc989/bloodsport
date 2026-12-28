@@ -19,7 +19,20 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
 priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
     let source = read_text(path)?
     try { std.json.Value.parse(source)? } catch {
-        _ => fail Problem { message: "$path is not valid JSON", code: "invalid_json", details: Details {} },
+        std.json.Bad { at, .. } => {
+            let line: u64 = 1
+            let column: u64 = 1
+            for i in 0..std.num.min(at, source.len()) {
+                if source.byte(i) == '\n' {
+                    line += 1
+                    column = 1
+                } else { column += 1 }
+            }
+            fail Problem {
+                message: "$path is not valid JSON: line $line column $column", code: "invalid_json",
+                details: facts([("line", count(line)), ("column", count(column)), ("path", word(path))]),
+            }
+        },
     }
 }
 

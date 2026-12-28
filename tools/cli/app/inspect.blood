@@ -1,0 +1,138 @@
+/// `bloodsport inspect`: reads a saved trace without running a program.
+namespace bs_cli
+
+/// What to show. The command needs exactly one of the first six.
+priv struct View {
+    stream: Option<str>,
+    schema: bool,
+    list: bool,
+    timeline: bool,
+    breakpoint: Option<str>,
+    snapshot: Option<i64>,
+    /// The streams that a timeline or breakpoint shows. Empty for all.
+    select: Vec<str>,
+    ticks: str,
+}
+
+/// The first and last tick of `START:END`.
+priv fn window(ticks: str) -> (u64, u64) fails { Problem } {
+    let parts = ticks.split(":")
+    if parts.len() == 2 {
+        let first = digits(parts[0].trim())
+        let last = digits(parts[1].trim())
+        if first is .Some(start) && last is .Some(end) && start <= end { return (start, end) }
+    }
+    fail problem("invalid tick interval")
+}
+
+priv fn digits(source: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(source)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+/// The lines to print.
+priv fn inspect(trace: std.json.Value, view: View) -> Vec<str> fails { Problem } {
+    let modes: Vec<bool> = [
+        view.stream.is_some(), view.schema, view.list, view.timeline, view.breakpoint.is_some(), view.snapshot.is_some(),
+    ]
+    let chosen: u64 = 0
+    for mode in modes { if mode { chosen += 1 } }
+    if chosen != 1 { fail misuse("use one of --stream, --object, --schema, --list, --timeline, --breakpoint and --snapshot") }
+    let ticks = saved_ticks(trace)?
+    let older = text(trace, "format") != TRACE_FORMAT
+    if older != is_older_example(text(trace, "example")) { fail problem("unsupported format or example") }
+    let schema = trace.get_view("trace_schema")
+    if view.select.len() > 0 {
+        if !view.timeline && view.breakpoint.is_none() { fail problem("--select requires --timeline or --breakpoint") }
+        for name in view.select {
+            let known = if schema is .Some(rules) { member(rules, "streams")?.get_view(name).is_some() } else { false }
+            if !known { fail problem("unknown registered stream: $name") }
+        }
+    }
+    if view.schema {
+        if schema is .Some(rules) { return [rules.encode()] }
+        fail problem("no registered trace schema")
+    }
+    if view.snapshot is .Some(tick) {
+        if older || tick < 0 || tick.to_u64() >= ticks.len() { fail problem("no snapshot at requested tick") }
+        return [member(ticks[tick.to_u64()], "snapshot")?.encode()]
+    }
+    let (first, last) = window(view.ticks)?
+    let end = std.num.min(last.saturating_add(1), ticks.len())
+    if view.timeline || view.breakpoint.is_some() {
+        if older || first >= ticks.len() { fail problem("expected a v2 trace and nonempty tick interval") }
+        return timeline(trace, first, end, view)?
+    }
+    let out: Vec<str> = []
+    let names: Vec<str> = []
+    for tick in first..std.num.max(first, end) {
+        let rows: Vec<std.json.Value> = []
+        if older { rows.push(member(ticks[tick], "sample")?.to_owned()) }
+        else {
+            let found = list_of(member(ticks[tick], "streams")?)?
+            for i in 0..found.len() { rows.push(found[i].clone()) }
+        }
+        for row in rows {
+            if whole(row, "tick") != Option.Some(tick) { fail problem("observation tick mismatch") }
+            let name = text(row, "stream")
+            if view.stream is .Some(wanted) { if wanted != name { continue } }
+            if view.list && !names.contains(name) { names.push(name) }
+            out.push(row.encode())
+        }
+    }
+    if out.len() == 0 { fail problem("no samples in requested stream and range") }
+    if view.list {
+        names.sort()
+        return [array([word(name) for name in names]).encode()]
+    }
+    out
+}
+
+/// One compact row for each tick, or only the first tick where the breakpoint holds.
+priv fn timeline(trace: std.json.Value, first: u64, end: u64, view: View) -> Vec<str> fails { Problem } {
+    let ticks = saved_ticks(trace)?
+    let inputs = list_of(member(trace, "inputs")?)?
+    let rule: Option<std.json.Value> = .None
+    let schema = trace.get_view("trace_schema")
+    if schema is .Some(rules) { check_schema(rules)? }
+    if view.breakpoint is .Some(source) {
+        let .Some(rules) = schema else { fail problem("breakpoints require a registered trace schema") }
+        rule = .Some(breakpoint(parse(source)?, rules)?)
+    }
+    let out: Vec<str> = []
+    for tick in first..end {
+        let sample = ticks[tick]
+        if schema is .Some(rules) { check_tick(rules, sample, tick)? }
+        let rows = list_of(member(sample, "streams")?)?
+        let kept: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            if whole(rows[i], "tick") != Option.Some(tick) { fail problem("observation tick mismatch") }
+            if view.select.len() == 0 || view.select.contains(text(rows[i], "stream")) { kept.push(rows[i].clone()) }
+        }
+        let row: Vec<(str, std.json.Value)> = [
+            ("tick", count(tick)), ("input", inputs[tick].clone()), ("state_hash", member(sample, "state_hash")?.to_owned()),
+            ("input_hash", member(sample, "input_hash")?.to_owned()), ("streams", array(kept)),
+        ]
+        if rule is .Some(wanted) {
+            if !holds(wanted, sample)? { continue }
+            let snapshot = member(sample, "snapshot")?
+            check_snapshot(snapshot)?
+            row.push(("snapshot", snapshot.to_owned()))
+            return [canonical(facts(row))]
+        }
+        out.push(canonical(facts(row)))
+    }
+    if rule.is_some() { fail problem("no matching breakpoint in requested interval") }
+    out
+}
+
+/// A breakpoint is an assertion for any tick, so it names none.
+priv fn breakpoint(rule: std.json.Value, schema: std.json.Value) -> std.json.Value fails { Problem } {
+    if !rule.is_object() || rule.get_view("tick").is_some() { fail problem("expected a JSON assertion without tick") }
+    let rows: Vec<(str, std.json.Value)> = [("tick", count(0))]
+    if rule is .Object { keys: names, values } {
+        for i in 0..names.len() { rows.push((names[i].clone(), values[i].clone())) }
+    }
+    let full = facts(rows)
+    check_assertion(full, 1, schema)?
+    full
+}
