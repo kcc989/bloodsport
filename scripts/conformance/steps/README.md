@@ -1,8 +1,8 @@
 # Footwork
 
-![A reversed stride in the external Chromium client](footwork.png)
+![A fast landing in the external Chromium client](footwork.png)
 
-Compare an abrupt clip switch, a crossfade that can be interrupted, and two
+Compare an abrupt clip switch, a crossfade that can be interrupted, and four
 ways of correcting the same blended pose. The application owns the input
 tape, 60 Hz clock, one dynamic ball, a moving deck, contact policy and
 render loop. No scene registry, controller or world package is installed.
@@ -20,7 +20,7 @@ scripts/conformance/steps/install.sh ../my-footwork
 
 The installer creates and audits a source kit, cooks the mesh, builds the
 native and WASM libraries, plays the same tape on both, checks GPU readback
-and writes `report.json` and 40 PNGs into the project. To try an edit,
+and writes `report.json` and 132 capture PNGs plus a viewer screenshot into the project. To try an edit,
 change `app/steps.blood` and rerun the first two Python commands below.
 The viewer only serves files from `web`.
 
@@ -34,7 +34,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 Open [the local viewer](http://127.0.0.1:8000/). Scrub to tick 34 and
 switch policies. Play at normal or quarter speed through ticks 39 and
 44. The camera follows forward travel, so use the live sole readouts
-for world-space drift. At tick 12 press **Jump here** to replace one input
+for world-space drift. At tick 105 compare **Early release** and
+**Release + root limit**. The viewer shows signed root velocity in Z and
+the speed of the releasing marker relative to the translating deck. At tick 12 press **Jump here** to replace one input
 and resimulate. **Original input** restores the tape. The viewer samples
 a precomputed two-second replay and can skip display frames. A loop wrap
 restarts the experiment.
@@ -55,7 +57,7 @@ restarts the experiment.
   deck. Walking, running and reversing share a normalized phase. At every
   clip change the application freezes the previous pre-IK pose and calls
   `animation.fade_locals` for nine ticks. Corrections never feed into the
-  next blend or physics step.
+  next blend. One policy limits the next velocity request as described below.
 * For each leg, the application casts below its lowest animated vertex,
   excluding the ball. A positive support query, root contact and a
   separation below 45 mm can acquire a plant. It retains that **same
@@ -66,10 +68,22 @@ restarts the experiment.
   horizontal correction at 340 mm and tapers it beyond 700 mm. It also
   lifts the visual mesh to clear the probed plane. That can move the
   entire visible character away from its physical root.
+* Early release uses `animation.support_fade` with the deck handle. Losing
+  support, exceeding leg span by 20 mm or pulling a marker over 300 mm
+  retires that plant until a new touchdown. The fade takes five ticks
+  while the original plant signal remains active and three otherwise.
+  It blends the target toward the current pose while retaining the probed
+  floor as a lower bound. A released sole may still receive vertical IK.
+* Release + root limit also projects each active leg's reach sphere onto
+  the forward axis. The next supported velocity request can consume half
+  the remaining space, subject to a minimum of half the requested speed.
+  This application chooses responsiveness over a strict reach guarantee.
+  It never reverses a request, edits a solver position or slows a jump.
+  It makes no attempt to regain lost distance.
 * [Native](capture.c) and [browser](steps.js) hosts reuse the rig viewer's
   texture layout, camera and batch functions. [The test](check.py) compares
   every pose palette and trace, then reads the actual skinned vertex buffers
-  on both targets at ticks 34, 44, 70, 97 and 106. It checks them against
+  on both targets at ticks 26–27, 34, 44, 70, 97 and 104–108. It checks them against
   CPU deformation and restores camera travel to verify both sole markers.
 
 ## What the measurements mean
@@ -86,20 +100,41 @@ They exclude rendering. They cannot establish a frame budget.
 | Fade | 46 mm | 214 mm | 114 mm | 127 mm | 481 mm | 282 mm |
 | Full IK | 148 mm | 420 mm | 170 mm | 5.7 mm | 201 mm | 109 mm |
 | Limited pull | 110 mm | 279 mm | 0 mm | 22.8 mm | 278 mm | 152 mm |
+| Early release | 81 mm | 335 mm | 0 mm | 19.3 mm | 450 mm | 245 mm |
+| Release + root limit | 81 mm | 273 mm | 0 mm | 19.3 mm | 429 mm | 233 mm |
 
 Step is the largest displacement of any corresponding vertex in world
 space over one fixed tick. Penetration uses the lower of the two visible
 leg meshes relative to the level deck. Drift is the 3D RMS distance from
 the retained vertex to its moving anchor. The hard cut changes touchdown
-times and is excluded from the paired drift comparison. The other three
-policies use identical anchors and all 102 full-weight observations.
-The full IK limb span after rate-limited root drop defines a fixed split
-of 72 reachable and 30 unreachable observations, with 10 µm tolerance.
-The limited policy never reclassifies a goal after reducing its pull.
+times and is excluded from the paired drift comparison. All other
+policies use the same 102 nominal full-weight observations, **including
+released markers**. Touchdown times and vertex IDs agree. Each policy
+records its own deck anchor at touchdown and keeps it through release.
+The full IK limb span after rate-limited root drop defines the reference
+split of 72 reachable and 30 unreachable observations, with 10 µm
+tolerance. These labels stay fixed even when root travel changes.
 
-**The complete trace misses the 30 mm target.** The limited policy keeps
-the mesh above the plane, but offsets its visual root by up to 89 mm and
-increases overall drift relative to full IK. These deliberately difficult
-reversals and a 5 m/s landing expose the cost of holding a plant after
-the authored motion has moved on. A production application needs contact
-markers and a release policy suited to its clips.
+## Motion during release
+
+| Policy | Full-weight samples | Release samples | Peak speed | RMS speed | RMS at original releases | Max visual root offset |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full IK | 102 | 30 | 24.25 m/s | 9.53 m/s | 9.53 m/s | 45 mm |
+| Limited pull | 102 | 30 | 16.68 m/s | 7.46 m/s | 7.46 m/s | 89 mm |
+| Early release | 74 | 39 | 20.08 m/s | 7.80 m/s | 6.01 m/s | 15 mm |
+| Release + root limit | 75 | 39 | 16.37 m/s | 7.12 m/s | 5.57 m/s | 7.9 mm |
+
+Each sample tracks one retained mesh vertex relative to the deck over a
+1/60 s tick of declining anchor weight. The last speed column uses the
+same 30 full IK release observations for all four policies. Native and
+browser GPU buffers independently reproduce each peak to within 0.001 m/s.
+These speeds measure visual motion. There are no foot colliders.
+
+**Every policy misses the 30 mm overall drift target.** Early release
+alone increases peak speed over limited pull. Reducing 17 velocity
+requests cuts the peak and limits root offset, but costs 0.31 m of
+forward travel. Total absolute Z travel falls from 3.728 to 3.417 m.
+The coordinated policy still shows a 273 mm vertex step on landing,
+and its error on originally unreachable goals is more than twice that of
+full IK. These clip-specific thresholds illustrate a tradeoff for the
+application. They are unsuitable as universal controller defaults.

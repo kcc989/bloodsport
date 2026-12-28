@@ -1,13 +1,19 @@
 {
-  "revision": "cc42c9494fdf997f2ac131e09d4d60014680d87a",
-  "archive_sha256": "aa672fd7d03612ac6409d01fb64cd1e679993d020d8a4904628a3f62e3812961",
+  "revision": "69e856c45c846896bd50bfb8db573eb924d836e3",
+  "archive_sha256": "37a7c701bf0ceb5081ec3acae7693d7854b9927edd65cb295afe3b4fd5621249",
   "chromium": "156.0.8078.79",
   "ticks": [
+    26,
+    27,
     34,
     44,
     70,
     97,
-    106
+    104,
+    105,
+    106,
+    107,
+    108
   ],
   "modes": {
     "cut": {
@@ -15,10 +21,16 @@
       "switch_mm": 762.99,
       "penetration_mm": 72.811,
       "net_visual_offset_mm": 0.0,
-      "native_ms": 89.462,
-      "browser_ms": 82,
+      "native_ms": 17.437,
+      "browser_ms": 76.1,
       "max_skin_error_m": 5.960464477539063e-08,
       "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -31,6 +43,15 @@
       "switch_mm": 46.429,
       "penetration_mm": 113.668,
       "net_visual_offset_mm": 0.0,
+      "reduced_commands": 0,
+      "baseline_release_peak_mps": 10.092,
+      "baseline_release_rms_mps": 4.095,
+      "release_ticks": 30,
+      "release_peak_mps": 10.092,
+      "release_rms_mps": 4.095,
+      "held_samples": 102,
+      "final_z_m": 3.1447,
+      "path_m": 3.7276,
       "reachable": {
         "n": 72,
         "horizontal_rms_mm": 122.57,
@@ -46,10 +67,16 @@
         "horizontal_rms_mm": 277.192,
         "spatial_rms_mm": 282.006
       },
-      "native_ms": 102.328,
-      "browser_ms": 134.9,
+      "native_ms": 18.724,
+      "browser_ms": 89.7,
       "max_skin_error_m": 5.960464477539063e-08,
       "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -62,6 +89,15 @@
       "switch_mm": 148.357,
       "penetration_mm": 170.233,
       "net_visual_offset_mm": 45.0,
+      "reduced_commands": 0,
+      "baseline_release_peak_mps": 24.25,
+      "baseline_release_rms_mps": 9.528,
+      "release_ticks": 30,
+      "release_peak_mps": 24.25,
+      "release_rms_mps": 9.528,
+      "held_samples": 102,
+      "final_z_m": 3.1447,
+      "path_m": 3.7276,
       "reachable": {
         "n": 72,
         "horizontal_rms_mm": 3.211,
@@ -77,10 +113,20 @@
         "horizontal_rms_mm": 104.765,
         "spatial_rms_mm": 108.993
       },
-      "native_ms": 20.921,
-      "browser_ms": 48.4,
+      "native_ms": 27.945,
+      "browser_ms": 52.5,
+      "gpu_release_peak_mps": {
+        "native": 24.250201104193323,
+        "web": 24.250201104193323
+      },
       "max_skin_error_m": 5.960464477539063e-08,
       "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -93,6 +139,15 @@
       "switch_mm": 110.337,
       "penetration_mm": 0,
       "net_visual_offset_mm": 88.651,
+      "reduced_commands": 0,
+      "baseline_release_peak_mps": 16.678,
+      "baseline_release_rms_mps": 7.455,
+      "release_ticks": 30,
+      "release_peak_mps": 16.678,
+      "release_rms_mps": 7.455,
+      "held_samples": 102,
+      "final_z_m": 3.1447,
+      "path_m": 3.7276,
       "reachable": {
         "n": 72,
         "horizontal_rms_mm": 3.318,
@@ -108,10 +163,120 @@
         "horizontal_rms_mm": 139.664,
         "spatial_rms_mm": 151.843
       },
-      "native_ms": 27.06,
-      "browser_ms": 54.4,
+      "native_ms": 55.942,
+      "browser_ms": 125.4,
+      "gpu_release_peak_mps": {
+        "native": 16.677858275792843,
+        "web": 16.677858275792843
+      },
       "max_skin_error_m": 5.960464477539063e-08,
       "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "release": {
+      "peak_mm": 334.942,
+      "switch_mm": 81.441,
+      "penetration_mm": 0,
+      "net_visual_offset_mm": 15.0,
+      "reduced_commands": 0,
+      "baseline_release_peak_mps": 16.043,
+      "baseline_release_rms_mps": 6.01,
+      "release_ticks": 39,
+      "release_peak_mps": 20.084,
+      "release_rms_mps": 7.804,
+      "held_samples": 74,
+      "final_z_m": 3.1447,
+      "path_m": 3.7276,
+      "reachable": {
+        "n": 72,
+        "horizontal_rms_mm": 6.453,
+        "spatial_rms_mm": 19.327
+      },
+      "unreachable": {
+        "n": 30,
+        "horizontal_rms_mm": 441.265,
+        "spatial_rms_mm": 450.377
+      },
+      "all": {
+        "n": 102,
+        "horizontal_rms_mm": 239.371,
+        "spatial_rms_mm": 244.79
+      },
+      "native_ms": 142.01,
+      "browser_ms": 56.3,
+      "gpu_release_peak_mps": {
+        "native": 20.084139858590596,
+        "web": 20.084139858590596
+      },
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "coordinated": {
+      "peak_mm": 273.137,
+      "switch_mm": 81.451,
+      "penetration_mm": 0,
+      "net_visual_offset_mm": 7.872,
+      "reduced_commands": 17,
+      "baseline_release_peak_mps": 14.159,
+      "baseline_release_rms_mps": 5.567,
+      "release_ticks": 39,
+      "release_peak_mps": 16.373,
+      "release_rms_mps": 7.115,
+      "held_samples": 75,
+      "final_z_m": 2.8342,
+      "path_m": 3.4171,
+      "reachable": {
+        "n": 72,
+        "horizontal_rms_mm": 6.456,
+        "spatial_rms_mm": 19.328
+      },
+      "unreachable": {
+        "n": 30,
+        "horizontal_rms_mm": 419.027,
+        "spatial_rms_mm": 428.616
+      },
+      "all": {
+        "n": 102,
+        "horizontal_rms_mm": 227.314,
+        "spatial_rms_mm": 233.016
+      },
+      "native_ms": 24.078,
+      "browser_ms": 37.8,
+      "gpu_release_peak_mps": {
+        "native": 16.373170826356457,
+        "web": 16.373170826356457
+      },
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
