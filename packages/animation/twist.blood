@@ -68,7 +68,11 @@ pub fn limit_joint(rest:bloodshot.RigidQuat, current:bloodshot.RigidQuat,
     let swing = parts.swing
     if parts.angle>limit.swing {
         let v = bloodshot.v3(swing.x,swing.y,swing.z)
-        swing = turn_about(v.unit(),limit.swing)
+        let axis = limit.axis.unit()
+        // A singular decomposition may retain a tiny axial projection.
+        // Remove it before shortening the swing to a nonsingular angle.
+        let plane = v.sub(axis.mul(v.dot(axis)))
+        swing = turn_about(plane.unit(),limit.swing)
     }
     let t = std.f32.max(limit.low,std.f32.min(limit.high,parts.twist))
     rest.mul(swing).mul(turn_about(limit.axis.unit(),t)).normalized()
@@ -134,6 +138,9 @@ test "swing cone and signed twist limits handle rest, antipodes and singular hal
     }
     let bad = try { let _ = swing_twist(id,q,x.mul(0.5))?; false } catch { SkinError.Geometry=>true,_=>false }
     assert bad
+    cap.low = 0.5
+    let invalid = try { let _ = limit_joint(rest,q,cap)?; false } catch { SkinError.Influence=>true,_=>false }
+    assert invalid
 }
 
 test "weighted twist through bent three-node chain preserves tip rotation" {
@@ -158,4 +165,12 @@ test "weighted twist through bent three-node chain preserves tip rotation" {
     chain[1].weight = 0.9
     let bad = try { let _ = spread_twist(rig,chain,x,mut pose)?; false } catch { SkinError.Influence=>true,_=>false }
     assert bad
+    chain[1].weight = 0.3
+    let gap = try { let _ = spread_twist(rig,[chain[0],chain[2]],x,mut pose)?; false }
+        catch { SkinError.Hierarchy=>true,_=>false }
+    assert gap
+    pose[1].scale = bloodshot.v3(2.0,1.0,1.0)
+    let scaled = try { let _ = spread_twist(rig,chain,x,mut pose)?; false }
+        catch { SkinError.Geometry=>true,_=>false }
+    assert scaled
 }
