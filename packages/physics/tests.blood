@@ -1277,3 +1277,42 @@ test "stored convex shapes provide independent prepared casts with world-scoped 
         assert w.close() && w.prepared_casts() is .None && other.close()
     }
 }
+
+test "joint inspection follows drives, restored handles and invalidation" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.2 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
+        let left = Vector { x:0.75,y:0.25,z:-0.5 }
+        let right = Vector { x:0.3,y:-0.2,z:0.1 }
+        let fixed = w.attach(b,a,.Fixed,left,right).get()?
+        let f = w.joint_info(fixed).get()?
+        assert f.first==b && f.second==a
+        let .Fixed { left:l,right:r } = f.link else { assert false; return }
+        assert l.x==0.75 && l.z== -0.5 && r.y== -0.2 && w.detach(fixed)
+        assert w.joint_info(fixed) is .None
+        let free = w.attach(a,b,.Spherical,left,right).get()?
+        assert w.joint_info(free).get()?.link is .Spherical { .. }
+        assert w.detach(free)
+        let j = w.attach_axis(a,b,AxisJoint { kind:.Hinge,axis:Vector { z:2.0 },left_anchor:left,right_anchor:right,contacts:true }).get()?
+        assert w.set_limits(j,-1.2,0.8) && w.set_motor(j,.Position { target:0.3,stiffness:20.0,damping:4.0,maximum:10.0 })
+        let encoded = w.save_bytes().get()?
+        let copy = World.load_bytes(encoded).get()?
+        assert copy.joint_info(j) is .None
+        let handle = copy.joint_at(0).get()?
+        let info = copy.joint_info(handle).get()?
+        assert info.first==copy.body_at(0).get()? && info.second==copy.body_at(1).get()?
+        let .Axis { joint,limits,motor } = info.link else { assert false; return }
+        assert joint.axis.z>0.999 && joint.contacts && joint.right_anchor.x==0.3
+        let range = limits.get()?
+        assert range.minimum== -1.2 && range.maximum==0.8
+        let .Position { target,stiffness,damping,maximum } = motor else { assert false; return }
+        assert target==0.3 && stiffness==20.0 && damping==4.0 && maximum==10.0
+        assert copy.set_motor(handle,.Velocity { speed:-1.5,gain:40.0,maximum:15.0 }) && copy.clear_limits(handle)
+        let .Axis { limits:off,motor:drive,.. } = copy.joint_info(handle).get()?.link else { assert false; return }
+        let .Velocity { speed,gain,maximum:cap } = drive else { assert false; return }
+        assert off is .None && speed== -1.5 && gain==40.0 && cap==15.0
+        assert copy.remove(info.second) && copy.joint_info(handle) is .None
+        assert copy.close() && w.close() && w.joint_info(j) is .None
+    }
+}
