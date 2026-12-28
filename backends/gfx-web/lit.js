@@ -37,13 +37,14 @@ export function litCache(device, capacity) {
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
     {bind = null, joints = 0, morph = null, shadowSize = 1024, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
-     smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
+     frames = false, smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
      blend = "over", overlay = false,
      initialLimit = Number.MAX_SAFE_INTEGER, frameLimit = Number.MAX_SAFE_INTEGER} = {}) {
   const pixelFormat = atlas.format ?? "rgba8unorm";
   if (!["rgba8unorm","rgba8unorm-srgb","bgra8unorm"].includes(pixelFormat) ||
       !["nearest","linear"].includes(filter) || !["clamp-to-edge","repeat"].includes(address) ||
       !["none","front","back"].includes(cull) || !["over","add"].includes(blend) ||
+      typeof frames !== "boolean" || (frames && morph===null) ||
       typeof smooth !== "boolean" || typeof overlay !== "boolean" || (smooth && !joints))
     throw RangeError("Invalid material");
   const max = Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,128<<20);
@@ -52,7 +53,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       casterCount < 3 || casterCount % 3 || casterCount > indices.length ||
       indices.length % 3 || !indices.subarray(0, casterCount).every(i => i < stride) ||
       !indices.subarray(casterCount).every(i => i >= stride && i < stride + receivers) ||
-      16 * (stride * capacity * (smooth ? 2 : 1) + receivers) > max || indices.byteLength > device.limits.maxBufferSize)
+      16 * (stride * capacity * (frames ? 3 : smooth ? 2 : 1) + receivers) > max || indices.byteLength > device.limits.maxBufferSize)
     throw RangeError("Invalid draw ranges");
   if (![256, 512, 1024, 2048].includes(shadowSize) ||
       !Number.isInteger(joints) || joints < 0 || joints > 64 ||
@@ -80,12 +81,14 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       || !(rgba instanceof Uint8Array) || rgba.length !== width*height*4
       || ![initialLimit,frameLimit].every(x => Number.isSafeInteger(x) && x >= 0)
       || (cache && cache.device !== device)) throw RangeError("Invalid atlas, device or transfer limits");
-  const targets = morph === null ? 0 : morph.length/(3*stride);
+  const targets = morph === null ? 0 : (morph.length-(frames ? 7*stride : 0))/((frames ? 9 : 3)*stride);
   if (morph !== null && (!joints || smooth || !(morph instanceof Float32Array) ||
       !Number.isInteger(targets) || targets<1 || targets>256 || stride*targets>4194304 ||
       morph.byteLength>max || capacity*targets*4>max || device.limits.maxStorageBuffersPerShaderStage<5 ||
       device.limits.maxBindingsPerBindGroup<10 || !morph.every(Number.isFinite)))
     throw RangeError("Invalid morph storage");
+  if (frames) for (let i=6;i<7*stride;i+=7)
+    if (Math.abs(morph[i])!==1) throw RangeError("Invalid tangent handedness");
   const cost = (morph?.byteLength ?? 0) + indices.byteLength + (joints ? bind.length : 0) + rgba.length;
   const tail = indices.length - casterCount;
   const format = navigator.gpu.getPreferredCanvasFormat();
@@ -114,7 +117,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const texture = (w, h, usage = 0) => device.createTexture({size: [w, h], format: "depth32float",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | usage});
   const pool = cache ?? litCache(device, 1);
-  const shape = [stride, joints, targets, indices.length, casterCount, receivers, width, height, pixelFormat, smooth].join("/");
+  const shape = [stride, joints, targets, indices.length, casterCount, receivers, width, height, pixelFormat, smooth, frames].join("/");
   const lease = pool.acquire(revision, shape, () => {
     if (cost > initialLimit) throw RangeError("Initial transfer budget exceeded");
     const index = buffer(indices.byteLength, GPUBufferUsage.INDEX);
@@ -134,7 +137,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     entries: [{binding:0, resource:{buffer:view}}]}) : null;
   const sampler = device.createSampler({minFilter:filter, magFilter:filter,
     addressModeU:address, addressModeV:address});
-  const positions = buffer(16 * (stride * capacity * (smooth ? 2 : 1) + receivers), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const positions = buffer(16 * (stride * capacity * (frames ? 3 : smooth ? 2 : 1) + receivers), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const coefficients = targets ? buffer(capacity*targets*4,GPUBufferUsage.STORAGE) : null;
   let palette, group;
   if (compute) {
@@ -164,7 +167,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           !(vertices instanceof Uint8Array)) throw RangeError("Bad frame");
       const header = new DataView(constants.buffer, constants.byteOffset);
       const strips = smooth && constants.length >= 160 ? header.getUint32(156,true) : 0;
-      if (header.getFloat32(92,true) !== Number(smooth) || strips > 64 ||
+      if (header.getFloat32(92,true) !== (frames ? 2 : Number(smooth)) || strips > 64 ||
           constants.length !== (smooth ? 160+48*strips : 112)) throw RangeError("Invalid lighting");
       const n = header.getUint32(100, true);
       if (header.getUint32(96, true) !== stride || n > capacity ||
@@ -220,15 +223,18 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     },
     // Snapshot the last submitted instance prefix. Queue the copy before
     // yielding so the next submission can safely reuse the position buffer.
-    async readVertices(limit) {
-      const size = active*16;
+    async readVertices(limit,includeFrames=false) {
+      if (includeFrames && !frames) throw RangeError("No surface frames");
+      const prefix = active*16;
+      const size = includeFrames ? prefix*3 : prefix;
       if (closed || reading || !size) throw Error("No available vertices");
       if (!Number.isSafeInteger(limit) || size>limit) throw RangeError("Readback budget");
       const stage=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       reading=true;
       try {
         const encoder=device.createCommandEncoder();
-        encoder.copyBufferToBuffer(positions,0,stage,0,size);
+        encoder.copyBufferToBuffer(positions,0,stage,0,prefix);
+        if (includeFrames) encoder.copyBufferToBuffer(positions,positions.size-2*prefix,stage,prefix,2*prefix);
         device.queue.submit([encoder.finish()]);
         await stage.mapAsync(GPUMapMode.READ);
         const result=new Uint8Array(stage.getMappedRange()).slice();

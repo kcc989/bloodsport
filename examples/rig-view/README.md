@@ -1,6 +1,6 @@
 # Survey crew
 
-See [morph targets](MORPH.md) for per-instance shape weights, CPU comparison, GPU readback and the standalone SDK test.
+See [surface frames](FRAMES.md) for GPU normal and tangent offsets under nonuniform scale. See [morph targets](MORPH.md) for per-instance shape weights, CPU comparison, GPU readback and the standalone SDK test.
 
 See [cooked runtime](COOKED.md) for verified BMAS mesh, clip and material loading in both hosts.
 

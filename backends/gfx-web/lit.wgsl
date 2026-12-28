@@ -33,6 +33,7 @@ struct Surface {
     @location(1) albedo: vec3f,
     @location(2) uv: vec2f,
     @location(4) normal: vec3f,
+    @location(5) tangent: vec4f,
     @location(3) @interpolate(flat) textured: u32,
 }
 fn project(p: vec3f) -> vec4f {
@@ -50,10 +51,18 @@ fn project(p: vec3f) -> vec4f {
     if (view.focus.w == 1.0 && k*view.draw.x+i < view.draw.x*view.draw.y) {
         normal = vertices[arrayLength(&vertices)-1u-(k*view.draw.x+i)].position;
     }
+    var tangent = vec4f(0);
+    let index = k*view.draw.x+i;
+    let activeCount = view.draw.x*view.draw.y;
+    if (view.focus.w == 2.0 && index < activeCount) {
+        let at = arrayLength(&vertices)-2u*activeCount+2u*index;
+        normal = vertices[at].position;
+        tangent = vec4f(vertices[at+1u].position,bitcast<f32>(vertices[at+1u].rgb));
+    }
     let clip = project(vertex.position);
     return Surface(clip, vertex.position, unpack4x8unorm(vertex.rgb).bgr,
                    vec2f(vec2u(vertex.rgb, vertex.rgb >> 15u) & vec2u(32767u)) / 32767.0,
-                   normal, vertex.rgb >> 31u);
+                   normal, tangent, vertex.rgb >> 31u);
 }
 fn visibility(p: vec3f) -> f32 {
     let q = light_clip(p);
@@ -86,6 +95,12 @@ override coverage: bool = false;
         let local = max(dot(n,delta/distance),0.0)*falloff*falloff;
         lit = view.directional.rgb*direct + vec3f(view.directional.a) + view.radiance*local;
     }
+    // Directional sheen follows the deformed tangent instead of a world axis.
+    if (dot(in.tangent.xyz,in.tangent.xyz)>0.0001 && direct>0.0) {
+        let h = normalize(normalize(view.sun.xyz)+normalize(view.eye.xyz-in.world));
+        let axis = dot(h,normalize(in.tangent.xyz));
+        lit += vec3f(0.52*direct*pow(max(dot(n,h),0.0),6.0)*exp(-32.0*axis*axis));
+    }
     let fog = smoothstep(2.0, 6.3, length(in.world.xz));
     var color = in.albedo;
     if (in.textured != 0u) {
@@ -111,7 +126,7 @@ struct Joint { x: vec4f, y: vec4f, z: vec4f }
 fn skin(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
     if (i >= view.draw.x * view.draw.y) { return; }
-    deform(i,vec3f(0));
+    deform(i,vec3f(0),vec3f(0),vec4f(0));
 }
 
 // Target-major tightly packed XYZ offsets, instance-major signed weights.
@@ -123,23 +138,65 @@ fn morph_skin(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
     let stride = view.draw.x;
     if (i >= stride * view.draw.y) { return; }
-    let targets = arrayLength(&offsets)/(3u*stride);
+    let frames = view.focus.w == 2.0;
+    let start = select(0u,7u*stride,frames);
+    let step = select(3u,9u,frames);
+    let targets = (arrayLength(&offsets)-start)/(step*stride);
+    var n = vec3f(0);
+    var tangent = vec3f(0);
+    var hand = 0.0;
+    if (frames) {
+        let b=7u*(i%stride);
+        n=offset3(b);
+        tangent=offset3(b+3u);
+        hand=offsets[b+6u];
+    }
     var delta = vec3f(0);
     for (var t=0u; t<targets; t++) {
         let w = coefficients[(i/stride)*targets+t];
-        let j = 3u*(t*stride+i%stride);
-        delta += w*vec3f(offsets[j],offsets[j+1u],offsets[j+2u]);
+        let j = start+step*(t*stride+i%stride);
+        delta += w*offset3(j);
+        if (frames) {
+            n += w*offset3(j+3u);
+            tangent += w*offset3(j+6u);
+        }
     }
-    deform(i,delta);
+    deform(i,delta,n,vec4f(tangent,hand));
 }
 
-fn deform(i:u32,delta:vec3f) {
+fn offset3(j:u32) -> vec3f {
+    return vec3f(offsets[j],offsets[j+1u],offsets[j+2u]);
+}
+
+// Mirror animation.skin_frames on the blended linear map. Zero W marks
+// an unusable frame (singular skin or degenerate basis) for readback.
+fn write_frame(i:u32,m:mat3x3f,n:vec3f,t:vec4f) {
+    let at=arrayLength(&skinned)-2u*view.draw.x*view.draw.y+2u*i;
+    skinned[at]=Vertex(vec3f(0),0u);
+    skinned[at+1u]=Vertex(vec3f(0),0u);
+    let cofactor = cross(m[1],m[2]);
+    let det = dot(m[0],cofactor);
+    if (!(abs(det)>0.0)) { return; }
+    let v = (cofactor*n.x+cross(m[2],m[0])*n.y+cross(m[0],m[1])*n.z)/det;
+    if (!(dot(v,v)>1e-18)) { return; }
+    let normal=normalize(v);
+    let axis=m*t.xyz;
+    let projected=axis-normal*dot(normal,axis);
+    if (!(dot(projected,projected)>1e-18)) { return; }
+    let tangent=normalize(projected);
+    if (!(dot(normal,normal)>=0.99 && dot(tangent,tangent)>=0.99)) { return; }
+    skinned[at]=Vertex(normal,0u);
+    skinned[at+1u]=Vertex(tangent,bitcast<u32>(sign(det)*t.w));
+}
+
+fn deform(i:u32,delta:vec3f,n:vec3f,t:vec4f) {
     let row = rows[i % view.draw.x];
     let base = (i / view.draw.x) * view.draw.w;
     let p = vec4f(row.position + delta, 1);
     var result = vec3f(0);
     let bindNormal = vec3f(vec3u(row.joints[0],row.joints[1],row.joints[2]) >> vec3u(16u))/32767.5-1.0;
     var normal = vec3f(0);
+    var linear = mat3x3f();
     var total = 0.0;
     for (var j = 0u; j < 4u; j++) {
         let w = row.weights[j];
@@ -149,12 +206,16 @@ fn deform(i:u32,delta:vec3f) {
             if (view.focus.w == 1.0) {
                 normal += vec3f(dot(m.x.xyz,bindNormal),dot(m.y.xyz,bindNormal),dot(m.z.xyz,bindNormal))*w;
             }
+            if (view.focus.w == 2.0) {
+                linear += transpose(mat3x3f(m.x.xyz,m.y.xyz,m.z.xyz))*w;
+            }
             total += w;
         }
     }
     if (view.focus.w == 1.0) {
         skinned[arrayLength(&skinned)-1u-i] = Vertex(normal,0u);
     }
+    if (view.focus.w == 2.0) { write_frame(i,linear,n,t); }
     skinned[i] = Vertex(result / total, row.rgb);
 }
 
