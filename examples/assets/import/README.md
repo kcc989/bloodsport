@@ -1,5 +1,7 @@
 # From GLB to independently loaded skin, material and animation
 
+For your own model, start with the [offline importer quickstart](MODELS.md).
+
 Run from the checkout after bootstrap with Blood 0.0.25, Python 3,
 Playwright, Chromium at `/usr/bin/chromium` and sha256sum.
 

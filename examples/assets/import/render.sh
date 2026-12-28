@@ -23,7 +23,7 @@ args=(--package assets --package animation --package gfx --gfx-adapter mesh)
 if ((LIT_BASE_LEVEL)); then args+=(--gfx-adapter lit); fi
 python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${args[@]}" > "$stage/members.json"
 python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${args[@]}" > "$stage/audit.json"
-cp -R "$src"/{native,reader,render} "$stage/"
+cp -R "$src"/{native,reader,render,model.py} "$stage/"
 cd "$stage"
 if ((AUTHORED)); then
     cp "$root"/target/assets/alien.glb .

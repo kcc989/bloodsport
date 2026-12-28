@@ -27,9 +27,9 @@ export async function show(job) {
     let count=0,indexCount=0,shared;
     for(const part of job.parts) {
       const input=await Promise.all(["manifest.json","material.json","mesh.bmas","clip.bmas"]
-        .map(f=>load(part.node+"/"+f)));
+        .map(f=>load(part.folder+"/"+f)));
       const info=JSON.parse(new TextDecoder().decode(bytes(input[1])));
-      input.push(info.morph_bytes ? await load(part.node+"/morph.bmas") : empty);
+      input.push(info.morph_bytes ? await load(part.folder+"/morph.bmas") : empty);
       const keys=["schema","base","image_sha256","has_uv0","material","metallic","roughness",
                   "emissive","double_sided","maps"];
       if(shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
@@ -40,8 +40,9 @@ export async function show(job) {
       indexCount+=part.count;
     }
     const pixels=allocate(job.width*job.height*4);
-    const meta=shared.image_bytes ? await load("texture.json") : empty;
-    const blob=shared.image_bytes ? await load("texture.bmas") : empty;
+    const base=job.textures.base??"texture";
+    const meta=shared.image_bytes ? await load(base+".json") : empty;
+    const blob=shared.image_bytes ? await load(base+".bmas") : empty;
     function publish(data) {
       const [m,s]=records[0].input;
       return app.publish_base(...m,...s,...meta,...data,...pixels);
@@ -52,7 +53,8 @@ export async function show(job) {
     for(const desc of shared.maps??[]) {
       const index=["base","normal","orm","emissive"].indexOf(desc.slot);
       if(!job.lit || index<1) throw Error("Unsupported channel");
-      const header=await load(desc.slot+".json"), data=await load(desc.slot+".bmas");
+      const stem=job.textures[desc.slot]??desc.slot;
+      const header=await load(stem+".json"), data=await load(stem+".bmas");
       const {width,height}=JSON.parse(new TextDecoder().decode(bytes(header)));
       if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||
          width*height>4194304) throw Error("Map budget");
