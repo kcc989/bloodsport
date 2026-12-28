@@ -6,11 +6,20 @@ import unittest
 
 from repeat import MODES, combine
 from run import PROFILES, summarize
+from suite import p95_passes
 
 
 class ReportTest(unittest.TestCase):
     def setUp(self):
         self.data = json.loads(Path(__file__).with_name("swiftshader.json").read_text())
+
+    def test_pass_percentile_uses_paired_frames(self):
+        # Each pass has a 7 ms p95, but the peaks happen on different frames.
+        rows = [dict(skin_ms=7, shadow_ms=1, color_ms=1),
+                dict(skin_ms=1, shadow_ms=7, color_ms=1),
+                dict(skin_ms=1, shadow_ms=1, color_ms=7)] * 7
+        rows.append(dict(skin_ms=9, shadow_ms=9, color_ms=9))
+        self.assertEqual(p95_passes(rows), 9)
 
     def test_summary(self):
         self.assertEqual(summarize(self.data, 60, False), self.data["summary"])

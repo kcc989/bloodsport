@@ -9,6 +9,32 @@ Bloodshot core, Rapier and the lit WebGPU adapter. The build checks this
 exact dependency set and audits the installation. There is no world,
 scheduler or entity package in the project.
 
+## One-command comparison
+
+On Linux, use the [prerequisites below](#reproduce-on-linux) with Blood
+on PATH. For a short software check, run from the repository root.
+
+```sh
+python3 scripts/conformance/crowd/suite.py ../crossing-preview
+```
+
+On Apple Silicon, follow the [hardware setup](#apple-silicon-hardware-run)
+and run `scripts/conformance/crowd/apple.sh ../crossing-apple reference`.
+Both commands need a new output directory. The Linux run uses 12 measured
+frames per mode at 720p on SwiftShader to check the workflow. The Apple
+path requests 600 per mode at 1440p on a non-fallback Apple WebGPU adapter.
+
+Open `summary.md` in the output directory. The script checks that the
+isolated CPU and browser runs use the same compiled artifacts. It compares
+the final solver bytes and both captures across the four read strategies.
+Use **Browser simulation** for the 4 ms target and **Synchronized** to
+inspect total measured latency. This includes waiting for timestamp
+readback and cannot establish display FPS. **GPU passes** takes the p95
+after adding skin, shadow and color times within each frame. CPU submission
+can overlap GPU execution. Do not add these columns. Inspect
+`measurement/bulk/report.json` for per-frame solver calls, allocation
+requests and WASM growth.
+
 ## Reproduce on Linux
 
 Use Debian x86-64 with Blood 0.0.25, Node 22+, Chromium at
