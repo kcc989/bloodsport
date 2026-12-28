@@ -1,6 +1,7 @@
 namespace gfx
 
-/// Positions and acceleration use pixels for XY and linear view depth for Z.
+/// Use consistent units across positions, velocity and acceleration. For direct
+/// soft draws XY is in pixels and Z in linear depth. Project world records first.
 /// Capacity is in 64-byte ParticleInst records. The caller owns all births.
 pub struct ParticleStep {
     pub seconds:f32
