@@ -30,6 +30,7 @@ def run(args):
         args.pixels = True
     elif args.mask or args.channel_tolerance:
         raise ValueError("mask and channel tolerance require --visual-only")
+    minimize_pixels = args.visual_only and args.attempts is not None
     budget = 4 if args.attempts is None else args.attempts
     timeout = 30000 if args.timeout_ms is None else args.timeout_ms
     if not (args.allow_tuning and args.roots and args.suite and args.preset and args.seed is not None):
@@ -88,7 +89,10 @@ def run(args):
                   inputs_sha256=source[0]["inputs_sha256"], budget=budget, timeout_ms=timeout)
     if policy:
         report.update(format="bloodsport.sweep-visual.1", policy=policy[1])
-        del report["budget"]
+        if minimize_pixels:
+            report["format"] = "bloodsport.sweep-visual-reduction.1"
+        else:
+            del report["budget"]
     if args.verify and any(canonical(expected.get(k)) != canonical(v) for k, v in report.items()):
         raise ValueError("reduction source or settings changed")
 
@@ -114,33 +118,51 @@ def run(args):
                                  captures=[v["frame_sha256"] for v in views],
                                  renderer=trace["provenance"].get("renderer"),
                                  result_sha256=sweep.observation_digest(views)))
-            if args.pixels and stage is not None:
+            result = outcome(rows, plan["metric"])
+            if args.pixels and (stage is not None or minimize_pixels):
+                renderer = sweep_pixels.renderer_pin(rows) if policy else None
+                evidence = sweep_pixels.capture(stage or Path(tmp), Path(tmp), rows, source, indices, plan,
+                                                args.edge_tolerance, policy, full=len(indices) == len(inputs))
+                if stage is not None:
+                    report["pixels"] = evidence
                 if policy:
-                    report["renderer_sha256"] = sweep_pixels.renderer_pin(rows)
-                report["pixels"] = sweep_pixels.capture(stage, Path(tmp), rows, source, indices, plan,
-                                                        args.edge_tolerance, policy)
-                if policy:
-                    report["diagnosis"] = sweep_pixels.diagnosis(report["pixels"]["frames"], rows[0]["actions"])
-        return outcome(rows, plan["metric"])
+                    diagnosis = sweep_pixels.diagnosis(evidence["frames"], rows[0]["actions"])
+                    if stage is not None:
+                        report.update(renderer_sha256=renderer, diagnosis=diagnosis)
+                    if minimize_pixels:
+                        result.update(public_match=sweep_pixels.retained_observations(rows, source, indices),
+                                      pixel_signature=sweep_pixels.pixel_signature(evidence["frames"],
+                                          rows[0]["actions"], renderer, policy[1]),
+                                      evidence_sha256=sha(evidence), diagnosis=diagnosis)
+        return result
 
     check_builds()
     full = list(range(len(inputs)))
-    if not policy and canonical(run_pair(full)) != canonical(original):
-        raise ValueError("fresh pair differs from source evidence")
     accepted = original
+    if not policy or minimize_pixels:
+        fresh = run_pair(full)
+        if canonical({k: fresh[k] for k in original}) != canonical(original):
+            raise ValueError("fresh pair differs from source evidence")
+        if minimize_pixels:
+            if not fresh["public_match"] or not fresh["pixel_signature"]:
+                raise ValueError("expected a reproducible visual difference outside the selected policy")
+            report["visual_source"] = accepted = fresh
     trials = []
 
     def accepts(indices):
         nonlocal accepted
         pair = run_pair(indices)
-        match = signature(pair) == signature(original)
+        if minimize_pixels:
+            match = pair["public_match"] and pair["pixel_signature"] == report["visual_source"]["pixel_signature"]
+        else:
+            match = signature(pair) == signature(original)
         trials.append(dict(indices=list(indices), matched=match, outcome_sha256=sha(pair)))
         if match:
             accepted = pair
         return match
 
     kept = full
-    if not policy:
+    if not policy or minimize_pixels:
         kept, attempts, complete = audit.minimize(len(inputs), budget, accepts)
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         stage = Path(tmp)/"proof"
@@ -149,7 +171,7 @@ def run(args):
             raise ValueError("reduced pair failed fresh confirmation")
         check_builds()
         report.update(kept=kept)
-        if not policy:
+        if not policy or minimize_pixels:
             report.update(reduced=accepted, attempts=attempts, trials=trials, shortest_verified=complete,
                           scope="nonempty ordered subsequences after fixed setup and preset",
                           reduced_inputs_sha256=sha([spec["setup"], args.preset, *[inputs[i] for i in kept]]))

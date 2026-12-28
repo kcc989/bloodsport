@@ -41,9 +41,9 @@ def verify(folder, evidence, kept, plan):
 
 
 def visual_policy(args, source):
-    if args.attempts is not None or not 0 <= args.channel_tolerance <= 8 or (
+    if not 0 <= args.channel_tolerance <= 8 or (
             args.edge_tolerance and args.edge_tolerance <= args.channel_tolerance):
-        raise ValueError("visual-only runs take no attempts and require 0..8 channel tolerance below any edge allowance")
+        raise ValueError("visual-only runs require 0..8 channel tolerance below any edge allowance")
     if source[0]["result_sha256"] != source[1]["result_sha256"]:
         raise ValueError("visual-only diagnosis requires matching observation hashes")
     sizes = {tuple(f["size"]) for row in source for f in row["frames"]}
@@ -90,7 +90,27 @@ def diagnosis(frames, actions):
     return dict(status=status, first_exact=exact, first_outside_policy=failure)
 
 
-def capture(stage, recording, rows, source, kept, plan, edge, policy=None):
+def pixel_signature(frames, actions, renderer, policy):
+    """Bind the original action occurrence and the exact included pixels on both sides."""
+    for frame in frames:
+        if not frame["within_tolerance"]:
+            return dict(source_tick=frame["source_tick"], action=actions[frame["tick"]],
+                        renderer_sha256=renderer, policy_sha256=digest(policy),
+                        size=frame["baseline"]["size"], changed_pixels=frame["metrics"]["changed_pixels"],
+                        baseline_rgba_sha256=frame["baseline"]["rgba_sha256"],
+                        candidate_rgba_sha256=frame["candidate"]["rgba_sha256"],
+                        diff_rgba_sha256=frame["diff"]["rgba_sha256"])
+    return None
+
+
+def retained_observations(rows, source, indices):
+    ticks = [0, 1, *(i+2 for i in indices)]
+    return (rows[0]["result_sha256"] == rows[1]["result_sha256"]
+            and all(canonical(row["timeline"]) == canonical([original["timeline"][i] for i in ticks])
+                    for row, original in zip(rows, source, strict=True)))
+
+
+def capture(stage, recording, rows, source, kept, plan, edge, policy=None, *, full=True):
     frames = []
     tolerance = policy[1]["channel_tolerance"] if policy else 0
     for tick, src in selected(kept, plan["frames"]):
@@ -101,7 +121,8 @@ def capture(stage, recording, rows, source, kept, plan, edge, policy=None):
             raw = recording / str(i) / f"{tick:04d}.png"
             image = visible_pixels(film.decode(raw, row["captures"][tick]))
             original = next(f for f in source[i]["frames"] if f["tick"] == src)
-            if policy and (list(image.size) != original["size"] or sha(image.tobytes()) != original["rgba_sha256"]):
+            if policy and (list(image.size) != original["size"] or
+                           full and sha(image.tobytes()) != original["rgba_sha256"]):
                 raise ValueError("fresh visual capture differs from recorded pixels")
             images.append(image)
             dest = stage / f"{tick:02d}-{role}.png"

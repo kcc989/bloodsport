@@ -312,7 +312,7 @@ nonempty subsequences in increasing length and source-index order.
 `kept` gives zero-based indices into those ordinary actions. A match
 requires the same first public and first metric action names and changed
 values on both sides, plus both exact final scores. Tick positions may
-move. A trial with no public difference cannot be reduced. This describes
+move. This mode requires a public difference. The result describes
 one seed and preset within a sweep. Other seeds and the full ranking
 are outside the reduction.
 
@@ -352,8 +352,8 @@ set -- --sweeps old/timeline new/timeline --roots old new \
 ```
 
 The search still compares public observations and final scores. A
-pixel-only trial without a public divergence cannot start reduction.
-Use `compare --sweeps` to examine such trials. Within a reduction a
+pixel-only trial needs [visual-only reduction](#shorten-a-render-only-reproduction).
+Within a reduction a
 frame can show `equal`, `pixels_only`, `public_only` or `public_and_pixels`.
 Public changes refer to the application's selected timeline fields at
 that tick. Pixel classification always uses exact visible RGBA values.
@@ -390,9 +390,9 @@ receipt tampering, bounded edge tolerance and a repaired rebuild.
 
 Choose `reduce --visual-only` when a trial's public timeline and
 observation hashes agree but its rendered output may have changed.
-This mode keeps every action in the selected trial. It checks the
+By default the command keeps every action in the selected trial. It checks the
 original captures against freshly decoded pixels before applying the
-comparison policy. It does not search shorter sequences.
+comparison policy. Add an explicit attempt budget to search shorter sequences.
 
 Use independently built graphics starters under `old` and `new`. From
 their parent directory, with absolute CLI and demo paths, record each
@@ -446,3 +446,43 @@ regression in both hosts. With seed 5 the triangle changes color on
 `near` at tick 3. Restricting the mask to the right side of the screen
 excludes that change. The test restores the original source, rebuilds,
 rejects the old receipt and confirms equality with fresh recordings.
+
+## Shorten a render-only reproduction
+
+Use the recordings and shell variables from the previous example. Supply
+`--attempts` explicitly to enable the visual search.
+
+```sh
+set -- --visual-only --attempts 4 --sweeps "old/run-$host" "new/run-$host" \
+  --roots old new --suite "$suite" --adapter "$adapter" \
+  --seed 5 --preset medium --allow-tuning
+"$cli" reduce "$@" --output "short-$host"
+"$cli" reduce "$@" --verify "short-$host/reduction.json" --output "verify-short-$host"
+```
+
+The reducer first confirms both complete recordings against their
+receipts. If all selected frames match, or the supplied mask and
+tolerances exclude the differences, it reports no eligible signature
+and stops. The original diagnosis remains available without `--attempts`.
+
+For each candidate, both hosts must agree on the trial observation hash.
+Each side's public timeline must also match its original values at
+every retained source tick. The first selected frame outside policy
+must still be the same occurrence of the same action. Its signature
+pins the renderer, policy, image size, changed count and exact decoded
+hashes of both included images and their diff. The policy can select a
+difference for investigation. It cannot relax the signature match.
+Only the confirmed run's selected images remain in the output.
+
+Compare `visual_source.pixel_signature` with `reduced.pixel_signature`.
+For the color fixture, deleting the redundant first movement retains
+`near` at source tick 3 and moves it to tick 2. Each build reproduces its own
+image after deletion. The two builds continue to render differently.
+
+The 0–8 attempt limit counts shorter pairs. The complete source and
+final confirmation run separately. `shortest_verified` covers only
+nonempty ordered subsequences of the ordinary inputs with fixed setup
+and preset. If the search exhausts its budget, it keeps the full
+sequence without claiming a shortest match. The receipt verifies the
+same budget, mask, tolerances and results on a fresh run. Unselected
+frames and other input sequences are outside this proof.
