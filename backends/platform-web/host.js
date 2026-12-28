@@ -571,6 +571,27 @@ export async function readSelected(file, capacity, signal) {
   }
 }
 
+// Reopen only an application-supplied file handle. A File snapshot cannot
+// follow edits. Never open a picker, request permission or install a timer.
+export async function readCurrent(handle, capacity, signal) {
+  if (signal?.aborted) return {status:-8};
+  if (!Number.isSafeInteger(capacity) || capacity < 0) return {status:-2};
+  if (handle?.kind !== "file" || typeof handle.getFile !== "function")
+    return {status:-6};
+  try {
+    const file = await handle.getFile();
+    if (signal?.aborted) return {status:-8};
+    return await readSelected(file, capacity, signal);
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") return {status:-8};
+    if (error?.name === "NotFoundError") return {status:-3};
+    if (error?.name === "NotAllowedError" || error?.name === "SecurityError")
+      return {status:-4};
+    if (error?.name === "NotSupportedError") return {status:-6};
+    return {status:-1};
+  }
+}
+
 // Snapshot an explicitly selected WebGPU adapter. Browsers do not expose a
 // physical adapter inventory. A supported feature may be disabled on a device.
 export function adapterInfo(adapter) {

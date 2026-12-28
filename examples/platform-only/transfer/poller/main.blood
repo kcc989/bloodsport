@@ -1,0 +1,24 @@
+namespace poller
+
+pub enum Failure { Mount }
+
+pub fn main() needs {std.sys.Stdio} fails {std.sys.IoError,Failure} {
+    provide {platform_native.AssetFiles} {
+        let .Opened(root) = platform_native.open_assets(".") else { fail Failure.Mount }
+        defer { let _ = platform_native.close_assets(move root) }
+        let state = platform.reload_state()
+        let live = [0u8;8]
+        let scratch = [0u8;8]
+        let trigger = std.bytes.Bytes.with_capacity(1)
+        loop {
+            trigger.clear()
+            if std.sys.Stdio.read_in_max(mut trigger,1)?==0 { break }
+            let .Some(ticket) = platform.begin_reload(mut state) else { break }
+            let result = platform_native.read_asset(root,b"tuning.txt",mut scratch)
+            let code = tuning.complete(mut state,ticket,result,scratch,mut live)
+            let generation = platform.reload_generation(state)
+            let value = live[0].to_i32()
+            std.sys.Stdio.write_err_bytes("$code $generation $value\n")?
+        }
+    }
+}

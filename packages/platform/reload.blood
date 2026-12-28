@@ -1,0 +1,100 @@
+namespace platform
+
+/// One source, one caller-owned live buffer. Never reset or rebind the pair
+/// while completions can still arrive. Zero initializes the empty state.
+@repr(C)
+@derive(Copy)
+pub struct ReloadState {
+    priv issued:u64 = 0u64
+    priv pending:u64 = 0u64
+    priv version:u64 = 0u64
+    priv size:u64 = 0u64
+}
+
+pub fn reload_state() -> ReloadState { ReloadState {} }
+pub fn reload_generation(state:ReloadState) -> u64 { state.version }
+pub fn reload_size(state:ReloadState) -> u64 { state.size }
+
+/// Latest request wins even when it fails. Never wrap and reuse a ticket.
+pub fn begin_reload(mut state:ReloadState) -> Option<u64> {
+    if state.issued==0xffffffffffffffffu64 { return .None }
+    state.issued+=1
+    state.pending=state.issued
+    .Some(state.pending)
+}
+
+/// Invalidate the result independently of stopping the underlying transport.
+pub fn cancel_reload(mut state:ReloadState,ticket:u64) -> bool {
+    if ticket==0 || ticket!=state.pending { return false }
+    state.pending=0
+    true
+}
+
+pub enum Reload {
+    Applied { generation:u64 }
+    Unchanged
+    Invalid
+    Stale
+    NeedBytes { size:u64 }
+    Rejected { reason:FileError }
+}
+
+/// Call once per completed read. Keep staging separate from the live buffer.
+/// Supply a stable application validator. Only Applied authorizes a reload.
+pub fn finish_reload(mut state:ReloadState,ticket:u64,result:ReadResult,staged:[u8],
+                     mut live:[u8],valid:fn([u8])->bool) -> Reload {
+    if !cancel_reload(mut state,ticket) { return .Stale }
+    let n = match result {
+        .Rejected(reason) => return .Rejected {reason}
+        .NeedBytes(size) => return .NeedBytes {size}
+        .Ready(used) => used
+    }
+    if n>staged.len() || state.size>live.len() || state.version>=ticket { return .Invalid }
+    if n>live.len() { return .NeedBytes {size:n} }
+    let bytes = staged[0..n]
+    if state.version!=0 && n==state.size && std.bytes.eq(bytes,live[0..n]) { return .Unchanged }
+    if !valid(bytes) { return .Invalid }
+    for i in 0..n { live[i]=bytes[i] }
+    state.size=n
+    state.version+=1
+    .Applied {generation:state.version}
+}
+
+priv fn valid_reload(bytes:[u8]) -> bool { bytes.len()==0 || bytes[0]!=0 }
+
+test "reload rejects stale completions including after cancellation and failure" {
+    let state = ReloadState {}
+    let live = [9u8;2]
+    let read = ReadResult.Ready {used:1u64}
+    assert begin_reload(mut state) is .Some(1)
+    assert begin_reload(mut state) is .Some(2)
+    assert !cancel_reload(mut state,1)
+    assert finish_reload(mut state,1,read,b"a",mut live,valid_reload) is .Stale
+    assert finish_reload(mut state,2,read,b"b",mut live,valid_reload) is .Applied(1)
+    assert finish_reload(mut state,2,read,b"a",mut live,valid_reload) is .Stale
+    assert begin_reload(mut state) is .Some(3)
+    assert cancel_reload(mut state,3)
+    assert finish_reload(mut state,3,read,b"c",mut live,valid_reload) is .Stale
+    assert begin_reload(mut state) is .Some(4)
+    assert finish_reload(mut state,4,read_result(-6,2),b"",mut live,valid_reload) is .Rejected(FileError.Unsupported)
+    assert finish_reload(mut state,4,read,b"d",mut live,valid_reload) is .Stale
+    assert live[0]==98 && state.version==1 && state.size==1
+    state.issued=0xffffffffffffffffu64
+    assert begin_reload(mut state) is .None
+}
+
+test "reload distinguishes first empty file from unchanged and rejects invalid staging" {
+    let state = ReloadState {}
+    let live = [42u8;1]
+    assert begin_reload(mut state) is .Some(1)
+    assert finish_reload(mut state,1,read_result(0,0),b"",mut live,valid_reload) is .Applied(1)
+    assert begin_reload(mut state) is .Some(2)
+    assert finish_reload(mut state,2,read_result(0,0),b"",mut live,valid_reload) is .Unchanged
+    assert begin_reload(mut state) is .Some(3)
+    assert finish_reload(mut state,3,read_result(1,1),b"",mut live,valid_reload) is .Invalid
+    assert begin_reload(mut state) is .Some(4)
+    assert finish_reload(mut state,4,read_result(2,2),b"ab",mut live,valid_reload) is .NeedBytes(2)
+    assert begin_reload(mut state) is .Some(5)
+    assert finish_reload(mut state,5,read_result(1,1),b"\0",mut live,valid_reload) is .Invalid
+    assert state.version==1 && state.size==0 && live[0]==42
+}

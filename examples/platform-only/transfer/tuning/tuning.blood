@@ -1,0 +1,44 @@
+namespace tuning
+
+// The application accepts one ASCII digit followed by a newline.
+priv fn valid(b:[u8]) -> bool {
+    b.len()==2 && b[0]>=48 && b[0]<=57 && b[1]==10
+}
+
+pub fn complete(mut state:platform.ReloadState,ticket:u64,result:platform.ReadResult,
+                data:[u8],mut live:[u8]) -> i32 {
+    match platform.finish_reload(mut state,ticket,result,data,mut live,valid) {
+        .Applied(_) => 1
+        .Unchanged => 0
+        .Invalid => -1
+        .Stale => -5
+        .NeedBytes(_) => -9
+        .Rejected(.Missing) => -3
+        .Rejected(.Denied) => -4
+        .Rejected(.Unsupported) => -6
+        .Rejected(_) => -2
+    }
+}
+
+@export("bs_tuning_size")
+pub fn size() -> u32 { std.mem.size_of<platform.ReloadState>().to_u32() }
+
+@export("bs_tuning_begin")
+pub fn begin(mut state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    let .Some(ticket) = platform.begin_reload(mut state[0]) else { return 0 }
+    ticket
+}
+
+@export("bs_tuning_finish")
+pub fn finish(mut state:[platform.ReloadState],ticket:u64,status:i64,data:[u8],mut live:[u8]) -> i32 {
+    if state.len()!=1 { return -2 }
+    if status== -8 && platform.cancel_reload(mut state[0],ticket) { return -8 }
+    complete(mut state[0],ticket,platform.read_result(status,data.len()),data,mut live)
+}
+
+@export("bs_tuning_generation")
+pub fn generation(state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    platform.reload_generation(state[0])
+}
