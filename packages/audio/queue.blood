@@ -1,0 +1,56 @@
+namespace bloodsport.audio
+
+/// All quantities are sample frames, independent of channels and sample rate.
+/// The caller supplies a target range and how much extra headroom to request.
+@derive(Copy)
+pub struct QueuePolicy {
+    pub block: u32
+    pub minimum: u32
+    pub maximum: u32
+    pub reserve: u32
+    pub boost: u32
+    pub stable_frames: u32
+}
+
+@derive(Copy)
+pub struct QueueBudget {
+    pub target: u32
+    pub stable: u32 = 0
+}
+
+pub enum Pressure { Idle, Healthy, Low, Missed }
+
+pub struct QueueHealth {
+    pub budget: QueueBudget
+    pub pressure: Pressure
+    pub refill_blocks: u32
+    pub wait_frames: u32
+}
+
+/// Observe one interval. Pending includes submissions awaiting acknowledgement.
+/// Played and missed are deltas since the last accepted observation.
+/// Reading the same counters twice cannot increase or decay the target.
+pub fn QueuePolicy.observe(p: QueuePolicy, previous: QueueBudget,
+    pending: u32, played: u32, missed: u32) -> Option<QueueHealth> {
+    if p.block==0 || p.minimum<p.block || p.maximum<p.minimum ||
+       p.minimum%p.block!=0 || p.maximum%p.block!=0 || p.boost%p.block!=0 ||
+       p.reserve>p.minimum-p.block || p.stable_frames==0 ||
+       previous.target<p.minimum || previous.target>p.maximum ||
+       previous.target%p.block!=0 || previous.stable>=p.stable_frames { return .None }
+    let b=previous
+    let pressure=if missed>0 { Pressure.Missed } else if played==0 { Pressure.Idle }
+        else if pending<p.reserve { Pressure.Low } else { Pressure.Healthy }
+    if missed>0 || (played>0 && pending<p.reserve) {
+        b.target+=std.num.min(p.maximum-b.target,p.boost)
+        b.stable=0
+    } else if played>=p.stable_frames-b.stable {
+        if b.target>p.minimum { b.target-=p.block }
+        b.stable=0
+    } else {
+        b.stable+=played
+    }
+    let limit=b.target-p.block
+    let refill=if pending<=limit { (b.target-pending)/p.block } else { 0u32 }
+    let wait=if pending>limit { pending-limit } else { 0u32 }
+    .Some(QueueHealth { budget:b,pressure,refill_blocks:refill,wait_frames:wait })
+}

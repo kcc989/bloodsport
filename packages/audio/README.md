@@ -304,3 +304,45 @@ The [Web Audio adapter](../../backends/audio-web/README.md) tracks queue
 depth and contiguous gaps. A successful play or resume only confirms
 queue activity. Use gap counters alongside the chosen block size and
 queue target. Device and acoustic latency require separate measurements.
+
+### Optional queue feedback
+
+`QueuePolicy.observe` is a pure calculation. Use it with a single
+producer, a device queue or an offline simulation. Choose the target
+range, low-water reserve, growth increment and recovery period in
+sample frames. This example starts at 40 ms on a 48 kHz stream.
+
+```blood
+let policy=bloodsport.audio.QueuePolicy {
+    block:480,minimum:1920,maximum:5760,
+    reserve:720,boost:960,stable_frames:48000
+}
+let budget=bloodsport.audio.QueueBudget {target:1920}
+// The device consumed 1,440 frames and has 480 left.
+let .Some(h)=policy.observe(budget,480,1440,0) else {return false}
+assert h.pressure is .Low && h.refill_blocks==5
+budget=h.budget
+```
+
+Pass current pending frames, **new** consumed frames and **new** missed
+frames. Subtract successive snapshots of cumulative counters. On a new
+device or counter reset, establish a fresh baseline and budget. Include
+unacknowledged submissions in pending. If the device cannot distinguish
+an exact drain from a gap, pass zero missed and rely on the reserve.
+Pressure describes the reported interval only.
+
+- Missed or Low increases the target by one boost, up to maximum.
+  Missed takes precedence. Low needs consumption and pending below reserve.
+- Healthy advances the stable counter by consumed frames. After a complete
+  interval the target drops by one block and stability restarts at zero.
+  Idle polls leave both values unchanged.
+- Submit up to refill_blocks. When zero, wait for at least wait_frames
+  to drain before another block fits. A decrease never discards PCM.
+  Check actual submission success separately.
+
+Use nonzero block and stable_frames, a minimum of at least one block,
+and a maximum within your device capacity. Minimum, maximum, target and
+boost must be whole blocks. Reserve cannot exceed minimum minus one
+block. The function rejects inconsistent settings or state with None.
+Equal bounds hold a fixed target while preserving pressure reports.
+The helper allocates no buffers and owns no clock, world or device.

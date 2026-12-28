@@ -24,7 +24,7 @@ async function play(){
   const initial=Number($("depth").value);
   const ceiling=$("adaptive").checked?8:initial;
   const capacity=ceiling*blockFrames;
-  let target=initial,stable=0,missed=0,sum=0;
+  let target=initial,played=0,missed=0,sum=0,budget;
   $("profile").disabled=$("depth").disabled=$("adaptive").disabled=true;
   stopped=early=false;
   $("start").disabled=true;
@@ -38,22 +38,20 @@ async function play(){
   // Suspend before stepping the solver. No Wasm view survives an await.
   async function prepare(tick,ptr,n){
     if(n!==4)return 0;
-    if(stopped || !await stream.waitForRoom(target*blockFrames,blockFrames,3000) || stopped)return 0;
-    // Increase immediately on missed frames or near-starvation, then
-    // let one block drain after each two seconds of stable production.
-    const stats=stream.stats();
-    if(tick>=initial){
-      if(stats.underruns>missed || stats.pending<blockFrames/2){
-        target=Math.min(ceiling,target+2);
-        stable=0;
-      }else if(++stable>=100){
-        target=Math.max(initial,target-1);
-        stable=0;
-      }
+    // A lower target can require another drain before committing this tick.
+    for(;;){
+      if(stopped || !await stream.waitForRoom(target*blockFrames,blockFrames,3000) || stopped)return 0;
+      const stats=stream.stats();
+      const room=engine.api.lockgate_queue(initial,ceiling,stats.pending,
+        stats.consumed-played,stats.underruns-missed,budget,2);
+      if(room<0)return 0;
+      played=stats.consumed;
       missed=stats.underruns;
+      target=new Uint32Array(engine.api.memory.buffer,budget,2)[0]/blockFrames;
+      last.target=target;
+      last.maxTarget=Math.max(last.maxTarget,target);
+      if(room)break;
     }
-    last.target=target;
-    last.maxTarget=Math.max(last.maxTarget,target);
     const c=view(ptr,n);
     if($("auto").checked){
       $("ear").value=c[0];
@@ -96,6 +94,8 @@ async function play(){
     await context.resume();
     stream=await openStream(context,capacity);
     engine=await create({lockgate_prepare:new WebAssembly.Suspending(prepare),lockgate_submit:submit});
+    budget=engine.alloc(2);
+    new Uint32Array(engine.api.memory.buffer,budget,2).set([initial*blockFrames,0]);
     const run=WebAssembly.promising(engine.api.lockgate_run);
     const ok=await run(engine.key,initial,engine.data,20000,engine.stats,10);
     if(!ok && !stopped)throw Error("Simulation or stream failed");

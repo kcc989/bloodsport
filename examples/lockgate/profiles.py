@@ -14,11 +14,14 @@ here=Path(__file__).resolve().parent
 folder=here.parents[1]/"target/lockgate"
 parser=argparse.ArgumentParser()
 parser.add_argument("backend",choices=["browser","sdl"])
+parser.add_argument("--pressure",action="store_true",help="compare fixed and adaptive 80 ms under recurring browser stalls")
 parser.add_argument("--repeat",type=int,default=3)
 args=parser.parse_args()
 if args.repeat<1:
     parser.error("repeat must be positive")
-cases=["low","reliable"]*args.repeat
+if args.pressure and args.backend!="browser":
+    parser.error("--pressure requires browser")
+cases=(["fixed","balanced"] if args.pressure else ["low","reliable"])*args.repeat
 
 def native():
     expected=(folder/"scripted.pcm").read_bytes()
@@ -44,13 +47,32 @@ def web():
         page.goto(f"http://127.0.0.1:{server.server_port}/live.html")
         page.evaluate("async()=>{window.player=await import('./live.mjs')}")
         for profile in cases:
-            page.select_option("#profile",profile)
+            if args.pressure:
+                page.select_option("#profile","balanced")
+                page.set_checked("#adaptive",profile=="balanced")
+                page.evaluate("""()=>{
+                  window.stalls=0;
+                  player.observe(tick=>{
+                    if(tick>=50 && tick<850 && tick%50===0){
+                      const until=performance.now()+95;
+                      while(performance.now()<until){}
+                      stalls++;
+                    }
+                  });
+                }""")
+            else:
+                page.select_option("#profile",profile)
             page.click("#start")
             page.wait_for_function("player.last?.closed",timeout=45000)
             result=page.evaluate("player.last")
             print(profile,result,flush=True)
             assert result["consumed"]==960000 and result["metrics"][6:8]==[4,4]
-            assert result["pending"]==0 and result["peak"]==(1920 if profile=="low" else 7680)
+            assert result["pending"]==0 and result["gaps"]==result["resumed"]
+            if args.pressure:
+                assert page.evaluate("stalls") == 16
+                assert 3840<=result["peak"]<=(3840 if profile=="fixed" else 7680)
+            else:
+                assert result["peak"]==(1920 if profile=="low" else 7680)
         browser.close()
         server.shutdown()
 

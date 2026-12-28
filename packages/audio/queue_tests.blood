@@ -1,0 +1,36 @@
+namespace bloodsport.audio
+
+test "queue growth, idle polling, clamp and drain without discarding" {
+    let p=QueuePolicy { block:128,minimum:256,maximum:640,reserve:64,boost:256,stable_frames:512 }
+    let initial=QueueBudget {target:256}
+    let .Some(a)=p.observe(initial,0,0,0) else {assert false; return}
+    assert a.pressure is .Idle && a.refill_blocks==2 && a.wait_frames==0
+    let .Some(b)=p.observe(a.budget,63,193,0) else {assert false; return}
+    assert b.pressure is .Low && b.budget.target==512 && b.refill_blocks==3
+    let .Some(c)=p.observe(b.budget,0,447,1) else {assert false; return}
+    assert c.pressure is .Missed && c.budget.target==640 && c.refill_blocks==5
+    let .Some(d)=p.observe(c.budget,512,511,0) else {assert false; return}
+    assert d.pressure is .Healthy && d.budget.stable==511 && d.refill_blocks==1
+    let .Some(e)=p.observe(d.budget,640,0,0) else {assert false; return}
+    assert e.budget.stable==511 && e.wait_frames==128
+    let .Some(f)=p.observe(e.budget,639,1,0) else {assert false; return}
+    assert f.budget.target==512 && f.refill_blocks==0 && f.wait_frames==255
+    let .Some(g)=p.observe(f.budget,384,255,0) else {assert false; return}
+    assert g.refill_blocks==1 && g.wait_frames==0
+}
+
+test "queue safety at invalid and extreme frame counts" {
+    let p=QueuePolicy {block:1,minimum:1,maximum:4294967295,reserve:0,boost:4294967295,stable_frames:4294967295}
+    let b=QueueBudget {target:2,stable:4294967294}
+    let .Some(a)=p.observe(b,0,0,1) else {assert false; return}
+    assert a.budget.target==4294967295
+    let .Some(c)=p.observe(b,4294967295,4294967295,0) else {assert false; return}
+    assert c.budget.target==1 && c.wait_frames==4294967295
+    p.block=0
+    assert p.observe(b,0,0,0) is .None
+    p.block=2
+    assert p.observe(b,0,0,0) is .None
+    p.block=1
+    p.stable_frames=0
+    assert p.observe(b,0,0,0) is .None
+}

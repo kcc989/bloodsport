@@ -67,9 +67,12 @@ In the browser choose an initial target of 40, 60, 80 or 160 ms. Disable
 adaptation for a fixed target. Start is scheduled four 128-frame quanta
 ahead after priming. While Blood is suspended via JSPI, consumption
 messages wake the producer as soon as a full block fits. The default
-80 ms policy adds two blocks on new missed frames or less than half a
-block left, capped at 160 ms. After 100 stable steps it drops one block,
-down to the initial target. No PCM is dropped to shrink the queue.
+80 ms policy uses the SDK's QueuePolicy through Blood WASM. A gap or
+consumption leaving less than 30 ms queued adds two blocks up to 160 ms.
+With an initial 40 ms target the reserve is 10 ms. After 96,000 healthy
+consumed frames it drops one block down to the initial target. Catch-up
+submissions alone cannot advance recovery. A smaller target can require
+waiting again before advancing simulation. No PCM is dropped.
 The final chunk ends underrun counting. Mean queued time samples the
 producer's frame counter immediately after each submission. It includes
 unacknowledged messages. The canvas shows the latest generated
@@ -116,6 +119,28 @@ The deeper queue had fewer affected trials but the largest single gap.
 These profiles control buffering and cannot guarantee uninterrupted
 playback under scheduler contention. Use measured misses on the target
 system when tuning responsiveness.
+
+### Recurring producer stalls
+
+Run `python3 examples/lockgate/profiles.py browser --pressure --repeat 2`
+to alternate fixed and adaptive 80 ms starts. Sixteen times per run
+the test deliberately holds the main thread for at least 95 ms after
+submitting a block. The worklet continues on its own thread. This is a
+stress test. The holds are absent in normal playback.
+
+| Policy | Mean queued ms | Gaps recovered | Missed frames | Longest gap ms |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 79.2 | 18 | 20,800 | 42.7 |
+| Adaptive | 139.2 | 6 | 13,696 | 86.7 |
+| Fixed | 79.2 | 32 | 56,000 | 170.7 |
+| Adaptive | 131.3 | 3 | 1,984 | 18.7 |
+
+Chromium 156 consumed all 960,000 PCM frames per run, with idle output
+during gaps. The four trials shared a machine with varying compilation
+and test load. The adaptive trials had fewer missed frames and greater
+mean queue depth. The longest gap increased in the first pair. The test
+checks frame accounting, bounded queue depth and recovery, without
+assuming any timing improvement or measuring speaker latency.
 
 ## What the caller controls
 
