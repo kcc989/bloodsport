@@ -82,6 +82,15 @@ priv fn prepare(asset:bloodshot.SkinAsset, node:u32, mut bind:[Bind], mut poses:
             poses[frame * nj + j] = Pose { x: pack(t.x), y: pack(t.y), z: pack(t.z), origin: pack(t.origin) }
         }
     }
+    pack_mesh(asset,mut bind,mut indices,mut counts,textured,smooth)
+}
+
+priv fn pack_mesh(asset:bloodshot.SkinAsset, mut bind:[Bind], mut indices:[u32],
+    mut counts:[u32], textured:bool, smooth:bool) -> u32 {
+    let nv = asset.mesh.positions.len()
+    let ni = asset.mesh.indices.len()
+    let nj = asset.joints.len()
+    if bind.len < nv || indices.len < ni+6 || counts.len < 3 { return 0 }
     for i in 0..nv {
         let row = asset.influences[i]
         let ids = [0u32; 4]

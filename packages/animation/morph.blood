@@ -110,6 +110,15 @@ test "morph weights use defaults, signed independent coefficients and duration-s
 pub fn morph_surface(skin:bloodshot.SkinAsset, morph:bloodshot.MorphAsset,
     weights:[f32], palette:[bloodshot.Transform3D], mut positions:[bloodshot.V3],
     mut normals:[bloodshot.V3], mut tangents:[[f32;4]]) fails { SkinError } {
+    morph_surface_runs(skin,morph,[],weights,palette,mut positions,mut normals,mut tangents)?
+}
+
+/// Pass skin_runs(skin.influences.view_of()) from the same immutable mesh.
+/// Rebuild on any influence edit. Empty runs use the ordinary per-vertex path.
+@budget(max_heap_allocs: 0)
+pub fn morph_surface_runs(skin:bloodshot.SkinAsset, morph:bloodshot.MorphAsset,
+    runs:[SkinRun], weights:[f32], palette:[bloodshot.Transform3D], mut positions:[bloodshot.V3],
+    mut normals:[bloodshot.V3], mut tangents:[[f32;4]]) fails { SkinError } {
     let n = morph.vertices
     if skin.influences.len() != n || (tangents.len > 0 && (tangents.len < n || skin.tangents.len() != n)) {
         fail SkinError.Output
@@ -129,13 +138,24 @@ pub fn morph_surface(skin:bloodshot.SkinAsset, morph:bloodshot.MorphAsset,
             }
         }
     }
-    for i in 0..n {
-        let map = surface_map(skin.influences[i],palette)?
-        positions[i] = map.model.point(positions[i])
-        if !finite(positions[i]) { fail SkinError.Geometry }
-        normals[i] = surface_normal(map,normals[i])?
-        if tangents.len > 0 { tangents[i] = surface_tangent(map,normals[i],tangents[i])? }
+    let next = 0u64
+    let count = if runs.len == 0 { n } else { runs.len }
+    for k in 0..count {
+        let end = k+1
+        if runs.len > 0 {
+            end = runs[k].end
+            if runs[k].first != next || end <= next || end > n { fail SkinError.Output }
+        }
+        let map = surface_map(skin.influences[next],palette)?
+        for i in next..end {
+            positions[i] = map.model.point(positions[i])
+            if !finite(positions[i]) { fail SkinError.Geometry }
+            normals[i] = surface_normal(map,normals[i])?
+            if tangents.len > 0 { tangents[i] = surface_tangent(map,normals[i],tangents[i])? }
+        }
+        next = end
     }
+    if next != n { fail SkinError.Output }
 }
 
 test "morph shading frames preserve tangent sign and reject degenerate axes" {
@@ -159,6 +179,15 @@ test "morph shading frames preserve tangent sign and reject degenerate axes" {
     morph_surface(skin,morph,[1.0],palette,mut p,mut n,mut t)?
     assert p[0].sub(y.add(z)).length() < 0.00001 && n[0].sub(x).length() < 0.00001
     assert (t[0][1]-0.70710677).abs() < 0.00001 && t[0][3] == 1.0
+    let runs = skin_runs(skin.influences.view_of())
+    morph_surface_runs(skin,morph,runs.view_of(),[1.0],palette,mut p,mut n,mut t)?
+    assert p[0].sub(y.add(z)).length() < 0.00001 && t[0][3] == 1.0
+    runs[0].end = 2
+    let invalid = try {
+        morph_surface_runs(skin,morph,runs.view_of(),[1.0],palette,mut p,mut n,mut t)?
+        false
+    } catch { SkinError.Output => true, _ => false }
+    assert invalid
     morph.targets[0].tangents[0] = y.sub(x)
     let rejected = try { morph_surface(skin,morph,[1.0],palette,mut p,mut n,mut t)?; false }
         catch { SkinError.Geometry => true, _ => false }
