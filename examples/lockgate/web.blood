@@ -1,6 +1,7 @@
 namespace lockgate
 
 priv struct Routes {
+    link:u32=71
     key:u32
     paths:Vec<i32>
     input:Vec<f32>
@@ -18,7 +19,7 @@ priv fn plan(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -
     let id=nav_web.Browser.journey(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
     if id<=0 { return false }
     r.paths.push(id)
-    nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==71 && r.info[0].ax==13.0 && r.info[0].bx==17.0
+    nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==r.link && r.info[0].ax==13.0 && r.info[0].bx==17.0
 }
 
 priv fn aim(mut r:Routes,i:u64,p:bloodsport.nav.Position) -> Option<Waypoint> needs { nav_web.Browser } {
@@ -32,7 +33,7 @@ priv fn aim(mut r:Routes,i:u64,p:bloodsport.nav.Position) -> Option<Waypoint> ne
 }
 
 priv fn ack(r:Routes,i:u64) -> bool needs { nav_web.Browser } {
-    nav_web.Browser.ack(r.key,r.paths[i],71,0.2)==1
+    nav_web.Browser.ack(r.key,r.paths[i],r.link,0.2)==1
 }
 
 priv fn close(r:Routes) needs { nav_web.Browser } {
@@ -53,3 +54,13 @@ priv fn submit(sink:u64,blocks:u32,tick:u64,block:[f32]) -> bool needs { Player 
     Player.submit(tick.to_u32(),block)==1
 }
 priv fn drain(sink:u64) -> bool { true }
+
+priv fn renew(mut r:Routes,key:u32) -> bool needs { nav_web.Browser } {
+    let old=r.key
+    let id=r.paths[0]
+    if key==old || nav_web.Browser.release(old)==0 { return false }
+    r.key=key
+    r.link=72
+    r.paths.clear()
+    nav_web.Browser.passage(old,id,mut r.info)==-4
+}

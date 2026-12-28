@@ -249,6 +249,54 @@ in Chromium. This reduction in distance checks does not imply a proportional
 speedup. Increasing admission frequency increased congestion. At 50 bodies
 it delayed completion even though spawning finished earlier.
 
+## Closing and replacing a crossing
+
+Run `python3 examples/lockgate/access.py` after building. This separate
+scenario admits four bodies every four steps, uses eight solver substeps
+and keeps the same 0.45 steering blend. The admission rules below live in
+the application. A step lasts 40 ms.
+
+1. At X greater than 11 a body requests a turn and keeps its original
+   timestamp until entry. Stage at X 12.1. Among applicants with X at
+   least 12.02 and squared XZ distance to the departure at most 0.95,
+   choose the smallest request step plus a penalty. Every fifth slot
+   pays zero, others pay the caller's bonus (0–100 steps). Lower slot
+   breaks ties. At 25 steps this gives a one-second priority advantage.
+2. If nobody meets the staging criteria or a reservation expires after
+   18 steps, try the nearest applicant. A previous version allowed an
+   obstructed ticket holder to keep the entrance indefinitely. With
+   200 bodies only two finished within 6,800 steps. These escape rules
+   and physical eligibility mean the priority window applies to ranked
+   decisions only. This example does not promise FIFO or a wait bound.
+3. Step 200 closes **admission** and revokes the outstanding ticket.
+   The bridge stays physically present. Bodies already traversing must
+   contact it, acknowledge link 71 and clear the far bank as usual.
+4. At step 340 require the old crossing to be empty. Retire its mesh,
+   check a retained corridor reports a stale handle and switch to a
+   fresh mesh with link 72 at the same endpoints. Replan every waiting
+   body from its actual position and keep its request time. Before entry
+   verify that the admission ticket matches the active link. Failure
+   to drain or replan ends the run, with no teleport or forced arrival.
+
+The browser prepares the replacement recipe before timing. Native builds
+it at the switch. Tests check each group finishes, actual priority decisions
+differ from age-only choices, and no admissions slip through the closure.
+Every request in these finite runs reached the far exit. Below, each pair
+shows Linux / Chromium 156.
+
+| Bodies | Bonus in steps | Replanned | First new entry | Max wait in steps | Last arrival |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0 | 45 / 45 | 348 / 348 | 1,215 / 1,199 | 1,450 / 1,434 |
+| 50 | 25 | 47 / 47 | 347 / 348 | 1,231 / 1,228 | 1,466 / 1,463 |
+| 200 | 25 | 195 / 196 | 352 / 341 | 2,847 / 3,019 | 3,085 / 3,255 |
+
+In the 200-body run all 40 priority and 160 ordinary requests crossed.
+Five / four bodies were in transit at closure. Reservations expired
+49 / 58 times, and 16 / 16 ranked decisions differed from oldest-first.
+Mean wait from request to departure was 43.53 / 47.98 seconds, including
+the closure. Worst sampled overlap was about 18 mm. Test the policy with
+your own agent sizes, routes, arrival rates and latency budgets.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the
