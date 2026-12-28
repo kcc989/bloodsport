@@ -1,0 +1,18 @@
+namespace audio_sdl
+
+test "paused capacity, malformed data and stale device" {
+    provide { Host } {
+        let .Some(d) = open() else { assert false; return }
+        assert open() is .None
+        assert d.submit([0.0]) is .InvalidSamples
+        assert d.submit([1.1, 0.0]) is .InvalidSamples
+        let full: Vec<f32> = Vec.filled(96000, 0.0)
+        assert d.submit(full) is .Queued
+        assert d.submit([0.0, 0.0]) is .Full
+        assert d.close() && !d.close()
+        let .Some(next) = open() else { assert false; return }
+        assert d.submit([0.0, 0.0]) is .Closed
+        assert !d.resume() && d.frames() == -1
+        assert next.close()
+    }
+}

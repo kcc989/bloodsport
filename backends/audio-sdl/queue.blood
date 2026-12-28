@@ -1,0 +1,46 @@
+namespace audio_sdl
+
+pub const SAMPLE_RATE: u32 = 48000
+pub const CHANNELS: u32 = 2
+pub const QUEUE_FRAMES: u32 = 48000
+
+pub extern service Host {
+    fn open() -> u64 = "bs_pcm_open"
+    fn frames(id: u64) -> i32 = "bs_pcm_frames"
+    fn submit(id: u64, samples: [f32]) -> i32 = "bs_pcm_submit"
+    fn pause(id: u64, paused: i32) -> i32 = "bs_pcm_pause"
+    fn close(id: u64) -> i32 = "bs_pcm_close"
+}
+
+@derive(Copy)
+pub struct Device {
+    priv id: u64
+}
+
+pub enum Submission {
+    Queued,
+    Closed,
+    InvalidSamples,
+    Full,
+    BackendError,
+}
+
+pub fn open() -> Option<Device> needs { Host } {
+    let id = Host.open()
+    if id == 0 { .None } else { .Some(Device { id }) }
+}
+
+pub fn Device.submit(d: Device, samples: [f32]) -> Submission needs { Host } {
+    match Host.submit(d.id, samples) {
+        0 => .Queued,
+        -1 => .Closed,
+        -2 => .InvalidSamples,
+        -3 => .Full,
+        _ => .BackendError,
+    }
+}
+
+pub fn Device.frames(d: Device) -> i32 needs { Host } { Host.frames(d.id) }
+pub fn Device.pause(d: Device) -> bool needs { Host } { Host.pause(d.id, 1) == 0 }
+pub fn Device.resume(d: Device) -> bool needs { Host } { Host.pause(d.id, 0) == 0 }
+pub fn Device.close(d: Device) -> bool needs { Host } { Host.close(d.id) == 0 }
