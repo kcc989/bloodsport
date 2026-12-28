@@ -114,6 +114,7 @@ test "Python keeps the forms that did not move" {
         write_text("/web/bloodsport.json", r#"{"protocol":"webgpu.v1"}"#)?
         write_text("/native/bloodsport.json", r#"{"protocol":"native"}"#)?
         write_text("/traced/bloodsport.json", r#"{"protocol":"bloodsport.headless.v2"}"#)?
+        write_text("/hosts/bloodsport.json", r#"{"protocol":"webgpu.v1","diagnosis":{}}"#)?
         write_text("/old.json", r#"{"format":"bloodsport.headless.v1"}"#)?
         write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
         write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
@@ -126,11 +127,16 @@ test "Python keeps the forms that did not move" {
             "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "bench --project /missing",
             "build --project /traced --output o", "fuzz --project /traced --seed 1", "diff a b", "summarize a b",
             "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
+            "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
+            "diagnose /traced /hosts --select s --inputs i --output o",
+            "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
+            "reduce --bundle f --adapter a --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
-            "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "run --project /web",
+            "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
+            "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
             "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -358,4 +364,120 @@ test "outputs are new and apart from each other" {
             assert refused
         }
     }
+}
+
+test "Python and this program try actions in the same order" {
+    // From sha256(["bloodsport.search.1", seed, path, name]), read by Python.
+    let names: Vec<str> = ["creep", "approach", "clear", "cruise", "wait"]
+    assert ranked("breadth", 3, [], names)? == ["approach", "creep", "clear", "wait", "cruise"]
+    assert ranked("breadth", 5, ["creep"], names)? == ["approach", "creep", "cruise", "clear", "wait"]
+    assert ranked("uniform", 3, [], names)? == ["approach"]
+    assert ranked("first", 3, [], names)? == ["creep"]
+    assert ranked("breadth", 3, [], [])?.is_empty()
+}
+
+priv const SEARCH_TEXT: str = r#"{"name":"app","trace_schema":{"id":"s","streams":{
+    "x":{"kind":"counter","type":"integer"},"go":{"kind":"event","type":"array","per_tick":true},"hidden":{"kind":"event","type":"string"}}},
+    "search":{"protocol":"bloodsport.search.1","actions":{"a":1,"b":2},"initial":["a"],"legal":"go","observe":["x"],
+    "objectives":{"win":[{"stream":"x","within":[2,5]}]}}}"#
+
+test "a search sees only the registered observations and actions" {
+    let contract = search_contract(parse(SEARCH_TEXT)?, "win")?
+    let sample = parse(r#"{"tick":3,"state_hash":1,"snapshot":2,"streams":[{"stream":"x","value":4},
+        {"stream":"go","value":["b"]},{"stream":"hidden","value":"secret"}]}"#)?
+    assert canonical(public_step(contract, sample)?) == r#"{"legal":["b"],"reached":true,"streams":[{"stream":"x","value":4}],"tick":3}"#
+    for (from, to) in [
+        ("\"observe\":[\"x\"]", "\"observe\":[\"go\"]"), ("\"initial\":[\"a\"]", "\"initial\":[\"c\"]"), ("\"a\":1", "\"a b\":1"),
+        ("\"stream\":\"x\",\"within\":[2,5]", "\"stream\":\"hidden\",\"values\":[\"secret\"]"), ("[2,5]", "[5,2]"), ("\"win\"", "\"lose\""),
+        ("\"within\":[2,5]", "\"values\":[\"4\"]"), ("search.1", "search.2"),
+    ] {
+        let changed = parse(std.text.replace(SEARCH_TEXT, from, to))?
+        let refused = try { let _ = search_contract(changed, "win")?; false } catch { Problem { .. } => true }
+        assert refused
+    }
+}
+
+priv fn tick_of(hash: u64, values: str) -> std.json.Value {
+    let rows = std.json.Value.parse(values) ?? .Null
+    let shown = [facts([("stream", word("x")), ("value", value.clone())]) for value in items(facts([("v", rows)]), "v")]
+    facts([("input_hash", count(hash)), ("streams", array(shown))])
+}
+
+test "a comparison of builds keeps the order of repeated values" {
+    let first = compare_ticks([tick_of(1, "[1,2]")], [tick_of(1, "[2,1]")], ["x"])?.first
+    let .Some(found) = first else { assert false; return }
+    assert canonical(found.difference) == r#"{"baseline":1,"candidate":2,"path":[0]}"#
+    assert compare_ticks([tick_of(1, "[3]")], [tick_of(1, "[3]")], ["x"])?.first is .None
+    for (hash, values) in [(1u64, "[]"), (2, "[1]")] {
+        let refused = try { let _ = compare_ticks([tick_of(1, "[]")], [tick_of(hash, values)], ["x"])?; false } catch { Problem { .. } => true }
+        assert refused
+    }
+}
+
+test "Python and this program give a record the same hash" {
+    assert canonical(fingerprint(RECORD_FORMAT)) == "{\"hi\":4014436358749770536,\"lo\":10360351880107130703}"
+}
+
+priv const AUDIT_TEXT: str = r#"{"name":"app","protocol":"bloodsport.headless.v2","entry":"app.main","trace_schema":{"id":"s","streams":{
+    "x":{"kind":"counter","type":"integer","per_tick":true},"e":{"kind":"event","type":"string"}}},
+    "audit":{"protocol":"bloodsport.audit.1","seed_field":"seed","inputs":{"wait":{"n":0},"go":{"n":1},"stop":{"n":2}},
+    "invariants":{"low":{"stream":"x","within":[0,5]}}}}"#
+
+test "an audit needs one typed value of a registered stream at each step" {
+    let terms = audit_registration(parse(AUDIT_TEXT)?)?
+    // Failure files hold this key. Read by Python from the same registration.
+    assert terms.key == "72e31fb99033d9131f82ed47e903884ad22a15751337c7be4119ba5ec204bf09"
+    for (from, to) in [
+        ("audit.1", "audit.2"), ("\"seed_field\":\"seed\"", "\"seed_field\":\"n\""), ("\"seed_field\":\"seed\"", "\"phases\":{\"step\":\"a\"}"),
+        ("\"wait\":", "\"a b\":"), ("\"within\":[0,5]", "\"within\":[5,0]"), ("\"within\":[0,5]", "\"values\":[\"1\"]"),
+        ("\"within\":[0,5]", "\"values\":[1,1]"), ("\"x\",\"within\":[0,5]", "\"e\",\"values\":[\"1\"]"), ("\"within\":[0,5]", "\"tick\":0,\"within\":[0,5]"),
+    ] {
+        let changed = parse(std.text.replace(AUDIT_TEXT, from, to))?
+        let code = try { let _ = audit_registration(changed)?; "" } catch { Problem { code, .. } => code.clone() }
+        assert code == "invalid_schema"
+    }
+}
+
+test "Python and this program choose the same inputs for a seed" {
+    // From sha256(["bloodsport.audit.1", seed, index]) modulo the number of names, read by Python.
+    let names: Vec<str> = ["go", "stop", "wait"]
+    assert seeded(names, 0, 6) == ["go", "wait", "stop", "stop", "go", "stop"]
+    assert seeded(names, 18446744073709551615, 6) == ["stop", "stop", "wait", "wait", "stop", "go"]
+}
+
+test "a reduction tries the parts of the inputs in order" {
+    let indices: Vec<u64> = [0, 1]
+    let seen: Vec<str> = []
+    while true {
+        seen.push("${indices[0]}${indices[1]}")
+        if !next_choice(mut indices, 4) { break }
+    }
+    assert seen == ["01", "02", "03", "12", "13", "23"]
+}
+
+test "an audit names the first changed step and its streams" {
+    let trace = parse(r#"{"ticks":[{"streams":[{"stream":"b","value":1},{"stream":"a","value":2}]},{"streams":[{"stream":"b","value":3},{"stream":"a","value":2}]}]}"#)?
+    let streams: Vec<str> = ["a", "b"]
+    let frames = array([word(std.enc.base64_str(bytes, .Standard)) for bytes in step_digests(trace, streams)?])
+    let saved = facts([("indices", parse("[2,5]")?), ("frames", frames)])
+    assert first_change(saved, trace, streams)?.is_empty()
+    let changed = parse(std.text.replace(trace.encode(), "3", "4"))?
+    assert canonical(facts(first_change(saved, changed, streams)?)) == r#"{"source_index":5,"streams":["b"],"tick":1}"#
+}
+
+test "a shorter case keeps the assertions of the commands that are left" {
+    let checks: Vec<Finding> = [Finding { tick: 2, stream: "x", rule: "values", expected: parse("[1]")?, actual: parse("[3]")?, pass: false }]
+    let trace = parse(r#"{"ticks":[{"streams":[]},{"streams":[]},{"streams":[{"stream":"x","tick":2,"value":3}]}]}"#)?
+    let failure = Failure {
+        source: Source { name: "app", folder: "", entry: .None, path: "", config: .None }, schema: .Null, scenario: "s", inputs: parse("[7,8,9]")?,
+        expect: parse(r#"[{"tick":2,"stream":"x","values":[1]},{"tick":1,"stream":"x","values":[]}]"#)?, digest: "", trace, checks, pinned: 2, timeout_ms: 1,
+    }
+    let (inputs, expect) = shortened_case(failure, [0, 2])?
+    assert inputs.encode() == "[7,9]"
+    assert expect.encode() == r#"[{"tick":1,"stream":"x","values":[1]}]"#
+    let same_fault = r#"{"ticks":[{"streams":[]},{"streams":[{"stream":"x","tick":1,"value":3}]}]}"#
+    assert keeps_failure(failure, [0, 2], parse(same_fault)?)?
+    // Another wrong value, and another build, are not the same failure.
+    assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, ":3", ":4"))?)?
+    assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, "{\"ticks\"", "{\"provenance\":{},\"ticks\""))?)?
 }

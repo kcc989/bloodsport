@@ -152,13 +152,8 @@ def prepare(args, tmp):
     if args.command == "seek" and config["protocol"] == portable.PROTOCOL:
         import seek_physics
         return seek_physics.run(args, config)
-    if args.command == "seek" and args.build:
-        raise unsupported("--build requires a physics project")
-    if args.command == "seek" and (config["protocol"] != adapters.FORMAT
-                                   or "search" not in config or "trace_schema" not in config):
-        raise unsupported("expected registered actions and observations in a v2 project")
     web = config["protocol"] == portable.PROTOCOL
-    if args.command == "describe" or args.command in ("doctor", "build", "bench", "test") and not web:
+    if args.command == "describe" or args.command in ("doctor", "build", "bench", "test", "seek") and not web:
         raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "doctor":
         return portable.doctor(config, folder)
@@ -206,7 +201,4 @@ def prepare(args, tmp):
             for line in lines:
                 sys.stdout.buffer.write(line)
         return
-    if args.command == "seek":
-        import seek
-        return seek.run(args, config, binary)
     return config, binary

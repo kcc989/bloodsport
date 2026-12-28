@@ -2,7 +2,7 @@
 
 Use `seek` to compare short input histories or drive the same controls from
 stdin. Begin with the [Night Rail prerequisites](rail/README.md) and a trusted
-checkout with Blood on PATH. Pillow is optional unless you pass `--capture`.
+checkout with Blood on PATH. No Python package is necessary.
 
 ```sh
 cli="$PWD/tools/cli/bloodsport"
@@ -138,8 +138,8 @@ above. The app still supplies the legal names after each input. You can use
 interactive control, scripted commands and replay in either mode.
 
 The runner stores opaque saves per attempted path for one policy and seed.
-It verifies the digest over path, registration, binary, driver and save bytes
-before reuse. A child restores the parent and executes one command. Each
+For a physics project it verifies the digest over path, registration, binary,
+driver and save bytes before reuse. A child restores the parent and executes one command. Each
 cached envelope is limited to 2 MiB and the run to 16 MiB of encoded saves.
 Rapier bytes are limited to 1 MiB. The stdio adapter checks restored state
 hashes. The solver checks its own save format and integrity. Rejecting a save

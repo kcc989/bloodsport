@@ -35,6 +35,10 @@ with its linker:
 | `replay` | Saved traces | Traces with presets or public objects |
 | `describe` | `--project` | The list of all registrations |
 | `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
+| `seek` | Native and observable projects | Browser projects |
+| `audit` | Observable projects | Browser projects, `--runtime` with its options |
+| `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
+| `reduce` | `--bundle` | `--sweeps` with its options |
 | `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario` | All | None |
 | `inspect` | Saved traces | `--object` with its options, recorder directories |

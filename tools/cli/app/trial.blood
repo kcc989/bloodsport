@@ -11,6 +11,7 @@ priv const ERROR_LIMIT: u64 = 1 << 20
 priv struct Progress {
     timeout_ms: u64,
     deadline: u64,
+    output_limit: u64 = OUTPUT_LIMIT,
     last: Option<u64> = .None,
     stdout: u64 = 0,
     stderr: u64 = 0,
@@ -117,7 +118,7 @@ priv fn exchange(mut child: std.sys.IoChild, mut progress: Progress, watcher: st
             moved = size > 0
             progress.stdout += size
             progress.reads = size > 0
-            if progress.stdout > OUTPUT_LIMIT { fail over(progress, "stdout", OUTPUT_LIMIT) }
+            if progress.stdout > progress.output_limit { fail over(progress, "stdout", progress.output_limit) }
         }
     }
     if read_errors(mut child, mut progress)? { moved = true }
@@ -173,7 +174,7 @@ priv fn drain(mut child: std.sys.IoChild, mut progress: Progress) fails { Proble
         let read: Option<u64> = try { .Some(child.read_stdout_within(mut progress.pending, 0)?) } catch { e => no_data(e)? }
         let size = read ?? 0
         progress.stdout += size
-        if progress.stdout > OUTPUT_LIMIT { fail over(progress, "stdout", OUTPUT_LIMIT) }
+        if progress.stdout > progress.output_limit { fail over(progress, "stdout", progress.output_limit) }
         if size == 0 { break }
     }
     while read_errors(mut child, mut progress)? {}

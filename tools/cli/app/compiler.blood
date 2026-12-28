@@ -40,7 +40,14 @@ priv fn exit_number(status: std.sys.Exit) -> i64 {
 priv fn run_compiler_aside(folder: str, args: Vec<str>, watcher: std.sys.SignalWatcher) needs {
     std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let child = start("blood", args, folder, .Capture)?
+    run_blood_aside("blood", .None, folder, args, watcher)?
+}
+
+/// The same with the Blood program at `blood` and a complete environment.
+priv fn run_blood_aside(blood: str, environment: Option<Vec<str>>, folder: str, args: Vec<str>, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let child = start(blood, args, folder, .Capture, environment)?
     let output = std.bytes.Bytes.new()
     let outcome = try gather(mut child, mut output, watcher)
     let exit = finish(move child)?
@@ -74,13 +81,14 @@ priv fn receive(child: std.sys.IoChild, running: bool, watcher: std.sys.SignalWa
 
 /// Starts `program` in `folder` on the caller's input, output and terminal.
 priv fn spawn(program: str, args: Vec<str>, folder: str) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
-    start(program, args, folder, .Inherit)?
+    start(program, args, folder, .Inherit, .None)?
 }
 
-priv fn start(program: str, args: Vec<str>, folder: str, move stdout: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+priv fn start(program: str, args: Vec<str>, folder: str, move stdout: std.sys.Stream, environment: Option<Vec<str>>) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
     let command = std.sys.command(program)
     for arg in args { std.sys.arg(mut command, arg) }
     std.sys.in_dir(mut command, folder)
+    if environment is .Some(values) { command.env = .Some(values.clone()) }
     let options = std.sys.SpawnOptions {
         stdin: .Inherit, stdout, stderr: .Inherit, own_group: false, reset_sigpipe: true,
     }

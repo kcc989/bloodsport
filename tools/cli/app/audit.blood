@@ -1,0 +1,552 @@
+/// `bloodsport audit`: check registered properties after each input of seeded suites, and reduce the
+/// first failure of each seed. Supervised runs and projects with a browser host are in Python.
+namespace bs_cli
+
+priv struct AuditOptions {
+    /// A trusted project with the same registration.
+    against: Option<str>,
+    /// A failure that must happen again.
+    replay: Option<str>,
+    /// A failure to test on a changed project.
+    recheck: Option<str>,
+    seeds: Vec<str>,
+    steps: Option<i64>,
+    budget: Option<i64>,
+    timeout_ms: Option<u64>,
+    output: str,
+}
+
+priv const AUDIT_FORMAT: str = "bloodsport.audit.1"
+/// Most bytes of a registration and of a failure file.
+priv const AUDIT_FILE: u64 = 65536
+/// Most bytes of the observations of one run.
+priv const AUDIT_OUTPUT: u64 = 262144
+
+/// The registered inputs and invariants of a project. `key` is equal only for equal registrations.
+priv struct Registration { inputs: std.json.Value, rules: std.json.Value, seed_field: str, schema: std.json.Value, key: str }
+
+/// A copy of a project, with the names of its invariants and of their streams in order.
+priv struct Audited {
+    source: Source,
+    terms: Registration,
+    labels: Vec<str>,
+    streams: Vec<str>,
+    program: str,
+    timeout_ms: u64,
+}
+
+/// One run. `row` is its public result: the trace, and the first failure of each invariant.
+priv struct Audition {
+    row: std.json.Value,
+    trace: std.json.Value,
+    suite: std.json.Value,
+    checks: Vec<Finding>,
+    /// The invariants that failed, in the order in which they failed first.
+    failed: Vec<str>,
+}
+
+/// A saved failure.
+priv struct Case { value: std.json.Value, seed: u64, steps: u64, inputs: Vec<str>, invariant: str }
+
+/// The shortest inputs that keep a failure, as places in the first inputs.
+priv struct Reduction { indices: Vec<u64>, attempts: u64, minimal: bool }
+
+/// The names of a map with 1 to 32 plain names, in order.
+priv fn audit_names(table: std.json.Value) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    let valid = table.is_object() && table.len() >= 1 && table.len() <= 32
+    if table is .Object { keys: names, .. } {
+        for i in 0..names.len() {
+            valid = valid && is_action_name(names[i])
+            out.push(names[i].clone())
+        }
+    }
+    if !valid { fail invalid_schema("expected 1..32 named inputs and invariants") }
+    out.sort()
+    out
+}
+
+priv fn audit_registration(config: std.json.Value) -> Registration fails { Problem } {
+    if !(protocol_of(config) is .Some(.Headless)) || config.get_view("trace_schema").is_none() {
+        fail invalid_schema("expected a v2 or controlled project")
+    }
+    let schema = member(config, "trace_schema")?.to_owned()
+    let spec: std.json.Value = if config.get_view("audit") is .Some(found) { found.to_owned() } else { .Null }
+    let valid = text(spec, "protocol") == AUDIT_FORMAT && canonical(spec).len() <= AUDIT_FILE
+    let known: Vec<str> = ["protocol", "inputs", "seed_field", "invariants", "phases", "subphases"]
+    if spec is .Object { keys: names, .. } { for i in 0..names.len() { valid = valid && known.contains(names[i]) } }
+    if !valid { fail invalid_schema("expected an audit registration") }
+    if spec.get_view("phases").is_some() || spec.get_view("subphases").is_some() {
+        fail invalid_schema("phases require a controlled host")
+    }
+    let inputs = member(spec, "inputs")?.to_owned()
+    let rules = member(spec, "invariants")?.to_owned()
+    let names = audit_names(inputs)?
+    let seed_field = text(spec, "seed_field")
+    if spec.get_view("seed_field").is_some() {
+        let fits = seed_field.len() >= 1 && seed_field.len() <= 64 && (is_letter(seed_field.byte(0)) || seed_field.byte(0) == '_')
+        for i in 0..seed_field.len() { fits = fits && is_name_byte(seed_field.byte(i)) }
+        for name in names {
+            let command = member(inputs, name)?
+            fits = fits && command.is_object() && command.get_view(seed_field).is_none()
+        }
+        if !fits { fail invalid_schema("seed_field must be a new input field") }
+    }
+    for label in audit_names(rules)? { check_invariant(member(rules, label)?, schema)? }
+    let same_for_all: Vec<std.json.Value> = []
+    for key in ["name", "protocol", "entry", "input_schema", "diagnosis"] {
+        same_for_all.push(if config.get_view(key) is .Some(found) { found.to_owned() } else { .Null })
+    }
+    same_for_all.append_move([schema.clone(), spec.clone()])
+    Registration { inputs, rules, seed_field, schema, key: digest_value(array(same_for_all))? }
+}
+
+/// Checks an assertion for all steps: it needs one value of the registered type in each step.
+priv fn check_invariant(rule: std.json.Value, schema: std.json.Value) fails { Problem } {
+    if !rule.is_object() || rule.get_view("tick").is_some() { fail invalid_schema("invariants apply to every step") }
+    let _ = try { breakpoint(rule, schema)? } catch { Problem { message, .. } => fail invalid_schema(message.clone()) }
+    let stream = member(member(schema, "streams")?, text(rule, "stream"))?
+    let kind = text(stream, "type")
+    let typed = is_per_tick(stream)
+    if rule.get_view("values") is .Some(values) {
+        let found = list_of(values)?
+        typed = typed && found.len() == 1
+        if typed { typed = fits(found[0], kind) }
+    } else { typed = typed && (kind == "number" || kind == "integer") }
+    if !typed { fail invalid_schema("expected typed per-tick invariant") }
+}
+
+/// The input names of a seed. The same seed gives the same names on all machines.
+priv fn seeded(names: Vec<str>, seed: u64, steps: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..steps {
+        let digest = std.crypto.sha256(std.bytes.of_str(canonical(array([word(AUDIT_FORMAT), count(seed), count(i)]))))
+        let rest: u64 = 0
+        for byte in digest { rest = (rest * 256 + byte.to_u64()) % names.len() }
+        out.push(names[rest].clone())
+    }
+    out
+}
+
+/// Copies the declared sources of a project to `folder` and checks its registration.
+priv fn open_audited(path: str, folder: str, timeout_ms: u64) -> Audited needs { std.sys.Fs } fails { Problem } {
+    isolate(path, folder)?
+    let project = open_project(folder)?
+    let terms = audit_registration(project.config)?
+    let labels = audit_names(terms.rules)?
+    let streams: Vec<str> = []
+    for label in labels {
+        let stream = text(member(terms.rules, label)?, "stream")
+        if !streams.contains(stream) { streams.push(stream) }
+    }
+    streams.sort()
+    Audited { source: source_of(project), terms, labels, streams, program: "$folder.program", timeout_ms }
+}
+
+/// Builds the program and returns the facts that identify the build.
+priv fn build_audited(audited: Audited, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let entry = audited.source.entry.clone() ?? ""
+    run_compiler_aside(audited.source.folder, ["build", entry, "-o", audited.program.clone()], watcher)?
+    facts([
+        ("backend", word("native")), ("driver_sha256", word(file_digest(own_program()?)?)),
+        ("files", facts([("program", word(file_digest(audited.program)?))])),
+    ])
+}
+
+/// Runs the named inputs and checks each invariant after each of them.
+priv fn audition(audited: Audited, seed: u64, names: Vec<str>, watcher: std.sys.SignalWatcher) -> Audition needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let commands: Vec<std.json.Value> = []
+    for name in names {
+        let command = member(audited.terms.inputs, name)?.to_owned()
+        commands.push(if audited.terms.seed_field == "" { command } else { with_member(command, audited.terms.seed_field, count(seed)) })
+    }
+    let trial = Trial {
+        inputs: array(commands), schema: .Some(audited.terms.schema.clone()), timeout_ms: audited.timeout_ms, output_limit: TRIAL_OUTPUT,
+    }
+    let ticks: Vec<std.json.Value> = []
+    let outcome = try execute(audited.program, audited.source, trial, watcher)
+    match outcome {
+        .Ok(found) => for sample in found.ticks { ticks.push(audited_step(sample, audited.streams)?) },
+        .Err(why) => {
+            let details = with_member(with_member(why.details, "seed", count(seed)), "input_count", count(names.len()))
+            fail Problem { message: why.message.clone(), code: why.code.clone(), details, signal: why.signal, exit: why.exit }
+        },
+    }
+    if canonical(array(ticks)).len() > AUDIT_OUTPUT { fail problem("incomplete or oversized public observations") }
+    let inputs = array([word(name) for name in names])
+    let trace = facts([
+        ("example", word(audited.source.name)), ("scenario", word("seed-$seed")), ("inputs", inputs.clone()), ("ticks", array(ticks)),
+    ])
+    let expect: Vec<std.json.Value> = []
+    for i in 0..names.len() {
+        for label in audited.labels { expect.push(with_member(member(audited.terms.rules, label)?, "tick", count(i))) }
+    }
+    let rows = array(expect)
+    let checks = evaluate(rows, ticks)?
+    let failed: Vec<str> = []
+    let failures: Vec<(str, std.json.Value)> = []
+    for i in 0..checks.len() {
+        let label = audited.labels[i % audited.labels.len()].clone()
+        if checks[i].pass || failed.contains(label) { continue }
+        failures.push((label.clone(), finding_row(checks[i])))
+        failed.push(label)
+    }
+    let row = facts([
+        ("trace", trace.clone()), ("failures", facts(failures)), ("first", if failed.is_empty() { .Null } else { word(failed[0]) }),
+    ])
+    Audition { row, trace, suite: facts([("inputs", inputs), ("expect", rows)]), checks, failed }
+}
+
+/// A tick with only the streams that an invariant reads.
+priv fn audited_step(sample: std.json.Value, streams: Vec<str>) -> std.json.Value fails { Problem } {
+    let kept: Vec<std.json.Value> = []
+    let rows = list_of(member(sample, "streams")?)?
+    for i in 0..rows.len() { if streams.contains(text(rows[i], "stream")) { kept.push(rows[i].clone()) } }
+    facts([("tick", member(sample, "tick")?.to_owned()), ("streams", array(kept))])
+}
+
+/// The failure of invariant `label`.
+priv fn failure_of(found: Audition, label: str) -> std.json.Value fails { Problem } {
+    member(member(found.row, "failures")?, label)?.to_owned()
+}
+
+/// For each step, the SHA-256 of the place and value of each stream, in the order of their names.
+priv fn step_digests(trace: std.json.Value, streams: Vec<str>) -> Vec<Vec<u8>> fails { Problem } {
+    let out: Vec<Vec<u8>> = []
+    let ticks = list_of(member(trace, "ticks")?)?
+    for i in 0..ticks.len() {
+        let rows = list_of(member(ticks[i], "streams")?)?
+        let digests: Vec<u8> = []
+        for stream in streams {
+            for j in 0..rows.len() {
+                if text(rows[j], "stream") != stream { continue }
+                let entry = array([count(j), member(rows[j], "value")?.to_owned()])
+                for byte in std.crypto.sha256(std.bytes.of_str(canonical(entry))) { digests.push(byte) }
+            }
+        }
+        out.push(digests)
+    }
+    out
+}
+
+/// The bytes of a digest text of a failure file. Each value has only one accepted spelling.
+priv fn digest_bytes(content: str, size: u64) -> Vec<u8> fails { Problem } {
+    let refusal = "invalid failure frame dimensions"
+    let raw = try { std.enc.base64_decode_vec(std.bytes.of_str(content), .Standard)? } catch { std.Malformed { .. } => fail problem(refusal) }
+    if raw.len() != size || std.enc.base64_str(raw, .Standard) != content { fail problem(refusal) }
+    raw
+}
+
+/// The first step whose digests differ from those of the saved failure, or no facts. Older files
+/// have no digests for each step.
+priv fn first_change(saved: std.json.Value, trace: std.json.Value, streams: Vec<str>) -> Vec<(str, std.json.Value)> fails { Problem } {
+    let .Some(frames) = saved.get_view("frames") else { return [] }
+    let before = list_of(frames)?
+    let after = step_digests(trace, streams)?
+    for i in 0..after.len() {
+        let old = digest_bytes(before[i].as_str() ?? "", 32 * streams.len())?
+        let new = after[i].clone()
+        let changed: Vec<std.json.Value> = []
+        for j in 0..streams.len() {
+            let equal = true
+            for k in (32 * j)..(32 * j + 32) { equal = equal && old[k] == new[k] }
+            if !equal { changed.push(word(streams[j])) }
+        }
+        if changed.is_empty() { continue }
+        return [("tick", count(i)), ("streams", array(changed)), ("source_index", list_of(member(saved, "indices")?)?[i].clone())]
+    }
+    []
+}
+
+/// Reads a failure file and checks that this registration made its inputs.
+priv fn saved_case(path: str, audited: Audited) -> Case needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) || size_of(path)? > AUDIT_FILE { fail problem("expected a regular bounded failure file") }
+    let envelope = read_json(path)?
+    let value = member(envelope, "case")?.to_owned()
+    let frames = value.get_view("frames")
+    let complete = envelope.len() == 2 && value.is_object() && value.len() == if frames.is_some() { 9 } else { 8 }
+    for key in ["format", "contract", "seed", "steps", "indices", "inputs", "invariant", "result_sha256"] {
+        complete = complete && value.get_view(key).is_some()
+    }
+    if !complete || digest_value(value)? != text(envelope, "sha256") || text(value, "format") != AUDIT_FORMAT {
+        fail problem("corrupt failure case")
+    }
+    if text(value, "contract") != audited.terms.key {
+        fail Problem { message: "stale invariant or schema registration", code: "stale_schema", details: facts([]) }
+    }
+    let .Some(seed) = whole(value, "seed") else { fail problem("expected unsigned 64-bit seed") }
+    let steps = whole(value, "steps") ?? 0
+    let invariant = text(value, "invariant")
+    let indices = list_of(member(value, "indices")?)?
+    let valid = steps >= 1 && steps <= 32 && indices.len() >= 1 && indices.len() <= steps
+        && audited.labels.contains(invariant) && is_digest(text(value, "result_sha256"))
+    let next: u64 = 0
+    for i in 0..indices.len() {
+        let index = indices[i].as_u64() ?? steps
+        valid = valid && index >= next && index < steps
+        next = std.num.min(index, steps) + 1
+    }
+    if !valid { fail problem("invalid reduced case") }
+    let full = seeded(audit_names(audited.terms.inputs)?, seed, steps)
+    let inputs = [full[indices[i].as_u64() ?? 0].clone() for i in 0..indices.len()]
+    if !same(array([word(name) for name in inputs]), member(value, "inputs")?) { fail problem("inputs differ from seeded selection") }
+    if frames is .Some(found) {
+        if !found.is_array() || found.len() != inputs.len() { fail problem("invalid failure frame count") }
+        let rows = list_of(found)?
+        for i in 0..rows.len() { let _ = digest_bytes(rows[i].as_str() ?? "", 32 * audited.streams.len())? }
+    }
+    Case { value: value.clone(), seed, steps, inputs, invariant }
+}
+
+/// Whether `content` is a SHA-256 in lower-case hexadecimal digits.
+priv fn is_digest(content: str) -> bool {
+    if content.len() != 64 { return false }
+    for i in 0..content.len() {
+        let c = content.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// Moves `indices` to the next set of the same size below `size`, in ascending order.
+priv fn next_choice(mut indices: Vec<u64>, size: u64) -> bool {
+    let length = indices.len()
+    let i = length
+    while i > 0 && indices[i - 1] == size - length + i - 1 { i -= 1 }
+    if i == 0 { return false }
+    indices[i - 1] += 1
+    for j in i..length { indices[j] = indices[j - 1] + 1 }
+    true
+}
+
+/// Tries all shorter parts of the inputs up to the failure, the shortest first. The same invariant
+/// must fail first, and the reference must pass.
+priv fn reduce(audited: Audited, reference: Option<Audited>, seed: u64, names: Vec<str>, label: str, size: u64, budget: u64, watcher: std.sys.SignalWatcher) -> Reduction needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let attempts: u64 = 0
+    let all: Vec<u64> = [i for i in 0..size]
+    for length in 1..size {
+        let indices: Vec<u64> = [i for i in 0..length]
+        while true {
+            if attempts == budget { return Reduction { indices: all, attempts, minimal: false } }
+            attempts += 1
+            let chosen = [names[i].clone() for i in indices]
+            let failed = audition(audited, seed, chosen, watcher)?.failed
+            let keeps = if failed.is_empty() { false } else { failed[0] == label }
+            if keeps && reference is .Some(trusted) { keeps = audition(trusted, seed, chosen, watcher)?.failed.is_empty() }
+            if keeps { return Reduction { indices, attempts, minimal: true } }
+            if !next_choice(mut indices, size) { break }
+        }
+    }
+    Reduction { indices: all, attempts, minimal: true }
+}
+
+/// Writes the timeline and the failures of a run in a new folder.
+priv fn save_audition(folder: str, found: Audition) needs { std.sys.Fs } fails { Problem } {
+    make_folder(folder)?
+    show(folder, found.trace, found.suite, found.checks)?
+    save_new("$folder/failures.json", "${canonical(member(found.row, "failures")?)}\n")?
+}
+
+priv fn words(names: Vec<str>) -> std.json.Value { array([word(name) for name in names]) }
+
+/// The seeds, the number of inputs and the number of reductions that the options ask for.
+priv fn audit_limits(options: AuditOptions) -> (Vec<u64>, u64, u64) fails { Problem } {
+    let given = !options.seeds.is_empty() || options.steps.is_some() || options.budget.is_some()
+    if (options.replay.is_some() || options.recheck.is_some()) && given { fail problem("the recorded case supplies its own inputs") }
+    let steps = options.steps ?? 8
+    let budget = options.budget ?? 8
+    let seeds: Vec<u64> = []
+    let distinct = true
+    for number in options.seeds {
+        let seed = try { std.num.parse_u64(number)? } catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail problem("expected unsigned 64-bit seed"),
+        }
+        distinct = distinct && !seeds.contains(seed)
+        seeds.push(seed)
+    }
+    if seeds.is_empty() { seeds.push(0) }
+    let bounded = steps >= 1 && steps <= 32 && budget >= 0 && budget <= 64
+    if !bounded || !distinct || seeds.len() > 8 || seeds.len() * budget.to_u64() > 128 {
+        fail problem("invalid suite limits or duplicate seed")
+    }
+    (seeds, steps.to_u64(), budget.to_u64())
+}
+
+/// Runs the suites and saves all results. A failed invariant gives status 1. All other failures give
+/// status 2, so that a caller can tell them apart.
+priv fn audit(project: str, options: AuditOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let outcome = try audit_suites(project, options)
+    if outcome is .Err(why) {
+        let exit: u8 = if why.printed || why.signal.is_some() { why.exit } else { 2 }
+        fail Problem {
+            message: why.message.clone(), code: why.code.clone(), details: why.details.clone(), signal: why.signal, exit,
+            printed: why.printed, next: why.next.clone(),
+        }
+    }
+}
+
+priv fn audit_suites(project: str, options: AuditOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let target = settled(options.output)?
+    if exists(target)? { fail problem("choose a new audit output") }
+    let (seeds, steps, budget) = audit_limits(options)?
+    let timeout_ms = if options.timeout_ms is .Some(_) { check_timeout(options.timeout_ms)? } else { TRIAL_MS }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let audited = open_audited(project, "${scratch.path()}/candidate", timeout_ms)?
+    let reference: Option<Audited> = .None
+    if options.against is .Some(path) {
+        let trusted = open_audited(path, "${scratch.path()}/reference", timeout_ms)?
+        if trusted.terms.key != audited.terms.key { fail problem("incompatible reference contract") }
+        reference = .Some(trusted)
+    }
+    let file: Option<str> = if options.replay.is_some() { options.replay.clone() } else { options.recheck.clone() }
+    let saved: Option<Case> = .None
+    let case_path = ""
+    if file is .Some(path) {
+        case_path = try { absolute(path)? } catch { e => fail unusable(e) }
+        let found = saved_case(path, audited)?
+        seeds = [found.seed]
+        steps = found.steps
+        saved = .Some(found)
+    }
+    let most = if saved is .Some(case) { case.inputs.len() } else { steps }
+    if most > (whole(audited.source.config ?? .Null, "max_inputs") ?? 32) { fail problem("suite exceeds app limit") }
+    let candidate = build_audited(audited, watcher)?
+    let trusted_build: std.json.Value = .Null
+    if reference is .Some(trusted) { trusted_build = build_audited(trusted, watcher)? }
+
+    let place = try { absolute(options.output)? } catch { e => fail unusable(e) }
+    let names = audit_names(audited.terms.inputs)?
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/result"
+    let results: Vec<std.json.Value> = []
+    let failures: Vec<Vec<str>> = []
+    let trusted_failures: Vec<Vec<str>> = []
+    let first: Option<Problem> = .None
+    for seed in seeds {
+        let folder = "$staged/$seed"
+        let inputs = if saved is .Some(case) { case.inputs.clone() } else { seeded(names, seed, steps) }
+        let found = audition(audited, seed, inputs, watcher)?
+        save_audition("$folder/candidate", found)?
+        failures.push(found.failed.clone())
+        let status = "passed"
+        let shown = found.clone()
+        let summary: Vec<(str, std.json.Value)> = [
+            ("seed", count(seed)), ("failed", words(found.failed)), ("first", member(found.row, "first")?.to_owned()),
+            ("inputs", words(inputs)), ("public_sha256", word(digest_value(found.row)?)),
+        ]
+        if !found.failed.is_empty() {
+            status = "failed"
+            summary.push(("first_tick", member(failure_of(found, found.failed[0])?, "tick")?.to_owned()))
+        }
+        if reference is .Some(trusted) {
+            let baseline = audition(trusted, seed, inputs, watcher)?
+            save_audition("$folder/reference", baseline)?
+            trusted_failures.push(baseline.failed.clone())
+            summary.push(("reference_failed", words(baseline.failed)))
+            if !baseline.failed.is_empty() {
+                status = "reference_failed"
+                shown = baseline
+            } else if status == "failed" { status = "regression" }
+        }
+        if saved is .Some(case) {
+            let exact = digest_value(found.row)? == text(case.value, "result_sha256") && !found.failed.is_empty()
+                && found.failed[0] == case.invariant
+            let change = first_change(case.value, found.trace, audited.streams)?
+            if exact && !change.is_empty() { fail problem("inconsistent failure frame fingerprints") }
+            if options.replay.is_some() && !exact {
+                let details: Vec<(str, std.json.Value)> = [
+                    ("seed", count(seed)), ("case", word(case_path)), ("invariant", word(case.invariant)),
+                    ("observed", member(found.row, "first")?.to_owned()),
+                ]
+                details.append_move(move change)
+                fail Problem {
+                    message: "recorded public failure did not reproduce", code: "replay_diverged", details: facts(details),
+                    next: case_commands(project, case_path, place),
+                }
+            }
+            summary.push(("exact_failure", .Bool { value: exact }))
+            summary.push(("previous", word(case.invariant)))
+        } else if status == "failed" || status == "regression" {
+            let label = found.failed[0].clone()
+            let size = number(failure_of(found, label)?, "tick") + 1
+            let shorter = reduce(audited, reference, seed, inputs, label, size, budget, watcher)?
+            let reduced = [inputs[i].clone() for i in shorter.indices]
+            let proof = audition(audited, seed, reduced, watcher)?
+            let stable = same(proof.row, audition(audited, seed, reduced, watcher)?.row) && !proof.failed.is_empty() && proof.failed[0] == label
+            if stable && reference is .Some(trusted) { stable = audition(trusted, seed, reduced, watcher)?.failed.is_empty() }
+            if !stable { fail problem("unstable reduced failure") }
+            save_audition("$folder/reduced", proof)?
+            let case = facts([
+                ("format", word(AUDIT_FORMAT)), ("contract", word(audited.terms.key)), ("seed", count(seed)), ("steps", count(steps)),
+                ("indices", array([count(i) for i in shorter.indices])), ("inputs", words(reduced)), ("invariant", word(label)),
+                ("result_sha256", word(digest_value(proof.row)?)),
+                ("frames", array([word(std.enc.base64_str(bytes, .Standard)) for bytes in step_digests(proof.trace, audited.streams)?])),
+            ])
+            save_new("$folder/failure.json", "${canonical(facts([("case", case.clone()), ("sha256", word(digest_value(case)?))]))}\n")?
+            summary.push(("attempts", count(shorter.attempts)))
+            summary.push(("minimal_in_prefix", .Bool { value: shorter.minimal }))
+            summary.push(("reduced", words(reduced)))
+        }
+        summary.push(("status", word(status)))
+        results.push(facts(summary))
+        if first is .None && status != "passed" {
+            let label = shown.failed[0].clone()
+            let check = failure_of(shown, label)?
+            let path = if status == "reference_failed" { "" } else if saved.is_some() { case_path.clone() } else { "$place/$seed/failure.json" }
+            first = .Some(Problem {
+                message: "Inspect the failing invariant in the audit timeline.", code: "invariant_failed", printed: true,
+                details: facts([
+                    ("seed", count(seed)), ("status", word(status)), ("invariant", word(label)), ("tick", member(check, "tick")?.to_owned()),
+                    ("streams", array([member(check, "stream")?.to_owned()])), ("rule", member(check, "rule")?.to_owned()),
+                    ("case", if path == "" { .Null } else { word(path) }), ("report", word("$place/report.json")),
+                ]),
+                next: if path == "" { [] } else { case_commands(project, path, place) },
+            })
+        }
+    }
+    let invariants: Vec<(str, std.json.Value)> = []
+    for label in audited.labels {
+        let counts: Vec<(str, std.json.Value)> = [("failed_seeds", failing(seeds, failures, label))]
+        if reference.is_some() { counts.push(("reference_failed_seeds", failing(seeds, trusted_failures, label))) }
+        invariants.push((label.clone(), facts(counts)))
+    }
+    let report = canonical(facts([
+        ("format", word(AUDIT_FORMAT)), ("contract", word(audited.terms.key)), ("steps", count(steps)),
+        ("budget", count(if saved.is_some() { 0 } else { budget })), ("candidate", candidate), ("reference", trusted_build),
+        ("results", array(results)), ("invariants", facts(invariants)),
+    ]))
+    save_new("$staged/report.json", "$report\n")?
+    publish(staged, target)?
+    say(report)?
+    if first is .Some(why) { fail why }
+}
+
+/// The seeds for which invariant `label` failed.
+priv fn failing(seeds: Vec<u64>, failures: Vec<Vec<str>>, label: str) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in 0..seeds.len() { if failures[i].contains(label) { out.push(count(seeds[i])) } }
+    array(out)
+}
+
+/// The commands that repeat a saved failure and test a repair.
+priv fn case_commands(project: str, path: str, output: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for operation in ["replay", "recheck"] {
+        out.push(["audit", "--project", project.clone(), "--backend", "native", "--$operation", path.clone(), "--output", "$output.$operation"])
+    }
+    out
+}

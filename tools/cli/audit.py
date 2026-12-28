@@ -1,4 +1,4 @@
-"""Bounded public invariant suites. Evidence selects registered inputs by name only."""
+"""Bounded public invariant suites for browser hosts and `--runtime`. Others are in Blood. Evidence selects registered inputs by name only."""
 from base64 import b64decode, b64encode
 from itertools import combinations
 from pathlib import Path

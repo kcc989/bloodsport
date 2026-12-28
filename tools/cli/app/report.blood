@@ -8,6 +8,10 @@ priv struct Problem {
     /// The signal that asked this command to stop. The command ends with it.
     signal: Option<std.sys.Signal> = .None,
     exit: u8 = 1,
+    /// The command already printed its result, so only the report gets `message`.
+    printed: bool = false,
+    /// Commands to run next, without the program. Empty: the code selects them.
+    next: Vec<Vec<str>> = [],
 }
 
 /// The facts of a report.
@@ -78,8 +82,18 @@ priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: st
 
 /// Commands that can repair or explain a failure.
 priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, again: Vec<str>) -> Vec<Vec<str>> {
+    if !why.next.is_empty() {
+        let out: Vec<Vec<str>> = []
+        for args in why.next {
+            let line: Vec<str> = [cli.clone()]
+            line.append_move(args.clone())
+            out.push(line)
+        }
+        return out
+    }
     let repeats: Vec<str> = ["application_crash", "application_exit", "application_timeout", "output_limit", "malformed_stream"]
     if repeats.contains(why.code) { return [again.clone()] }
+    if command == "diagnose" && why.code == "replay_diverged" { return [again.clone()] }
     let .Some(folder) = project else { return [] }
     match why.code {
         "scenario_failed" | "replay_diverged" | "unsupported_host" => [again.clone()],

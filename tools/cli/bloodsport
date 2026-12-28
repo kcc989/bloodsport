@@ -12,7 +12,7 @@ case "$command" in
 esac
 case "$command" in
     api|new|check|test|run|replay|inspect|describe|doctor|build|bench|\
-    diff|summarize|scenario|fuzz|session|play) ;;
+    diff|summarize|scenario|fuzz|session|play|diagnose|seek|audit|reduce) ;;
     *) exec python3 "$cli/commands.py" "$@" ;;
 esac
 
