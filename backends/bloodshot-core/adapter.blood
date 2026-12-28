@@ -8,12 +8,7 @@ priv fn err(kind: ErrorKind, detail: str) -> Error { Error { kind, detail: detai
 /// Decode one local triangle primitive. Other primitives and scene metadata are ignored.
 pub fn read_primitive(data: [u8], mesh: u64, part: u64) -> Mesh3D fails { Error } {
     let (doc, start) = glb_document(data)?
-    if mesh >= doc.meshes.len() || part >= doc.meshes[mesh].primitives.len() {
-        fail err(ErrorKind.Io, "glTF: missing primitive")
-    }
-    let prim = doc.meshes[mesh].primitives[part]
-    if prim.mode != 4 { fail err(ErrorKind.Io, "glTF: expected TRIANGLES") }
-    glb_triangles(doc, data[start..start + doc.buffers[0].byteLength], prim)?
+    static_mesh(mut doc,data[20..start-8],data[start..start+doc.buffers[0].byteLength],mesh,part)?
 }
 
 /// Rotation keys in frame-major order. The caller supplies orthonormal rotations.

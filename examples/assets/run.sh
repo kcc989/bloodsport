@@ -16,13 +16,15 @@ echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "de
 echo 'Package { name:"asset_demo", entry:"asset_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
 "$blood" check
 "$blood" test
-"$blood" build asset_demo -o inspect
-for name in BoxTextured BoxVertexColors; do
-    if [[ -f "$root/target/assets/$name.glb" ]]; then
-        cp "$root/target/assets/$name.glb" .
+"$blood" build asset_demo.main -o inspect
+for path in BoxTextured/glTF-Binary/BoxTextured.glb BoxVertexColors/glTF-Binary/BoxVertexColors.glb \
+    SimpleSparseAccessor/glTF/SimpleSparseAccessor.{gltf,bin}; do
+    name=${path##*/}
+    if [[ -f "$root/target/assets/$name" ]]; then
+        cp "$root/target/assets/$name" .
     else
         curl --fail --silent --show-error --location --max-filesize 1048576 \
-          "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/$name/glTF-Binary/$name.glb" -o "$name.glb"
+          "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/$path" -o "$name"
     fi
 done
 sha256sum -c "$root/examples/assets/samples.sha256"
