@@ -1,6 +1,7 @@
 """Only run inside a dedicated 1024x768 Xvfb. Uses XTest on this display."""
 import ctypes as c
 import os
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -68,7 +69,7 @@ def motion():
     raise AssertionError("Stationary window")
 
 
-ready = "Ready | R reload | Space replay | Esc close"
+ready = "Ready | R reload | P pause | 1-4 seek | Space replay | Esc close"
 proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="cooked",
                         stdout=subprocess.PIPE, text=True,
                         env={**os.environ, "SDL_VIDEODRIVER": "x11"})
@@ -76,6 +77,15 @@ try:
     win = wait_for(ready)
     x.XSetInputFocus(d, win[0], 2, 0)
     x.XSync(d, 0)
+    motion()
+    phases = []
+    for code in "12342":
+        key(ord(code))
+        phases.append(capture())
+    assert phases[1].tobytes() == phases[4].tobytes() == capture().tobytes()
+    assert phases[1].tobytes() != phases[3].tobytes()
+    phases[1].save("native-quarter.png")
+    key(ord("p"))
     motion()
     key(ord("r"))
     wait_for("Loading | C cancel")
@@ -95,6 +105,11 @@ try:
     key(0xff1b)
     report = proc.communicate(timeout=10)[0]
     print(report)
+    samples = [(int(t), float(y)) for t,y in re.findall(r"Phase (\d+) Y ([0-9e+.-]+)", report)]
+    assert [t for t,y in samples] == [0,60,120,180,60], samples
+    ys = [y for t,y in samples]
+    assert ys[1] == ys[4] and ys[1] > ys[0]+.3 and ys[3] < ys[0]-.3
+    Path("phases.json").write_text(json.dumps(ys))
     assert proc.returncode == 0 and report.count("Ready (1) 61440 indices") == 2
     assert re.search(r"Cancelled \(-8\) 61440 indices, [1-9]\d* frames", report)
 finally:

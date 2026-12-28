@@ -9,6 +9,12 @@ pub fn main() needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError } {
     assert reader.run(manifest.view_of(),mesh.view_of(),missing.view_of(),mut out) == 2
     assert reader.run(manifest.view_of(),mesh.view_of(),clip.view_of(),mut out) == 1
     std.sys.Stdio.write_out("[${out[0]},${out[1]},${out[2]},${out[3]}]\n")?
+    let a = std.sys.Fs.read("mesh.bmas.zlib")?
+    let b = std.sys.Fs.read("clip.bmas.zlib")?
+    let decoded = [0.0f32;4]
+    assert reader.compressed(manifest.view_of(),a.view_of(),b.view_of(),mut decoded) == 1
+    for i in 0..4 { assert decoded[i] == out[i] }
+    assert reader.compressed(manifest.view_of(),a.view_of(),b[0..b.len()-1],mut decoded) == 0
     mesh[64] = mesh[64]^1u8
     assert reader.run(manifest.view_of(),mesh.view_of(),clip.view_of(),mut out) == 3
     assert reader.run(b"{}",mesh.view_of(),clip.view_of(),mut out) == 0
