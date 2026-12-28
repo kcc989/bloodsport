@@ -70,7 +70,7 @@ assert portable["hosts"] == [] and portable["gfx_adapters"] == []
 assert "headless" in portable["selectable"] and "physics" not in portable["selectable"]
 report = inventory(combined)
 packages = report["packages"]
-assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot"}
+assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot", "bnav"}
 assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
 assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],

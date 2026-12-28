@@ -16,7 +16,7 @@ pub fn relay_route(mut out: [f32]) -> u32 {
     let start = bloodsport.nav.Position { x: 2.0, y: 0.0, z: 2.0 }
     let goal = bloodsport.nav.Position { x: 10.0, y: 0.0, z: 2.0 }
     let corners = Vec.filled(32, start)
-    let .Found(n) = mesh.route(bloodsport.nav.Filter {}, start, goal, mut corners) else { return 0 }
+    let .Found(n) = mesh.route(bloodsport.nav.Filter { radius: 1.0 }, start, goal, mut corners) else { return 0 }
     if 2 * n > out.len() { return 0 }
     for i in 0..n {
         out[2 * i] = (corners[i].x - 6.0) * 0.36
