@@ -25,10 +25,11 @@ echo 'Workspace { members: ["packages/physics","packages/physics/character","exa
 )
 out="$target/locomotion"
 mkdir -p "$out"
-cp "$stage/motion.so" examples/physics/character/{lab,impact,corner}.py "$out/"
+cp "$stage/motion.so" examples/physics/character/{lab,impact,corner,endurance}.py "$out/"
 python3 "$out/lab.py" "$stage/trace.json"
 python3 "$out/impact.py" "$stage/impact.json"
 python3 "$out/corner.py" "$stage/corner.json"
+python3 "$out/endurance.py"
 printf '0\n120 0 0 8 1\nquit\n' | python3 "$out/lab.py" | grep 'wall True'
 if [[ ${1:-} == --web ]]; then
   cargo build --locked --release --target wasm32-unknown-unknown --manifest-path "$manifest"

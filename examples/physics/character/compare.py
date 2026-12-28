@@ -7,6 +7,7 @@ from pathlib import Path
 import threading
 
 from playwright.sync_api import sync_playwright
+from endurance import browser_replay
 
 lib = ctypes.CDLL(str(Path("motion.so").resolve()))
 lib.root_trace.restype = ctypes.c_float
@@ -29,6 +30,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 const app = await load('motion.wasm', await load('solver.wasm'));
                 return app.root_trace();
             }""")
+            browser_replay(page, lib)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/?test")

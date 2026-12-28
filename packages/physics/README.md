@@ -138,6 +138,22 @@ to read back the current values. Invalid updates return false atomically.
 steps. The caller still chooses the schedule. Each outer step uses the
 current settings. The event substep field indexes these outer steps only.
 
+`physics.travel_substeps(seconds, speed_bound, max_travel)` optionally
+sizes that outer count. Use seconds, m/s and meters. It chooses the
+smallest count from 1 to 256 for which the rounded f32 step duration
+is in [1e-6, 1] seconds and duration × speed_bound fits max_travel.
+It returns None on nonfinite input, negative speed, nonpositive budget
+or no legal count. Decide explicitly whether to split time further or
+reject the frame. A large count can be expensive for the whole world.
+
+Supply a bound on **relative** motion over the interval. Include changes
+from acceleration and impulses and any angular surface speed, for example
+|ω| × radius for a rotating shape. A velocity sample alone cannot bound
+future motion. This function does no collision testing and leaves CCD,
+solver settings and stepping to the application. See the [moving wall
+replay](../../examples/physics/character/ENDURANCE.md) for a measured
+comparison of outer counts and internal CCD subdivisions.
+
 `activation`, `sleep`, `wake` and `set_auto_sleep` operate on dynamic bodies.
 Sleep zeros linear and angular velocity. Forces, impulses, motors and
 contacts can wake bodies. Changing automatic sleep wakes the body and

@@ -1,0 +1,15 @@
+namespace physics
+
+/// Smallest legal outer count whose rounded step duration, multiplied
+/// by a caller-supplied relative speed bound, fits the travel budget.
+/// This sizes a step only. It cannot establish the speed bound or detect hits.
+pub fn travel_substeps(seconds:f32,speed_bound:f32,max_travel:f32) -> Option<u32> {
+    if !(seconds>=0.000001 && seconds<=256.0 && speed_bound>=0.0 && max_travel>0.0)
+        || !std.f32.is_finite(speed_bound) || !std.f32.is_finite(max_travel) { return .None }
+    for n in 1u32..257u32 {
+        let dt = seconds/n.to_f32()
+        if dt<0.000001 { return .None }
+        if dt<=1.0 && dt.to_f64()*speed_bound.to_f64()<=max_travel.to_f64() { return .Some(n) }
+    }
+    .None
+}
