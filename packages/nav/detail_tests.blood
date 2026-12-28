@@ -29,6 +29,15 @@ test "stacked ramp, area preferences, crossings, partial paths and recipe preser
         let path = Vec.filled(32, Corner { point:a })
         let simple = Vec.filled(32, a)
         let defaults: Vec<f32> = []
+        let upper = Position { x:7.9,y:7.0,z:4.0 }
+        let lower = Position { x:8.4,y:0.0,z:4.0 }
+        assert m.slide(f,upper,lower,mut simple) is .Found(1)
+        assert (simple[0].x-8.4).abs()<0.01 && simple[0].y>7.0
+        let west = Position { x:5.5,y:0.0,z:4.0 }
+        let east = Position { x:6.5,y:0.0,z:4.0 }
+        assert m.slide(Filter { radius:0.5, include_flags:1 },west,east,mut simple) is .Found(1)
+        assert simple[0].x<=6.25
+        assert m.slide(f,west,east,mut simple) is .Found(1) && simple[0].x==6.5
         assert m.detail(f, a, b, .Turns, [0.1], mut path) is .Invalid
         assert m.detail(f, a, b, .Turns, defaults, mut path) is .Complete(2)
         assert path[0].kind == 1 && path[1].kind == 2
@@ -100,5 +109,21 @@ test "debug edges follow filters, caller capacity and generation" {
         assert debug_route([p,p,p],4,mut lines) is .Found(2)
         assert lines[1].tag == 4 && lines[1].kind == 2
         assert m.close() && m.debug(Filter {},mut lines) is .Closed
+    }
+}
+
+test "surface motion stays on the reachable side of a gap" {
+    provide { Detour } {
+        let .Some(m) = build([0,0,0,0,0,4,4,0,4,4,0,0,5,0,0,5,0,4,9,0,4,9,0,0],
+            [0,1,2,0,2,3,4,5,6,4,6,7],[1,1,1,1]) else { assert false; return }
+        let a = Position { x:3.75,y:0.0,z:2.0 }
+        let b = Position { x:5.25,y:0.0,z:2.0 }
+        let out = Vec.filled(1,a)
+        assert m.nearest(Filter {},b,mut out) is .Found(1) && out[0].x == 5.25
+        assert m.slide(Filter {},a,b,mut out) is .Found(1)
+        assert out[0].x == 4.0 && out[0].z == 2.0
+        assert m.slide(Filter { include_flags:0 },a,b,mut out) is .Unreachable
+        assert m.close() && m.slide(Filter {},a,b,mut out) is .Closed
+        assert out[0].x == 4.0
     }
 }

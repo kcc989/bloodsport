@@ -1,6 +1,7 @@
 namespace nav_web
 
 pub extern service Browser {
+    fn slide(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_slide"
     fn debug(key: u32, include_mask: u32, exclude_mask: u32, mut out: [DebugLine]) -> i32 = "bs_web_nav_debug"
     fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
     fn marked(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 = "bs_web_nav_marked"
@@ -107,4 +108,17 @@ pub fn Mesh.debug(m: Mesh, filter: Filter, mut out: [DebugLine]) -> i32 needs { 
 pub fn lines(key: u32, include_mask: u32, exclude_mask: u32, mut out: [DebugLine]) -> i32 needs { Browser } {
     let mesh = Mesh { key }
     mesh.debug(Filter {include_flags:include_mask, exclude_flags:exclude_mask},mut out)
+}
+
+/// One local move from the first XYZ toward the second, on connected ground.
+pub fn Mesh.slide(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
+    if endpoints.len() != 6 || !valid(filter,endpoints,out.len()) { return -1 }
+    if out.len() < 3 { return -2 }
+    Browser.slide(m.key,filter.include_flags,filter.exclude_flags,filter.radius,endpoints,mut out)
+}
+
+@export("bs_web_nav_slide_query")
+pub fn slide_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    mesh.slide(Filter {include_flags:include_mask, exclude_flags:exclude_mask, radius},endpoints,mut out)
 }

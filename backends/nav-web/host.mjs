@@ -126,6 +126,16 @@ export function navigationHost(memory) {
       output.set([x, y, z]);
       return 1;
     }
+    if (crossings === "slide") {
+      const goal = { x:input[3], y:input[4], z:input[5] };
+      const move = query.moveAlongSurface(a.nearestRef,a.nearestPoint,goal,{ maxVisitedSize:64 });
+      if (!move.success || move.status & Detour.DT_BUFFER_TOO_SMALL || !move.visited.length) return -3;
+      const hit = query.closestPointOnPoly(move.visited.at(-1),move.resultPosition);
+      if (!hit.success) return -3;
+      const {x,y,z} = hit.closestPoint;
+      output.set([x,y,z]);
+      return 1;
+    }
     const b = nearest(3);
     if (!b) return 0;
     const corridor = query.findPath(a.nearestRef, b.nearestRef,
@@ -189,7 +199,11 @@ export function navigationHost(memory) {
       const entry = meshes.get(key);
       return entry ? exportNavMesh(entry.mesh) : null;
     },
-    imports: { bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_detail: search, bs_web_nav_release: release },
+    imports: {
+      bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search,
+      bs_web_nav_slide: (...args) => search(...args,0,0,"slide"),
+      bs_web_nav_detail: search, bs_web_nav_release: release,
+    },
     closeAll() { for (const key of meshes.keys()) release(key); },
   };
 }
