@@ -1,0 +1,257 @@
+/// Plays the cooked character of the current folder in a window: `viewer SHADER [SHA256]`.
+///
+/// SHADER is backends/gfx-web/list.wgsl. SHA256 pins the manifest.
+namespace viewer
+
+bundle Windowed = { bgpu.Gpu, platform_native.AssetFiles, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+
+struct Failed { what: str }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.AssetFiles, platform_native.Host, std.Log.Null } {
+        try {
+            let shader = std.sys.Fs.read_text(std.sys.Env.arg(0) ?? "")?
+            run(shader, std.sys.Env.arg(1))?
+            0
+        } catch {
+            Failed { what } => {
+                std.sys.Stdio.eprintln("Failed: $what")
+                1
+            }
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Failed: cannot read the shader")
+                1
+            }
+        }
+    } }
+}
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+/// Milliseconds with three decimals.
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 3) }
+fn expect(is_good: bool, what: str) fails { Failed } { if !is_good { fail Failed { what: what.clone() } } }
+
+priv fn run(shader: str, pin: Option<str>) needs { Windowed } fails { Failed } {
+    let .Opened(root) = platform_native.open_assets(".") else { fail Failed { what: "cannot open the folder" } }
+    let done = try {
+        let v = Viewer.open(shader)?
+        let played = try { v.play(root, pin)? }
+        v.close()
+        played?
+    }
+    let is_closed = platform_native.close_assets(move root)
+    done?
+    expect(is_closed, "the folder did not close")?
+}
+
+/// A character with the poses of all its ticks. It is empty before the first load.
+struct Clip {
+    bind: Vec<animation.BindVertex> = []
+    poses: Vec<animation.JointMatrix> = []
+    indices: Vec<u32> = []
+    /// The positions of the last tick that was asked for.
+    xyz: Vec<f32> = []
+    joints: u64 = 0
+    ticks: u64 = 0
+    /// In the draw list.
+    mesh: u32 = 0
+}
+
+fn Clip.is_empty(c: Clip) -> bool { c.indices.is_empty() }
+
+fn Clip.pose(mut c: Clip, tick: u64) -> bool {
+    tick < c.ticks && deform(c.bind, c.poses[tick * c.joints..(tick + 1) * c.joints], mut c.xyz) == 1
+}
+
+/// Work on the GPU that shows a new revision.
+@derive(Copy)
+priv struct Queued {
+    start: u64
+    revision: u64
+    submission: u64
+}
+
+linear struct Viewer {
+    window: platform_native.Handle
+    screen: gfx_window.Screen
+    list: gfx_native.DrawList
+    paint: Option<u32> = .None
+    clip: Clip
+    last_tick: u64 = 0
+    batch: [platform.ReloadState; 1]
+    /// The manifest of the clip.
+    accepted: Vec<u8>
+    // What the keys asked for.
+    wants_reload: bool = true
+    wants_burst: bool = false
+    wants_hold: bool = false
+    is_approved: bool = false
+    is_cancelled: bool = false
+    is_closing: bool = false
+    // The clip's clock, in nanoseconds.
+    elapsed: u64 = 0
+    previous: Option<u64> = .None
+    is_paused: bool = false
+    holds_pause: bool = false
+    wants_report: bool = false
+    frames: u64 = 0
+    /// The earliest time of the next frame.
+    next: u64 = 0
+    /// When the load of a clip started that no frame has shown yet.
+    unseen: Option<u64> = .None
+    queued: Option<Queued> = .None
+}
+
+fn Viewer.open(shader: str) -> Viewer needs { Windowed } fails { Failed } {
+    let .Some(window) = platform_native.open(platform.Window { width: 640, height: 300 }) else { fail Failed { what: "no window" } }
+    let screen = match move try { gfx_window.Screen.open(window)? } {
+        .Ok(s) => move s
+        .Err(e) => {
+            platform_native.close(move window)
+            fail Failed { what: e.text() }
+        }
+    }
+    describe(screen.gpu)
+    let list = gfx_native.DrawList.open(screen.gpu.device, screen.format(), 1, shader)
+    Viewer { window: move window, screen: move screen, list, clip: Clip {}, batch: [platform.reload_state()], accepted: Vec.filled(4096, 0u8) }
+}
+
+priv fn count_adapters(gpu: gfx_native.Capture, backends: u32) -> u64 needs { bgpu.Gpu, std.Log } {
+    let found = 0u64
+    gpu.instance.enumerate_adapters(backends).drain_with(|move a: bgpu.Adapter| {
+        a.close()
+        found += 1
+    })
+    found
+}
+
+priv fn describe(gpu: gfx_native.Capture) needs { Windowed } {
+    let all = count_adapters(gpu, bgpu_types.Backends.ALL_BITS)
+    let vulkan = count_adapters(gpu, bgpu_types.Backends.VULKAN)
+    let has_timestamps = gpu.adapter.features().contains(bgpu_types.Features.TIMESTAMP_QUERY)
+    say("Adapters $all, Vulkan $vulkan, selected backend ${gpu.adapter.get_info().backend}, timestamp support $has_timestamps")
+}
+
+fn Viewer.close(move v: Viewer) needs { Windowed } {
+    let Viewer { window, screen, list, .. } = move v
+    list.close(screen.gpu.device)
+    screen.close()
+    platform_native.close(move window)
+}
+
+priv fn Viewer.play(mut v: Viewer, root: platform_native.AssetRoot, pin: Option<str>) needs { Windowed } fails { Failed } {
+    while !v.is_closing { if v.wants_reload { v.load(root, pin)? } else { v.pump()? } }
+}
+
+/// Takes the events, and draws at most one frame. A load calls it between its reads.
+fn Viewer.pump(mut v: Viewer) needs { Windowed } fails { Failed } {
+    v.check_queue()?
+    while platform_native.poll(v.window) is .Some(event) { v.handle(event) }
+    if v.is_closing { return }
+    let size = gfx_window.visible_size(v.window)
+    if size is .None || v.clip.is_empty() {
+        v.previous = .None
+        std.time.sleep(std.time.millis(5))
+        return
+    }
+    // A late frame is not made up for.
+    let now = std.perf.now_ns()
+    if now < v.next { std.time.sleep(std.time.millis(((v.next - now) / 1000000).to_i64())) }
+    v.next = std.perf.now_ns() + 16666667
+    if size is .Some(s) { v.draw(s.pixel_width.to_u32(), s.pixel_height.to_u32())? }
+}
+
+/// Tells when the GPU has finished the first frame of a revision.
+priv fn Viewer.check_queue(mut v: Viewer) needs { Windowed } fails { Failed } {
+    let .Some(queued) = v.queued else { return }
+    try { let _ = v.screen.gpu.device.poll(.Poll)? } catch { e => fail Failed { what: e.text() } }
+    if !v.screen.gpu.device.is_done(queued.submission) { return }
+    say("Queue revision ${queued.revision} ${ms(std.perf.now_ns() - queued.start)} ms")
+    v.queued = .None
+}
+
+priv fn Viewer.handle(mut v: Viewer, e: input.Event) {
+    if e.kind is .Close { v.is_closing = true }
+    if e.kind is .Blur || (e.kind is .Up && e.a == input.KEY_P) { v.holds_pause = false }
+    if !(e.kind is .Down) { return }
+    match e.a {
+        input.KEY_ESCAPE => v.is_closing = true
+        input.KEY_C => v.is_cancelled = true
+        input.KEY_ENTER => v.is_approved = true
+        input.KEY_G | input.KEY_V | input.KEY_R => {
+            v.wants_hold = e.a == input.KEY_G
+            v.wants_burst = e.a != input.KEY_R
+            v.wants_reload = true
+        }
+        input.KEY_SPACE => {
+            v.elapsed = 0
+            v.previous = .None
+            v.is_paused = false
+        }
+        input.KEY_P => if !v.holds_pause {
+            v.holds_pause = true
+            v.is_paused = !v.is_paused
+            v.previous = .None
+        }
+        input.KEY_1 | input.KEY_2 | input.KEY_3 | input.KEY_4 => if !v.clip.is_empty() {
+            let tick = v.clip.ticks * (e.a - input.KEY_1).to_u64() / 4
+            v.elapsed = (tick * 1000000000 + 59) / 60
+            v.is_paused = true
+            v.wants_report = true
+        }
+        _ => {}
+    }
+}
+
+priv fn Viewer.draw(mut v: Viewer, width: u32, height: u32) needs { Windowed } fails { Failed } {
+    expect(v.list.resize(v.screen.gpu.device, width, height), "the window is too large")?
+    match move try { v.screen.next(width, height)? } {
+        .Ok(texture) => {
+            let drawn = try { v.encode(texture, width, height)? }
+            v.screen.show(move texture)
+            let .Some(at) = drawn? else { fail Failed { what: "the frame was refused" } }
+            v.frames += 1
+            if v.unseen is .Some(start) {
+                say("First present ${ms(std.perf.now_ns() - start)} ms")
+                if v.queued is .None { v.queued = .Some(Queued { start, revision: revision(v.batch), submission: at }) }
+                v.unseen = .None
+            }
+        }
+        .Err(.Timeout | .Occluded | .Outdated) => {}
+        .Err(.Lost | .Validation) => {
+            std.sys.Stdio.eprintln("Surface unavailable")
+            v.is_closing = true
+        }
+    }
+}
+
+/// Submits the frame of the current time.
+priv fn Viewer.encode(mut v: Viewer, texture: bgpu.SurfaceTexture, width: u32, height: u32) -> Option<u64> needs { Windowed } fails { Failed } {
+    let now = std.perf.now_ns()
+    if !v.is_paused && v.previous is .Some(previous) { v.elapsed += now - previous }
+    v.previous = .Some(now)
+    let zero = [0.0f32; 4]
+    let pass = [gfx.DrawPass { camera: gfx.Camera { right: zero, up: zero, forward: zero, eye: zero }, clear: zero, illumination: zero }]
+    let draws = [gfx.Draw { mesh: 0, material: 0, count: 0 }]
+    let paint = [gfx.Solid { color: zero }]
+    let d: view bgpu.Device = v.screen.gpu.device
+    let tick = frame(v.elapsed, v.clip.ticks.to_u32(), width, height, v.clip.indices.len().to_u32(), mut pass, mut draws, mut paint)
+    expect(tick >= 0, "the scene refused the frame")?
+    if tick.to_u64() != v.last_tick {
+        expect(v.clip.pose(tick.to_u64()) && v.list.update(d, v.clip.mesh, v.clip.xyz), "the pose was refused")?
+        v.last_tick = tick.to_u64()
+    }
+    if v.wants_report {
+        say("Phase $tick Y ${if v.clip.bind.len() > 2560 { v.clip.xyz[2560 * 3 + 1] } else { 0.0 }}")
+        v.wants_report = false
+    }
+    draws[0].mesh = v.clip.mesh
+    if v.paint is .None { v.paint = v.list.add_material(d, paint[0]) }
+    draws[0].material = v.paint ?? 0
+    let encoder = d.create_command_encoder()
+    let is_drawn = v.list.encode(d, mut encoder, d.create_view(texture.texture()), pass[0], draws)
+    let submission = d.submit([encoder.finish()])
+    expect(is_drawn, "the draw was refused")?
+    if v.unseen is .Some(start) { say("First submit ${ms(std.perf.now_ns() - start)} ms") }
+    submission
+}

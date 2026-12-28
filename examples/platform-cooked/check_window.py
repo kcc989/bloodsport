@@ -75,9 +75,10 @@ def motion():
     raise AssertionError("Stationary window")
 
 
+viewer = [str(Path.cwd() / "viewer"), str(Path.cwd() / "list.wgsl")]
 ready = "Ready | R reload | P pause | 1-4 seek | Space replay | Esc close"
 pin = sha256(Path("cooked/manifest.json").read_bytes()).hexdigest()
-proc = subprocess.Popen([str(Path.cwd() / "viewer"),pin], cwd="cooked",
+proc = subprocess.Popen([*viewer, pin], cwd="cooked",
                         stdout=subprocess.PIPE, text=True,
                         env={**os.environ, "SDL_VIDEODRIVER": "x11"})
 try:
@@ -130,7 +131,7 @@ finally:
 # Unpinned development directory. Keep the original cooked fixture untouched.
 shutil.copytree("cooked","sandbox")
 ready = ready.replace("Unchanged","Ready")
-proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="sandbox",
+proc = subprocess.Popen(viewer, cwd="sandbox",
                         stdout=subprocess.PIPE, text=True,
                         env={**os.environ,"SDL_VIDEODRIVER":"x11"})
 def install(folder, name):
@@ -212,7 +213,7 @@ finally:
 # Same four-pull budget in both modes. Stop only this disposable viewer
 # during a pull, queue a seek, then let the application drain it on resume.
 staged = "Staged | Enter apply | C cancel"
-proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="sandbox",
+proc = subprocess.Popen(viewer, cwd="sandbox",
                         stdout=subprocess.PIPE, text=True,
                         env={**os.environ,"SDL_VIDEODRIVER":"x11"})
 

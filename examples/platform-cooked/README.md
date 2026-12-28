@@ -162,8 +162,8 @@ Replay clip to return to the start. Pause and Resume control the timeline.
 Drag the frame slider to seek and pause.
 
 For a native SDL window on Linux, install SDL2 development files, Clang 19
-with C23 embed support and the [bgpu 0.1.4 library](../draw/README.md#native-offscreen-check).
-Point WGPU_HOME at the directory containing include and lib.
+and the [bgpu 0.1.4 packages](../draw/README.md#native-offscreen-check).
+Point WGPU_HOME at their prefix.
 
 ```sh
 scripts/bgpu.sh
@@ -250,10 +250,10 @@ validation state. See [stall and completion results](TIMING.md#approval-and-conc
 
 ### Application loop and ownership
 
-The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
-compile into both the native static library and the WASM module. The window
-supplies the pull import in C. The page supplies it through JS Promise
-Integration. Neither renderer opens an asset by path.
+The [Blood frame function](web/preview.blood)
+is in both the native program and the WASM module. The page supplies the
+pull import of the [catalog receiver](web/web.blood) through JS Promise
+Integration. The window has its [own receiver](window/load.blood). Neither renderer opens an asset by path.
 
 1. The application chooses the epoch and passes elapsed nanoseconds and the
    current viewport to the frame function. A 60 Hz platform pacer maps
@@ -261,9 +261,9 @@ Integration. Neither renderer opens an asset by path.
    advances only while active. Resume discards time spent paused or hidden.
    Replaying an elapsed timestamp selects the same pose after skipped frames. This
    clock describes presentation, separate from the [input recording format](../platform-only/README.md).
-2. The [SDL loop](native/window.c) polls events, handles resize and presents
-   through a window surface while the worker reads. The synchronous Blood
-   pull calls back into this pump, yielding after each pull by default.
+2. The [window](window/window.blood) polls events, handles resize and presents
+   through a window surface while the worker reads. The receiver
+   draws a frame at each read by default.
    The [browser loop](web/preview.js) uses requestAnimationFrame and a
    separate WASM instance for rendering. The loader yields between groups of pulls.
    Background tabs may throttle the animation callbacks and delay loading.
@@ -279,7 +279,7 @@ Integration. Neither renderer opens an asset by path.
    palette sampling and upload are synchronous. Cancel applies to reads.
 4. Each host creates the next mesh before releasing the previous one.
    Both reuse the SDK [WebGPU draw list](../../backends/gfx-web/list.js),
-   [native draw list](../../backends/gfx-wgpu/list.h) and shared
+   [native draw list](../../backends/gfx-native/list.blood) and shared
    [shader](../../backends/gfx-web/list.wgsl). The application owns
    submission and shutdown. No GPU code or fixtures are vendored here.
 
@@ -287,7 +287,7 @@ Integration. Neither renderer opens an asset by path.
 
 | Environment | Behavior |
 | --- | --- |
-| Linux x86-64, SDL2, wgpu-native | Window and CLI tested on Xvfb with Vulkan llvmpipe |
+| Linux x86-64, SDL2, bgpu | Window and CLI tested on Xvfb with Vulkan llvmpipe |
 | Chromium 156 with JSPI and WebGPU | File inputs, origin-private directory reload, cancel and WebGPU output with SwiftShader |
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
@@ -312,7 +312,7 @@ and this native capture show the first quarter of the clip.
 ![Shell at tick 60 in the SDL window](evidence/native-quarter.png)
 
 The render check uses an audited SDK install for both hosts, including the
-native graphics headers and SDL adapter. It cooks a [second local fixture](variant.py)
+native graphics packages and SDL adapter. It cooks a [second local fixture](variant.py)
 with half the radius and reversed joint rotations. At tick 60 the tests
 compare pixels through an unchanged poll, a mid-read manifest replacement,
 a mixed mesh and clip, cancellation and a complete replacement. Both hosts
@@ -326,17 +326,10 @@ picker and a simulated permission lapse. It does not verify system dialogs.
 
 ### Adapter discovery and lifetime
 
-The native window borrows the graphics instance and selected adapter to
-call [the optional bgpu helpers](../../backends/platform-native/adapter.h).
-`bs_adapter_count` accepts a backend mask. The sample reports the total
-and the Vulkan subset. A physical device can be exposed through several
-backends. Counts are a point-in-time query and include candidates that
-might not present to the current surface. The native enumeration
-function has no capacity parameter for a returned handle array. This
-adapter uses its count query only. It does not publish a handle array
-or promise stable identifiers. `bs_adapter_info` reports the selected
-backend, adapter class and timestamp support, releasing temporary member
-storage. The graphics owner still releases the device, adapter and instance.
+The native window asks bgpu for all adapters, and for those of Vulkan. It
+prints both counts, then the backend and the timestamp support of the
+selected adapter. A physical device can be there through several
+backends. The counts include adapters that might not present to this surface.
 
 Browser `adapterInfo(adapter)` accepts the application's selected adapter
 and returns an immutable snapshot. Count is null because WebGPU does not

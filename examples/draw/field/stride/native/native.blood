@@ -1,0 +1,113 @@
+/// Draws the running character offscreen: `native cpu|gpu SHADER_DIR`. It writes images and poses to the current folder.
+///
+/// `cpu` makes the vertices in Blood and `gpu` in a compute pass.
+namespace stride
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        try {
+            draw_all((std.sys.Env.arg(0) ?? "") == "gpu")?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+priv fn draw_all(gpu: bool) needs { Native } fails { Failed } {
+    let glb = try { std.sys.Fs.read("web/knight.glb")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot read web/knight.glb" } }
+    let key = open(glb)
+    expect(key != 0, "the character was refused")?
+    let done = try {
+        let reference = draw_generation(key, gpu, 1, [])?
+        // A new device gives the same image.
+        let _ = draw_generation(key, gpu, 2, reference)?
+    }
+    close(key)
+    done?
+}
+
+/// One call of [[plan]] in the storage of the field.
+@derive(Copy)
+priv struct Step {
+    phase: u32 = 1
+    frame: u32 = 0
+    prior: u32 = 0
+    old: u32 = 0
+    mode: u32 = 0
+}
+
+/// Gives the image of frame 7 in mode 0. The second generation draws only this frame, and compares it with `reference`.
+priv fn draw_generation(key: u64, gpu: bool, generation: u32, reference: Vec<u8>) -> Vec<u8> needs { Native } fails { Failed } {
+    let f = Field.open(640, 384)?
+    let done = try { f.draw_modes(key, gpu, generation, reference)? }
+    f.close()
+    done?
+}
+
+priv fn Field.stride(mut f: Field, key: u64, gpu: bool, generation: u32, mut rows: [f32], step: Step) -> u32 {
+    let Step { phase, frame, prior, old, mode } = step
+    plan(key, mut f.ops, mut f.data, mut rows, phase, frame, prior, generation, old, frame % 2, mode, if gpu { 1 } else { 0 })
+}
+
+priv fn Field.draw_modes(mut f: Field, key: u64, gpu: bool, generation: u32, reference: Vec<u8>) -> Vec<u8> needs { Native } fails { Failed } {
+    let words = if gpu { 57036u64 } else { 22356 }
+    let rows: Vec<f32> = Vec.filled(984, 0.0)
+    f.begin(40, words)
+    f.load(["sky poster", "sky static", "temporal", "shadow encode", "metal", "motion", "vectors", "motion_skin"])?
+    f.run(f.stride(key, gpu, generation, mut rows[0..0], phase: 0), words, false)?
+    f.expect_live(if gpu { 32 } else { 27 })?
+    let first: Vec<u8> = []
+    let is_first = generation == 1
+    for mode in (if is_first { 0u32 } else { 1 })..(if is_first { 6u32 } else { 2 }) {
+        for frame in (if is_first { 0u32 } else { 7 })..(if is_first { 16u32 } else { 8 }) {
+            let step = Step { frame, prior: if frame != 0 { frame - 1 } else { 0 }, old: if !is_first || frame != 0 { 1 } else { 0 }, mode }
+            let start = std.perf.now_ns()
+            let n = f.stride(key, gpu, generation, mut rows, step)
+            let planned = std.perf.now_ns()
+            f.run(n, if gpu { 1044 } else { 22356 }, true)?
+            f.wait()?
+            let done = std.perf.now_ns()
+            if is_first && frame != 0 { say("${if gpu { "palette" } else { "stride" }} $mode ${thousandths((planned - start) / 1000)} ${thousandths((done - start) / 1000)}") }
+            let image = f.screen()?
+            if !is_first {
+                expect(image == reference, "the new device draws another image")?
+                continue
+            }
+            if mode == 1 { f.save_pose(gpu, frame, rows, n)? }
+            save("${if gpu { "palette" } else { "stride" }}-$mode-$frame.rgba", image)?
+            if mode == 0 && frame == 7 { first = image }
+        }
+    }
+    f.run(f.stride(key, gpu, generation, mut rows[0..0], phase: 2), 0, false)?
+    f.expect_live(0)?
+    first
+}
+
+/// Writes the vertices that the frame used.
+priv fn Field.save_pose(mut f: Field, gpu: bool, frame: u32, rows: [f32], n: u32) needs { Native } fails { Failed } {
+    if !gpu {
+        save("pose-$frame.bin", bgpu.bytes_of(f.data[60..22356]))?
+        save("rows-$frame.bin", bgpu.bytes_of(rows))?
+        return
+    }
+    save("palette-pose-$frame.bin", f.buffer(18, 89184)?)?
+    if frame != 0 { f.time_skinning(n)? }
+}
+
+/// Repeats the skin dispatch of the frame alone, and then with the copy before it.
+priv fn Field.time_skinning(mut f: Field, n: u32) needs { Native } fails { Failed } {
+    let first = 0u64
+    while first < n.to_u64() && f.ops[first].code != 8 { first += 1 }
+    expect(first + 1 < n.to_u64() && f.ops[first + 1].code == 19, "the frame has no skin dispatch")?
+    for count in 1u64..3 {
+        let batch: Vec<gfx.Command> = []
+        for _ in 0..32 { for i in 0..count { batch.push(f.ops[first + 2 - count + i]) } }
+        batch.push(gfx.finish())
+        let start = std.perf.now_ns()
+        expect(f.table.issue(f.capture.device, batch, [], f.shaders), "the skin batch was refused")?
+        f.wait()?
+        say("batch $count ${us((std.perf.now_ns() - start) / 32)}")
+    }
+}

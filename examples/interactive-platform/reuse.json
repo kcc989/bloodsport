@@ -23,7 +23,7 @@
   "native": {
     "target": "x86_64-unknown-linux-gnu",
     "additional_path": "src/linux/compute_instance.h",
-    "integration": "bs_configure_compute_instance and gfx-wgpu/triangle.h on an SDL Xlib surface",
+    "integration": "gfx_native.TrianglePass and gfx_window.Screen on an SDL Xlib surface",
     "dependencies": [
       "wgpu-native 29.0.1.1 (MIT/Apache-2.0)",
       "SDL 2.32.4 (Zlib)"
