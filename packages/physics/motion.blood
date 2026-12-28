@@ -54,3 +54,16 @@ pub fn World.apply_torque_impulse(w: World, body: Body, impulse: Vector) -> bool
 pub fn World.impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool needs { Solver } {
     Solver.impulse_at(w.id, body.id, impulse.x, impulse.y, impulse.z, point.x, point.y, point.z) != 0
 }
+
+pub struct Pose { pub position: Vector, pub rotation: Rotation }
+
+/// Interpolate from caller-owned previous state to the current pose without stepping.
+pub fn World.interpolate(w: World, body: Body, previous: BodyState, alpha: f32) -> Option<Pose> needs { Solver } {
+    let p = previous.position
+    let q = previous.rotation
+    if Solver.blend(w.id,body.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w,alpha) == 0 { return .None }
+    .Some(Pose {
+        position: Vector { x: Solver.blended(w.id,0), y: Solver.blended(w.id,1), z: Solver.blended(w.id,2) }
+        rotation: Rotation { x: Solver.blended(w.id,3), y: Solver.blended(w.id,4), z: Solver.blended(w.id,5), w: Solver.blended(w.id,6) }
+    })
+}

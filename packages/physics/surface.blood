@@ -1,0 +1,46 @@
+namespace physics
+
+pub struct ContactRule {
+    pub friction: f32
+    pub restitution: f32
+    pub surface_velocity: Vector = Vector {}
+}
+
+pub fn World.set_contact_rule(w: World, surface: Collider, other: Collider, rule: ContactRule) -> bool needs { Solver } {
+    let v = rule.surface_velocity
+    Solver.modify(w.id,surface.body.id,surface.token,other.body.id,other.token,0,rule.friction,rule.restitution,v.x,v.y,v.z) != 0
+}
+
+pub fn World.clear_contact_rule(w: World, a: Collider, b: Collider) -> bool needs { Solver } {
+    Solver.modify(w.id,a.body.id,a.token,b.body.id,b.token,1,0.0,0.0,0.0,0.0,0.0) != 0
+}
+
+@derive(Eq, Copy)
+pub struct AxisLocks {
+    pub x: bool = false
+    pub y: bool = false
+    pub z: bool = false
+    pub rotation_x: bool = false
+    pub rotation_y: bool = false
+    pub rotation_z: bool = false
+}
+
+priv fn bit(on: bool, mask: u32) -> u32 { if on { mask } else { 0u32 } }
+
+pub fn World.set_locks(w: World, b: Body, locks: AxisLocks) -> bool needs { Solver } {
+    let mask = bit(locks.x,1) | bit(locks.y,2) | bit(locks.z,4) | bit(locks.rotation_x,8) | bit(locks.rotation_y,16) | bit(locks.rotation_z,32)
+    Solver.locks(w.id,b.id,mask) != 0
+}
+
+pub fn World.locks(w: World, b: Body) -> Option<AxisLocks> needs { Solver } {
+    let n = Solver.locks(w.id,b.id,64)
+    if n == 0 { return .None }
+    let m = n-1
+    .Some(AxisLocks { x: (m&1)!=0, y: (m&2)!=0, z: (m&4)!=0, rotation_x: (m&8)!=0, rotation_y: (m&16)!=0, rotation_z: (m&32)!=0 })
+}
+
+pub fn World.velocity_at(w: World, b: Body, p: Vector) -> Option<Vector> needs { Solver } {
+    let x = Solver.at_point(w.id,b.id,p.x,p.y,p.z,0)
+    if !std.f32.is_finite(x) { return .None }
+    .Some(Vector { x, y: Solver.at_point(w.id,b.id,p.x,p.y,p.z,1), z: Solver.at_point(w.id,b.id,p.x,p.y,p.z,2) })
+}

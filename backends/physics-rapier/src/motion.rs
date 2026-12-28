@@ -123,3 +123,45 @@ pub extern "C" fn bsp_release_motion(w: u32, key: u32) -> u32 {
         Some(1)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn bsp_blend(
+    w: u32,
+    key: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+    t: f32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, qx, qy, qz, qw]) || !(0.0..=1.).contains(&t) {
+            return None;
+        }
+        let rot = UnitQuaternion::try_new(Quaternion::new(qw, qx, qy, qz), 1e-8)?;
+        let from = Isometry::from_parts(vector![x, y, z].into(), rot);
+        let to = s.bodies[s.ids.get(&key)?.0].position();
+        s.blend = if t == 0. {
+            from
+        } else if t == 1. {
+            *to
+        } else {
+            from.lerp_slerp(to, t)
+        };
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_blended(w: u32, index: u32) -> f32 {
+    with(w, |s| {
+        Some(match index {
+            0..=2 => s.blend.translation.vector[index as usize],
+            3..=6 => s.blend.rotation.coords[(index - 3) as usize],
+            _ => return None,
+        })
+    })
+}

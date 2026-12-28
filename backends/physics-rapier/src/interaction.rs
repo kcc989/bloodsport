@@ -234,6 +234,86 @@ pub extern "C" fn bsp_query_shape(
     b: f32,
     c: f32,
 ) -> i32 {
+    query_shape(
+        w,
+        x,
+        y,
+        z,
+        radius,
+        dx,
+        dy,
+        dz,
+        mask,
+        overlap,
+        membership,
+        sensors,
+        exclude,
+        kind,
+        b,
+        c,
+        Vector::y(),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_sweep_capsule(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    half: f32,
+    ux: f32,
+    uy: f32,
+    uz: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    mask: u32,
+) -> i32 {
+    if !bounded(&[ux, uy, uz]) {
+        return -1;
+    }
+    query_shape(
+        w,
+        x,
+        y,
+        z,
+        radius,
+        dx,
+        dy,
+        dz,
+        mask,
+        0,
+        u32::MAX,
+        0,
+        0,
+        2,
+        half,
+        0.,
+        vector![ux, uy, uz],
+    )
+}
+
+fn query_shape(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    mask: u32,
+    overlap: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+    kind: u32,
+    b: f32,
+    c: f32,
+    up: Vector<Real>,
+) -> i32 {
     with(w, |s| {
         s.hits.clear();
         if !bounded(&[x, y, z, dx, dy, dz]) || !(0.001..=10000.).contains(&radius) {
@@ -258,7 +338,8 @@ pub extern "C" fn bsp_query_shape(
                 &cuboid
             }
             2 if valid(b) => {
-                capsule = Capsule::new_y(b, radius);
+                let end = Point::from(up.try_normalize(1e-8)? * b);
+                capsule = Capsule::new(-end, end, radius);
                 &capsule
             }
             _ => return None,

@@ -5,6 +5,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
         measure(50)?
         measure(500)?
         measure(4096)?
+        measure_mixed()?
     }
 }
 
@@ -30,5 +31,22 @@ priv fn measure(n: u64) needs { physics.Solver, std.sys.Stdio } fails { std.sys.
         let ns = samples[i]
         let batch = calls[i]
         std.sys.Stdio.write_out("${n} ${ns} ${batch}\n")?
+    }
+}
+
+priv fn measure_mixed() needs { physics.Solver, std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
+    let scene = make_mixed(w)?
+    let samples = Vec.with_capacity<u64>(60)
+    for frame in 0u64..70u64 {
+        let t = std.perf.now_ns()
+        mixed_frame(w, scene, frame)?
+        let elapsed = std.perf.now_ns()-t
+        if frame >= 10 { samples.push(elapsed) }
+    }
+    assert w.close()
+    for i in 0u64..samples.len() {
+        let ns = samples[i]
+        std.sys.Stdio.write_out("97 ${ns} 0\n")?
     }
 }

@@ -1,6 +1,13 @@
 namespace physics
 
 pub extern service Solver {
+    fn sweep_capsule(w: u32, x: f32, y: f32, z: f32, radius: f32, half: f32, ux: f32, uy: f32, uz: f32, dx: f32, dy: f32, dz: f32, mask: u32) -> i32 = "bsp_sweep_capsule"
+    fn recover(w: u32, x: f32, y: f32, z: f32, r: f32, h: f32, ux: f32, uy: f32, uz: f32, offset: f32, mask: u32, limit: f32, iterations: u32) -> u32 = "bsp_recover"
+    fn blend(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, t: f32) -> u32 = "bsp_blend"
+    fn blended(w: u32, index: u32) -> f32 = "bsp_blended"
+    fn modify(w: u32, first: u32, left: u64, second: u32, right: u64, clear: u32, friction: f32, restitution: f32, x: f32, y: f32, z: f32) -> u32 = "bsp_override"
+    fn locks(w: u32, key: u32, mask: u32) -> u32 = "bsp_locks"
+    fn at_point(w: u32, key: u32, x: f32, y: f32, z: f32, axis: u32) -> f32 = "bsp_at_point"
     fn store_shape(w: u32, shape: u32, a: f32, b: f32, c: f32, rows: u32, cols: u32) -> u32 = "bsp_store_shape"
     fn resource(w: u32, key: u32, op: u32) -> u32 = "bsp_resource"
     fn spatial(w: u32, all: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_spatial"

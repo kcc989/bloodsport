@@ -994,3 +994,101 @@ test "BPSC 2 child colliders preserve filters, sensor pose and removal identity"
         assert graph_rejects(bytes)
     }
 }
+
+test "contact rule conveys a resting box and persists through a local save" {
+    provide { Solver } {
+        let w = World.create(Vector { y: -9.81 }).get()?
+        let floor = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 8.0, y: 0.5, z: 2.0 } } }).get()?
+        let box = w.add(Description { motion: .Dynamic, position: Vector { y: 0.99 }, shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } } }).get()?
+        let surface = w.collider_at(floor,0).get()?
+        let c = w.collider_at(box,0).get()?
+        let rule = ContactRule { friction: 1.25, restitution: 0.0, surface_velocity: Vector { x: 1.5 } }
+        assert w.set_contact_rule(surface,c,rule.clone()) && !w.set_contact_rule(c,c,rule.clone())
+        assert !w.set_contact_rule(surface,c,ContactRule { friction: -1.0, restitution: 0.0 })
+        assert w.step(0.2,24)
+        let contacts = w.contacts(surface,c).get()?
+        assert contacts.len() > 0 && contacts[0].friction == 1.25
+        assert w.velocity(box).get()?.x > 1.0
+        let bytes = w.save_bytes().get()?
+        let other = World.load_bytes(bytes).get()?
+        let copy = other.body_at(1).get()?
+        assert w.step(0.2,24) && other.step(0.2,24)
+        assert w.position(box).get()?.x.to_bits() == other.position(copy).get()?.x.to_bits()
+        assert w.clear_contact_rule(c,surface) && !w.clear_contact_rule(surface,c)
+        assert w.step(0.25,30) && w.velocity(box).get()?.x < 0.5
+        assert w.set_contact_rule(surface,c,rule) && w.remove(box)
+        let removed = w.save_bytes().get()?
+        let restored = World.load_bytes(removed).get()?
+        assert restored.close() && w.close() && other.close()
+    }
+}
+
+test "axis locks stop drift and rotation and release on request" {
+    provide { Solver } {
+        let w = World.create(Vector { y: -9.81 }).get()?
+        let b = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }).get()?
+        assert w.set_velocity(b,Vector { y: 4.0 })
+        let locks = AxisLocks { y: true, rotation_z: true }
+        assert w.set_locks(b,locks) && w.locks(b) == .Some(locks)
+        assert w.apply_torque_impulse(b,Vector { z: 2.0 }) && w.step(0.1,10)
+        assert w.position(b).get()?.y == 0.0 && w.angular_velocity(b).get()?.z == 0.0
+        assert w.set_locks(b,AxisLocks {}) && w.apply_torque_impulse(b,Vector { z: 2.0 })
+        assert w.velocity_at(b,Vector { x: 1.0 }).get()?.y > 0.0
+        assert w.step(0.1,10) && w.position(b).get()?.y < 0.0
+        assert w.close()
+    }
+}
+
+test "capsule recovery honors dynamic ground, clearance, sensors and blocked ceilings" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let platform = w.add(Description { motion: .Dynamic, shape: .Box { half: Vector { x: 5.0, y: 0.5, z: 5.0 } }, position: Vector { y: -0.5 } }).get()?
+        let probe = w.add(Description { motion: .Fixed, sensor: true, shape: .Ball { radius: 3.0 } }).get()?
+        let shape = Capsule { radius: 0.4, half_segment: 0.6, step_height: 0.3 }
+        let p = Vector { y: 0.86 }
+        assert (match w.recover_capsule(shape.clone(),p.clone(),0.1,4) { .None => true, .Some(_) => false })
+        let fix = w.recover_capsule(shape.clone(),p,0.5,4).get()?
+        assert std.f32.abs(fix.y-0.15) < 0.001
+        let standing = Vector { y: 1.01 }
+        let support = w.move_capsule(shape.clone(),standing.clone(),Vector { y: -0.1 },0.1).get()?
+        assert support.grounded && w.position(platform).get()?.y == -0.5
+        let roof = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 3.0, y: 0.1, z: 3.0 } }, position: Vector { y: 2.3 } }).get()?
+        let up = w.move_capsule(shape.clone(),standing.clone(),Vector { y: 1.0 },0.1).get()?
+        assert up.displacement.y > 0.1 && up.displacement.y < 0.2 && up.contacts[0].body == roof
+        assert w.remove(roof) && w.remove(probe)
+        let blocked = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 3.0, y: 0.1, z: 3.0 } }, position: Vector { y: 1.95 } }).get()?
+        assert (match w.recover_capsule(shape,standing,2.0,4) { .None => true, .Some(_) => false })
+        assert w.remove(blocked) && w.frame() == 0 && w.close()
+    }
+}
+
+test "rotating platform reports point velocity and render interpolation is read only" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion: .PositionKinematic, shape: .Box { half: Vector { x: 3.0, y: 0.2, z: 2.0 } } }).get()?
+        let before = w.capture(b).get()?
+        assert w.set_target(b,Vector { x: 2.0 },Rotation { x: 0.0,y: 1.0,z: 0.0,w: 1.0 }) && w.step(1.0,60)
+        let middle = w.interpolate(b,before.clone(),0.5).get()?
+        assert middle.position.x == 1.0 && std.f32.abs(middle.rotation.y-0.38268343) < 0.001
+        let point = w.velocity_at(b,Vector { x: 3.0 }).get()?
+        assert std.f32.abs(point.z+1.570796) < 0.01 && std.f32.abs(point.x-2.0) < 0.01
+        assert (match w.interpolate(b,before,1.1) { .None => true, .Some(_) => false })
+        assert w.frame() == 1 && w.position(b).get()?.x == 2.0 && w.close()
+    }
+}
+
+test "horizontal capsule cast and recovery share orientation and ignore sensors" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let wall = w.add(Description { motion: .Fixed, position: Vector { x: 3.0 }, shape: .Box { half: Vector { x: 0.5,y: 3.0,z: 3.0 } } }).get()?
+        let _ = w.add(Description { motion: .Fixed, shape: .Ball { radius: 1.0 }, sensor: true }).get()?
+        let shape = Capsule { radius: 0.25, half_segment: 0.75, up: Vector { x: 2.0 } }
+        let hits = w.sweep_capsule(shape.clone(),Vector {},Vector { x: 5.0 }).get()?
+        assert hits.len() == 1 && hits[0].body == wall && hits[0].normal.x < -0.99
+        assert std.f32.abs(hits[0].distance-1.5) < 0.001
+        let fix = w.recover_capsule(shape,Vector { x: 1.6 },0.5,4).get()?
+        assert fix.x < -0.1 && fix.x > -0.12
+        let clear = w.recover_capsule(Capsule { radius: 0.25, half_segment: 0.75, up: Vector { x: 2.0 } },Vector { x: 1.6+fix.x,y: fix.y,z: fix.z },0.5,4).get()?
+        assert clear.x == 0.0 && clear.y == 0.0 && clear.z == 0.0 && w.close()
+    }
+}
