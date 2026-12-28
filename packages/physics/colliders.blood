@@ -144,3 +144,10 @@ pub fn World.set_collider_mass(w:World,c:Collider,mass:Mass) -> bool needs { Sol
     let fixed = match mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
     Solver.set_child_mass(w.id,c.body.id,c.token,amount,fixed)!=0
 }
+
+/// Consume collider mass settings once and freeze their combined tensor as
+/// body extra mass. Subsequent collider edits leave that contribution fixed.
+/// Requires a dynamic body with no existing extra mass setting.
+pub fn World.bake_inertia(w: World, body: Body) -> bool needs { Solver } {
+    Solver.bake_inertia(w.id, body.id) != 0
+}

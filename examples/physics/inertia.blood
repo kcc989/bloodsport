@@ -1,0 +1,72 @@
+namespace drop_demo
+
+priv fn tensor(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let sample = mode/2
+    let bake = mode%2==1
+    let cube = physics.Vector { x:0.5,y:0.5,z:0.5 }
+    let b = w.add(physics.Description { motion:.Dynamic,shape:.Box { half:cube.clone() },
+        material:physics.Material { mass:.Kilograms { value:if sample==2 { 2.0 } else { 1.0 } } } }).get()?
+    let primary = w.collider_at(b,0).get()?
+    let child = w.add_collider(b,physics.Attachment {
+        shape:.Box { half:if sample==0 { cube } else { physics.Vector { x:1.0,y:0.5,z:0.125 } } },
+        offset:if sample==0 { physics.Vector { x:2.0 } } else { physics.Vector { x:2.0,y:1.0,z:0.5 } },
+        rotation:if sample==0 { physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 } }
+            else { physics.Rotation { x:0.0,y:0.0,z:0.38268343,w:0.92387953 } },
+        material:physics.Material { mass:if sample==2 { .Density { value:2.0 } }
+            else { .Kilograms { value:if sample==0 { 1.0 } else { 3.0 } } } }
+    }).get()?
+    if bake {
+        if !w.bake_inertia(b) || w.bake_inertia(b) || w.collider_at(b,1).get()?!=child ||
+            w.collider_mass(primary).get()?!=0.0 || w.collider_mass(child).get()?!=0.0 { return 2 }
+    }
+    let p = w.mass_properties(b).get()?
+    rows[0]=p.mass
+    rows[1]=p.center.x
+    rows[2]=p.center.y
+    rows[3]=p.center.z
+    let i = 4u64
+    for axis in [physics.Vector { x:1.0 },physics.Vector { y:1.0 },physics.Vector { z:1.0 }] {
+        if !w.set_angular_velocity(b,physics.Vector {}) || !w.apply_torque_impulse(b,axis) { return 3 }
+        let v = w.angular_velocity(b).get()?
+        rows[i]=v.x
+        rows[i+1]=v.y
+        rows[i+2]=v.z
+        i+=3
+    }
+    if !w.step(1.0/120.0,1) { return 4 }
+    let data = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(data).get()?
+    let ok = try {
+        let restored = copy.body_at(0).get()?
+        let same = true
+        for j in 0u64..60u64 {
+            if !w.step(1.0/120.0,1) || !copy.step(1.0/120.0,1) { same=false }
+            let a = w.rotation(b).get()?
+            let r = copy.rotation(restored).get()?
+            if a.x.to_bits()!=r.x.to_bits() || a.y.to_bits()!=r.y.to_bits() ||
+                a.z.to_bits()!=r.z.to_bits() || a.w.to_bits()!=r.w.to_bits() { same=false }
+            rows[13]=a.x
+            rows[14]=a.y
+            rows[15]=a.z
+            rows[16]=a.w
+        }
+        same && !copy.bake_inertia(b) && (!bake || !copy.bake_inertia(restored))
+    } catch { _ => false }
+    if !copy.close() || !ok { return 5 }
+    if !w.remove_collider(child) || w.collider_mass(child) is .Some { return 6 }
+    if bake && w.mass(b).get()?!=p.mass { return 7 }
+    if !w.remove(b) || w.bake_inertia(b) { return 8 }
+    1
+}
+
+@export("inertia_trial")
+pub fn inertia_trial(mode:u32,mut rows:[f32]) -> u32 {
+    if rows.len()!=17 || mode>=6 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let code = try { tensor(w,mode,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 13u32 }
+        } catch { _ => 0u32 }
+    }
+}
