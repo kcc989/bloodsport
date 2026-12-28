@@ -83,6 +83,10 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
         let op=ops[i]
         let c=op.code
         let id=op.id
+        if c==6 && op.args[5]>1 {
+            if !matches_group(next,op) { return false }
+            op.args[5]=op.args[5]&1
+        }
         let a=op.args
         let k=(id%64).to_u64()
         let old=next[k]
@@ -154,7 +158,7 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                         let t=live(next,a[j])
                         let resource=next[(a[j]%64).to_u64()]
                         if t==0 || t>3 || a[j-1]==0 || (t==1 && resource.args[1]>1) ||
-                            (t==2 && (resource.args[3]==2 || resource.args[3]>=4)) { return false }
+                            (t==2 && resource.args[3]>=4) { return false }
                     }
                 }
             }

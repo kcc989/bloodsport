@@ -4,30 +4,37 @@ namespace field
 /// palette rows and two shape records, then transfers them into uniform ranges.
 @export("press_plan")
 pub fn press(mut ops:[gfx.Command],mut data:[u32],phase:u32,mip:u32,mask:u32) -> u32 {
-    if ops.len<28 || data.len<40 || mip>2 { return 0 }
+    if ops.len<28 || data.len<80 || mip>2 { return 0 }
     if phase==0 {
         let xy=[0.0f32,-1.0,1.0,0.0,0.0,1.0,-1.0,0.0]
         for i in 0..8 { data[i]=xy[i].to_bits() }
         let ix=[0u32,1,2,0,2,3]
         for i in 0..6 { data[8+i]=ix[i] }
-        // BGRA8, 4x4 + 2x2 + 1x1. Three flat levels for exact probes.
-        for i in 0..21 {
-            data[14+i]=if i<16 {0xffef774bu32} else if i<20 {0xff25cfaeu32} else {0xff929df5u32}
+        // Checkerboards converge to their center colors at the next level.
+        let palette=[0xffef774bu32,0xff25cfae,0xff929df5]
+        for layer in 0..3 {
+            for j in 0..16 {
+                let v=palette[layer]
+                data[14+16*layer+j]=if layer==0 {v} else if (j+j/4)%2==0 {v-0x090909} else {v+0x090909}
+            }
         }
-        data[35]=0x000000d8
-        data[36]=0xff00ffff
+        let chain=gfx.MipChain {width:4,height:4,format:.BGRA8,levels:3,source:56,view:.Array2D,layers:3}
+        if gfx.generate_mips(mut data,chain,gfx.SampleLimits {dimension:8192,layers:256})!=.Ready { return 0 }
+        data[77]=0x000000d8
+        data[78]=0xff00ffff
         ops[0]=gfx.vertex_buffer(1,32)
         ops[1]=gfx.index_buffer(2,24)
         ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:64})
         ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:1024,uniform:true})
-        ops[4]=gfx.sampled_texture(5,gfx.MipChain {width:4,height:4,format:.BGRA8,levels:3,source:56})
-        ops[5]=gfx.sampled_texture(6,gfx.MipChain {width:1,height:1,format:.R8,levels:1,source:140})
-        ops[6]=gfx.sampled_texture(7,gfx.MipChain {width:1,height:1,format:.SRGB8,levels:1,source:144})
+        ops[4]=gfx.sampled_texture(5,chain)
+        ops[5]=gfx.sampled_texture(6,gfx.MipChain {width:1,height:1,format:.R8,levels:1,source:308})
+        ops[6]=gfx.sampled_texture(7,gfx.MipChain {width:1,height:1,format:.SRGB8,levels:1,source:312})
         ops[7]=gfx.multisample_color(8,512,320)
         ops[8]=gfx.depth_stencil(9,512,320,true)
         ops[9]=gfx.color_texture(10,512,320)
         ops[10]=gfx.compute_pipeline(11,0)
-        ops[11]=gfx.bind_group(12,gfx.BindDesc {pipeline:11,resources:[3,5,6,7]})
+        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[3,5,6,7]},
+            [.Storage,.SampleArray,.Sample2D,.Sample2D])
         for i in 0..2 {
             let k=13u32+2*i.to_u32()
             ops[12+2*i]=gfx.uniform_pipeline(k,gfx.PassPipeline {
