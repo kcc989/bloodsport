@@ -19,66 +19,48 @@ function camera(out, angle) {
     -0.8*s,-0.6,-0.8*c,0.1, 5.6*s,4.5,5.6*c,30]);
 }
 
-function createWorld(s, world, points) {
-  const insert = (kind,x,y,z,a,b,c) => check(s.bsp_insert(world,kind,1-kind,x,y,z,a,b,c,
-    0,0,1,1,0,0,0,0,1,0), "insert");
-  const floor = insert(0,0,-0.5,0,7,0.5,7);
-  const token = check(s.bsp_gather_begin(world,count,13), "pose gather");
-  const ids = Array.from({length:count}, (_,i) => {
-    const id = insert(1,points[0][0]+(i%10-4.5)*0.43,0.21,
-      points[0][1]+(Math.floor(i/10)-2)*0.43,0.21,0,0);
-    check(s.bsp_gather_bind(world,token,i,id), "bind");
-    return id;
-  });
-  function read() {
-    const ptr = check(s.bsp_gather_read(world,token,count,13), "read");
-    return new Float32Array(s.memory.buffer,ptr,count*13).slice();
-  }
+function createGroup(app, alloc, points) {
+  const size = count*13*4, poses = alloc(size), velocities = alloc(count*12), flags = alloc(count);
+  const read = () => new Float32Array(app.memory.buffer,poses,count*13).slice();
+  const key = check(app.relay_group_open(...points[0],poses,count*13), "group");
   let pose = read();
   const feet = new Uint8Array(count);
-  function pair(a,b) {
-    const result = s.bsp_pair(world,a,b);
-    check(result === 1 || result === 2, "invalid contact");
-    return result === 2;
-  }
   return {
     feet,
     step(t) {
       // A shared moving attractor presses the group together at each bend.
       const f = t*(points.length-1)/ticks, k = Math.floor(f);
       const [x,z] = points[k].map((v,i) => v+(f-k)*(points[k+1][i]-v));
+      const v = new Float32Array(app.memory.buffer,velocities,count*3);
       for (let i=0; i<count; ++i) {
         const j = 13*i, dx = x-pose[j], dz = z-pose[j+2];
         const gain = 3 / Math.max(0.25,Math.hypot(dx,dz));
         // Exercise loss and reacquisition of support after warmup.
         const hop = i%10===0 && t>=20 && t<48;
         const vy = hop && t===20 && feet[i] ? 1.9 : pose[j+8];
-        check(s.bsp_velocity(world,ids[i],hop ? -2 : dx*gain,vy,hop ? 0 : dz*gain), "velocity");
+        v.set([hop ? -2 : dx*gain,vy,hop ? 0 : dz*gain], 3*i);
       }
-      check(s.bsp_step(world,1/60,1), "step");
+      check(app.relay_group_step(key,velocities,count*3,poses,count*13), "step");
       pose = read();
       return pose;
     },
     contacts() {
-      let pairs = 0;
-      for (let i=0; i<count; ++i) {
-        feet[i] = pair(floor,ids[i]);
-        for (let j=0; j<i; ++j) pairs += pair(ids[i],ids[j]);
-      }
+      const pairs = app.relay_group_contacts(key,flags,count);
+      check(pairs>=0, "contacts");
+      feet.set(new Uint8Array(app.memory.buffer,flags,count));
       return pairs;
     },
     close() {
-      check(s.bsp_gather_release(world,token), "release");
-      check(!s.bsp_gather_read(world,token,count,13), "stale gather");
+      check(app.relay_group_close(key) && !app.relay_group_close(key), "group lifetime");
     },
   };
 }
 
-async function pressure(app, solver, points, angle) {
+async function pressure(app, points, angle) {
   const device = await check(await navigator.gpu.requestAdapter(),"WebGPU").requestDevice();
   const errors = [];
   device.addEventListener("uncapturederror", e => errors.push(e.error.message));
-  let target, world;
+  let target, sim;
   const blocks = [];
   function alloc(bytes) {
     const ptr = check(app.blood_alloc(bytes,16)>>>0,"allocation");
@@ -97,8 +79,7 @@ async function pressure(app, solver, points, angle) {
     const bytes = (nv*count+board.data.length)*16, vertices = alloc(bytes);
     target = await litTarget(canvas,device,await litShader(),board.indices,nv,count,ni,
       board.data.length,{shadowSize:256});
-    world = check(solver.bsp_world(0,-9.81,0), "world");
-    const sim = createWorld(solver,world,points);
+    sim = createGroup(app,alloc,points);
     const audio = new OfflineAudioContext(1,48000*2,48000);
     const cue = audio.createBuffer(1,256,48000);
     cue.getChannelData(0).set([1,-0.5,0.25]);
@@ -154,11 +135,11 @@ async function pressure(app, solver, points, angle) {
         error = Math.max(error,Math.abs(bottom));
         planted++;
       }
-      const heap = [app.memory.buffer.byteLength,solver.memory.buffer.byteLength];
+      const heap = app.memory.buffer.byteLength;
       if (t===warm-1) baseline = heap;
       if (t>=warm) samples.push({physics:stepped-begin,contacts:probed-stepped,
         skinSupport:skinned-probed,audio:cued-skinned,submit:sent-cued,
-        queue:end-sent,frame:end-begin,pairs,planted,error,starts,grounded:sim.feet.reduce((a,b)=>a+b),appGrowth:heap[0]-baseline[0],solverGrowth:heap[1]-baseline[1]});
+        queue:end-sent,frame:end-begin,pairs,planted,error,starts,grounded:sim.feet.reduce((a,b)=>a+b),growth:heap-baseline});
       progress.textContent = (t+1)+" / "+ticks+" · "+pairs+" active pairs";
     }
     // Capture a separate untimed submission before the target is unconfigured.
@@ -168,7 +149,6 @@ async function pressure(app, solver, points, angle) {
     canvas.style.background = "center/100% 100% url("+snapshot+")";
     window.snapshot = snapshot;
     await device.queue.onSubmittedWorkDone();
-    sim.close();
     const pcm = (await audio.startRendering()).getChannelData(0);
     const peaks = cues.map(t => pcm[t*800]);
     check(trace.every(Number.isFinite) && !errors.length,errors.join() || "invalid trace");
@@ -179,20 +159,19 @@ async function pressure(app, solver, points, angle) {
     target?.close();
     device.destroy();
     for (const [ptr,size] of blocks) app.blood_free(ptr,size);
-    if (world) check(solver.bsp_close(world) && !solver.bsp_close(world),"world lifetime");
+    sim?.close();
   }
 }
 
-const solver = await load("./solver.wasm");
-const app = await load("./mission.wasm",{env:solver});
-check(solver.bsp_gather_abi()===65536 && app.relay_abi()===65536,"ABI");
+const app = await load("./mission.wasm");
+check(app.relay_abi()===65536,"ABI");
 let angle = 0, held = new Set(), previous;
 button.onclick = async () => {
   button.disabled = true;
   canvas.focus();
   label.textContent = "Running";
   try {
-    const result = await pressure(app,solver,route(app),()=>angle);
+    const result = await pressure(app,route(app),()=>angle);
     check(!previous || previous===result.trace,"Replay diverged");
     label.textContent = previous ? "Matched" : "Complete";
     previous = result.trace;

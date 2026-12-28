@@ -23,7 +23,7 @@ APPLE_NOISE = 1 / 1000
 # Submitting 200 characters instead of 50 also changes which triangles share
 # a block. The GPU input hashes make this comparison exact, not the pixels.
 APPLE_SUBMISSION = 1 / 100
-CALLS = {"scalar": 201, "spatial": 152, "bulk": 52, "vectors": 126}
+MODES = ("scalar", "bulk")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -57,7 +57,7 @@ def summarize(report, frames, apple, quality="reference", mode="scalar", scene="
     require(report["count"] == len(rows) == frames, "incomplete run")
     require(report.get("quality", "reference") == quality
             and all(report[k] == v for k, v in PROFILES[quality].items()), "wrong quality")
-    require(report.get("mode", "scalar") == mode, "wrong solver mode")
+    require(report.get("mode", "scalar") == mode, "wrong read mode")
     scaled = scene != "original"
     require(report.get("scene", "original") == scene and report.get("bodies", 50) == (200 if scaled else 50)
             and (not scaled or (mode == "bulk" and scene in ("all", "compact", "tiered"))), "wrong scene")
@@ -73,9 +73,8 @@ def summarize(report, frames, apple, quality="reference", mode="scalar", scene="
         if scaled:
             require(row["active"] == active and abs(row["selection_ms"] + row["palette_ms"] - row["pose_ms"]) < 1e-6,
                     "wrong submission count or pose time")
-        require(row["solver_calls"] == (202 if scaled else CALLS[mode]) and row["writes"] == 3
-                and row["bytes"] == 176 + active * 41 * 48,
-                "unexpected bridge or upload count")
+        require(row["writes"] == 3 and row["bytes"] == 176 + active * 41 * 48,
+                "unexpected upload count")
     summary = {}
     for name in rows[0]:
         values = sorted(row[name] for row in rows)
@@ -124,7 +123,7 @@ def run(folder, frames, apple, output, quality, mode, scene="original"):
         server.shutdown()
     report["summary"] = summarize(report, frames, apple, quality, mode, scene)
     state = base64.b64decode(result["save"], validate=True)
-    require(state.startswith(b"BSPORT\0"), "missing Rapier save")
+    require(state.startswith(b"BSPW"), "missing world save")
     (output / "state.bin").write_bytes(state)
     report["state_sha256"] = sha256(state).hexdigest()
     require(len(report["inputs_sha256"]) == 2, "missing GPU input fingerprints")
@@ -146,7 +145,7 @@ def run(folder, frames, apple, output, quality, mode, scene="original"):
 
 def compare(folder, frames, apple, output, quality):
     output.mkdir()
-    reports = {mode: run(folder, frames, apple, output / mode, quality, mode) for mode in CALLS}
+    reports = {mode: run(folder, frames, apple, output / mode, quality, mode) for mode in MODES}
     scalar = reports["scalar"]
     save = (output / "scalar/state.bin").read_bytes()
     noise = {}
@@ -196,7 +195,7 @@ def selection(folder, frames, apple, output, quality):
                     require(count <= limit, f"{count} different pixels in {scene}/{name}, limit {limit}")
                 delta[name] = count
         totals = {k: sum(row[k] for row in report["samples"]) for k in
-                  ("blood_allocs", "rust_requests", "buffers", "textures", "bytes", "wasm_growth")}
+                  ("blood_allocs", "buffers", "textures", "bytes", "wasm_growth")}
         result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta,
                              inputs_sha256=report["inputs_sha256"])
     (output / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -210,7 +209,7 @@ if __name__ == "__main__":
     parser.add_argument("--frames", type=int, default=60)
     parser.add_argument("--apple", action="store_true")
     parser.add_argument("--quality", choices=PROFILES, default="reference")
-    parser.add_argument("--mode", choices=[*CALLS, "compare"], default="scalar")
+    parser.add_argument("--mode", choices=[*MODES, "compare"], default="scalar")
     parser.add_argument("--selection", action="store_true", help="compare 200-body submission policies using bulk reads")
     args = parser.parse_args()
     params = (args.folder.resolve(), args.frames, args.apple, args.output.resolve(), args.quality)

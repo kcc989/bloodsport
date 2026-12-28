@@ -1,8 +1,0 @@
-Package {
-    name: "pilot"
-    deps: [
-        Dep { name: "bloodsport.nav" }
-        Dep { name: "physics", caps: [.Scheduler] }
-    ]
-    ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols: ["pilot_abi", "pilot_run"] }
-}

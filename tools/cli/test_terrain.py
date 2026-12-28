@@ -26,7 +26,7 @@ class Terrain(unittest.TestCase):
                 self.assertEqual(p.returncode, code, p.stderr)
                 return p.stderr if code else p.stdout
 
-            extra = [{"tick": 2, "stream": "contact.separation", "within": [-0.0001, 0.0]}]
+            extra = [{"tick": 2, "stream": "contact.separation", "within": [0.0, 0.0001]}]
             (root / "strict.json").write_text(json.dumps(extra))
             suite = PLAYERS / "terrain-web.json"
             observed = []
@@ -60,7 +60,7 @@ class Terrain(unittest.TestCase):
             self.assertTrue(json.loads(compare("exact"))["exact"])
             groups = next(row["value"] for row in trace["ticks"][3]["streams"]
                           if row["stream"] == "contact.manifolds")
-            self.assertEqual(sum(map(len, groups)), 8)
+            self.assertEqual(sum(map(len, groups)), 4)
             groups.reverse()
             for group in groups:
                 group.reverse()
@@ -72,7 +72,7 @@ class Terrain(unittest.TestCase):
             self.assertFalse(result["exact"])
             self.assertIsNone(result["first_failure"])
             compare("too-small", "--atol", "0.000001", code=1)
-            groups[0].append(groups[1].pop())
+            groups.append([groups[0].pop()])
             compare("regrouped", "--atol", "0.00002", code=1)
             trace["provenance"]["sha256"]["terrain.bpsc"] = "0" * 64
             self.assertIn("graph", compare("wrong-scene", code=1))

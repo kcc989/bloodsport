@@ -48,8 +48,8 @@ def build(app, project, archive):
     src.mkdir()
     for source in app.glob("*.blood"):
         shutil.copyfile(source, src / source.name)
-    # Blood follows transitive tests in the root workspace. Keep native
-    # solver tests local to the installed app where the archive is linked.
+    # Blood follows transitive tests in the root workspace. Keep the solver
+    # tests local to the installed app.
     if (app / "host_tests.blood.in").is_file():
         shutil.copyfile(app / "host_tests.blood.in", src / "host_tests.blood")
     web = project / "web"
@@ -65,7 +65,7 @@ def build(app, project, archive):
         choices.extend(["--gfx-adapter", profile, "--gfx-adapter", "native"])
     members = json.loads(subprocess.check_output([*installer, archive, "--install", sdk, *choices]))
     lock = json.loads((sdk / "sdk.lock.json").read_text())
-    required_hosts = {"physics", "gfx"}.intersection(config["packages"])
+    required_hosts = {"gfx"}.intersection(config["packages"])
     if not required_hosts <= lock.get("hosts", {}).keys():
         raise ValueError("build the source kit with --with-hosts")
     run(*installer, archive, "--audit", sdk, *choices, stdout=subprocess.DEVNULL)

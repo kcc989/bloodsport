@@ -6,14 +6,14 @@ const binary = async name => {
   return new Uint8Array(await response.arrayBuffer());
 };
 async function open() {
-  const [solver, client, data, rgba, original, code] = await Promise.all(
-    ["solver.wasm","app.wasm","steps.glb","knight.rgba","keys.bin","lit.wgsl"].map(binary));
+  const [client, data, rgba, original, code] = await Promise.all(
+    ["app.wasm","steps.glb","knight.rgba","keys.bin","lit.wgsl"].map(binary));
   const load = async (wasm, imports={}) => {
     const app = (await WebAssembly.instantiate(wasm,imports)).instance.exports;
     app.__wasm_call_ctors?.();
     return app;
   };
-  const app = await load(client,{env:await load(solver)});
+  const app = await load(client);
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw Error("WebGPU adapter required");
   const device = await adapter.requestDevice(), canvas=document.querySelector("canvas");

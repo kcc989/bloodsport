@@ -14,15 +14,14 @@ label{display:flex;gap:14px;align-items:center}input{flex:1;accent-color:#80e0c6
 p{display:flex;gap:28px;flex-wrap:wrap}b{color:#ffb283}b+b{color:#80e0c6}
 </style>
 <main>
-<small>PILOT / BLOOD + RAPIER</small>
+<small>PILOT / BLOOD + BBOX3D</small>
 <h1>Approach a fixed obstacle</h1>
 <p><b>Direct · <span>…</span></b><b>Steered · <span>…</span></b></p>
 <canvas width="740" height="320" aria-label="Top view of the two recorded paths"></canvas>
 <label>Step <input type="range" min="1" max="180" value="180"><output>Loading</output></label>
 </main>
 <script type="module">
-const solver = (await WebAssembly.instantiateStreaming(fetch("solver.wasm"))).instance.exports;
-const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"), {env:solver});
+const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"));
 const app = instance.exports;
 app.__wasm_call_ctors?.();
 if (app.pilot_abi() >>> 16 !== 1) throw Error("Unsupported pilot ABI");

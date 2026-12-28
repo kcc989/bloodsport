@@ -17,21 +17,9 @@ async function bytes(name, length) {
 
 export async function create() {
   check(WebAssembly.Suspending && WebAssembly.promising, "Chromium with JSPI required");
-  const solver = await load("solver.wasm");
-  let world=0, epoch=0, active=false, stats, mode, inbox;
+  let epoch=0, active=false, stats, mode, inbox;
   const view = (p,n) => new Uint8Array(app.memory.buffer,p,n);
   const app = await load("trip.wasm", {
-    ...solver,
-    bsp_world(...args) {
-      check(!world,"world already live");
-      world=solver.bsp_world(...args);
-      return world;
-    },
-    bsp_close(id) {
-      check(world===id && solver.bsp_close(id)===1,"world retirement");
-      world=0;
-      return 1;
-    },
     trip_poll:new WebAssembly.Suspending(async (tick,p,n)=>{
       check(n===9 && inbox,"unexpected poll");
       const job=inbox;
@@ -138,7 +126,6 @@ export async function create() {
         stats.yieldMs=inbox.yieldMs;
         stats.marks=Array.from(new Float32Array(app.memory.buffer,trace+9600*4,4));
       }
-      check(!world,"leaked world");
       const raw=view(trace,Math.max(0,ticks)*32);
       const hash=await crypto.subtle.digest("SHA-256",raw);
       const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
@@ -153,7 +140,7 @@ export async function create() {
     }
   }
   return {run,trace:n=>Array.from(view(trace,n*32)),
-    memory:()=>[app.memory.buffer.byteLength,solver.memory.buffer.byteLength],
+    memory:()=>app.memory.buffer.byteLength,
     close(){
       check(!active,"trip in progress");
       for (const [p,n] of allocations.splice(0)) app.blood_free(p,n);

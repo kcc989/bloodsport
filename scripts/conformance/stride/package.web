@@ -1,5 +1,0 @@
-Package {
-    name: "stride"
-    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "physics", caps: [.Scheduler] }]
-    ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols: ["stride_*"] }
-}

@@ -10,7 +10,7 @@ priv const JOINTS: u64 = 41
 priv const ROW: u64 = 40
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, physics.Solver, std.Log.Null } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         try {
             run()?
             0
@@ -30,11 +30,11 @@ priv struct Replay {
     poses: Vec<Pose>
 }
 
-priv fn Replay.play(mut r: Replay, mode: u32) needs { physics.Solver } fails { Failed } {
+priv fn Replay.play(mut r: Replay, mode: u32) fails { Failed } {
     expect(steps(r.glb, r.keys, mode, mut r.trace, mut r.poses) == 120, "the replay was refused")?
 }
 
-priv fn run() needs { bgpu.Gpu, physics.Solver, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+priv fn run() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
     let ticks: Vec<u32> = []
     while std.sys.Env.arg(ticks.len()) is .Some(text) {
         let tick = try { std.num.parse_u32(text)? } catch { _ => fail Failed { what: "$text is not a tick" } }
@@ -83,13 +83,13 @@ priv fn load_replay() -> Replay needs { std.sys.Fs } fails { Failed } {
     move r
 }
 
-priv fn check_refusals(mut r: Replay) needs { physics.Solver } fails { Failed } {
+priv fn check_refusals(mut r: Replay) fails { Failed } {
     expect(steps(r.glb, r.keys[0..FRAMES - 1], 0, mut r.trace, mut r.poses) == 0, "a short tape was taken")?
     expect(steps(r.glb, r.keys, 1, mut r.trace[0..FRAMES * ROW - 1], mut r.poses) == 0, "a short trace was taken")?
 }
 
 /// Tries a jump at each tick. A marker may change only after its last anchor released fully.
-priv fn check_edits(mut r: Replay) needs { physics.Solver } fails { Failed } {
+priv fn check_edits(mut r: Replay) fails { Failed } {
     for edit in 0..FRAMES {
         let original = r.keys[edit]
         r.keys[edit] = 3

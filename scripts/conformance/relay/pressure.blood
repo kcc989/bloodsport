@@ -1,0 +1,85 @@
+namespace rig_view
+
+/// The dense group of the pressure test: 50 balls on one floor. The page holds the key.
+struct Group {
+    world: physics.World
+    floor: physics.Body
+    balls: Vec<physics.Body>
+}
+
+priv const GROUP: u64 = 50
+/// Position, rotation, and linear and angular velocity of one ball.
+priv const POSE: u64 = 13
+
+@export("relay_group_open")
+pub fn group_open(x: f32, z: f32, mut poses: [f32]) -> u64 {
+    if poses.len != GROUP * POSE { return 0 }
+    let .Some(w) = physics.World.create(physics.Vector { y: -9.81 }) else { return 0 }
+    let group = try { fill(w, x, z)? } catch { std.NotFound {} => {
+        let _ = w.close()
+        return 0
+    } }
+    if !read(group, mut poses) {
+        let _ = w.close()
+        return 0
+    }
+    std.hot.box_new<Group>(move group)
+}
+
+priv fn fill(w: physics.World, x: f32, z: f32) -> Group fails { std.NotFound } {
+    let smooth = physics.Material { friction: 0.0 }
+    let floor = w.add(physics.Description { motion: .Fixed, position: physics.Vector { y: -0.5 }, material: smooth
+        shape: .Box { half: physics.Vector { x: 7.0, y: 0.5, z: 7.0 } } }).get()?
+    let balls: Vec<physics.Body> = []
+    for i in 0..GROUP {
+        balls.push(w.add(physics.Description { motion: .Dynamic, shape: .Ball { radius: 0.21 }, material: smooth
+            position: physics.Vector { x: x + ((i % 10).to_f32() - 4.5) * 0.43, y: 0.21
+                z: z + ((i / 10).to_f32() - 2.0) * 0.43 } }).get()?)
+    }
+    Group { world: w, floor, balls: move balls }
+}
+
+priv fn read(g: Group, mut poses: [f32]) -> bool {
+    for i in 0..GROUP {
+        let .Some(s) = g.world.capture(g.balls[i]) else { return false }
+        let row = [s.position.x, s.position.y, s.position.z, s.rotation.x, s.rotation.y, s.rotation.z, s.rotation.w
+            s.linear.x, s.linear.y, s.linear.z, s.angular.x, s.angular.y, s.angular.z]
+        for k in 0..POSE { poses[i * POSE + k] = row[k] }
+    }
+    true
+}
+
+/// Give each ball the velocity in its row, step once, and write the new poses.
+@export("relay_group_step")
+pub fn group_step(key: u64, velocities: [f32], mut poses: [f32]) -> u32 {
+    if velocities.len != GROUP * 3 || poses.len != GROUP * POSE { return 0 }
+    let .Some(g) = std.hot.try_box_take<Group>(key) else { return 0 }
+    defer { std.hot.box_put<Group>(key, move g) }
+    for i in 0..GROUP {
+        let v = physics.Vector { x: velocities[3 * i], y: velocities[3 * i + 1], z: velocities[3 * i + 2] }
+        if !g.world.set_velocity(g.balls[i], v) { return 0 }
+    }
+    if g.world.step(1.0 / 60.0, 1) && read(g, mut poses) { 1 } else { 0 }
+}
+
+/// Mark the balls that touch the floor, and count the pairs of balls that touch.
+@export("relay_group_contacts")
+pub fn group_contacts(key: u64, mut feet: [u8]) -> i32 {
+    if feet.len != GROUP { return -1 }
+    let .Some(g) = std.hot.try_box_take<Group>(key) else { return -1 }
+    defer { std.hot.box_put<Group>(key, move g) }
+    let pairs = 0i32
+    for i in 0..GROUP {
+        feet[i] = if g.world.pair(g.floor, g.balls[i]) == .Contact { 1 } else { 0 }
+        for j in 0..i { if g.world.pair(g.balls[i], g.balls[j]) == .Contact { pairs += 1 } }
+    }
+    pairs
+}
+
+@export("relay_group_close")
+pub fn group_close(key: u64) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Group>(key) else { return 0 }
+    let closed = g.world.close()
+    std.hot.box_put<Group>(key, move g)
+    if std.hot.try_box_drop<Group>(key) && closed { 1 } else { 0 }
+}

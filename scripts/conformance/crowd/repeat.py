@@ -6,7 +6,7 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
-MODES = ("scalar", "spatial", "bulk", "vectors")
+MODES = ("scalar", "bulk")
 FIELDS = ("step_us", "read_us", "pose_us", "simulation_us")
 
 

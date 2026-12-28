@@ -11,7 +11,7 @@ python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$project/sdk" "${choices[@]}"
 mkdir "$project/app" "$project/web"
 here=scripts/conformance/stride
-cp "$here"/{main.blood,turn.blood,package.blood,package.web} "$project/app/"
+cp "$here"/{main.blood,turn.blood,package.blood} "$project/app/"
 cp "$here"/{conformance.json,index.html,turn.html} "$project/web/"
 cp "$here"/{check.py,turn.py} scripts/conformance/rebuild.py "$project/"
 installer=$PWD/scripts/sdk.py

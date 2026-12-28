@@ -59,9 +59,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             rows = run["samples"]
             assert len(rows) == 60
             assert min(row["pairs"] for row in rows) >= 50
-            assert max(row["appGrowth"] for row in rows) == 0
-            if index:
-                assert max(row["solverGrowth"] for row in rows) == 0
+            assert max(row["growth"] for row in rows) == 0
             assert min(row["planted"] for row in rows) == 45
             assert rows[-1]["planted"] == 50 and sum(row["starts"] for row in rows) == 5
             assert max(row["error"] for row in rows) < 1e-5

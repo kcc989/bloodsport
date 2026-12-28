@@ -30,8 +30,8 @@ class Guide(unittest.TestCase):
         self.assertTrue(any("Chromium" in x["host"] for x in report["host_matrix"]["rows"]))
         packages = {x["package"]: x for x in report["packages"]}
         self.assertEqual(packages["bs_clock"]["pack_flags"], ["--with-extras"])
-        self.assertEqual(packages["physics"]["pack_flags"], ["--with-hosts"])
-        self.assertTrue(packages["physics"]["allow_ffi"])
+        self.assertEqual(packages["physics"]["pack_flags"], [])
+        self.assertFalse(packages["physics"]["allow_ffi"])
         self.assertIn("triangle", packages["gfx"]["host_adapters"])
         self.assertIn("rail", self.cli("describe")["kit_templates"])
         self.assertIn("physics", self.cli("describe")["kit_templates"])
@@ -58,8 +58,8 @@ class Guide(unittest.TestCase):
         nested = self.cli("api", "--guide", "--workspace", "bloodsport", "--package", "sensing")
         row = nested["packages"][0]
         self.assertFalse(row["allow_ffi"])
-        self.assertEqual(row["ffi_packages"], ["physics"])
-        self.assertEqual(len(row["checks"]), 2)
+        self.assertEqual(row["ffi_packages"], [])
+        self.assertEqual(len(row["checks"]), 3)
         self.assertTrue(all(s["file"].startswith("packages/physics/sensing/") for s in row["symbols"]))
         for template in ("minimal", "observable", "decisions", "rail", "graphics", "physics"):
             create = ("new", template, "--template", template, "--kit")

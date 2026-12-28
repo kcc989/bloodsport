@@ -27,8 +27,8 @@ class Server(BaseHTTPRequestHandler):
             self.reply(b"<!doctype html>", "text/html")
         elif self.path == "/trip.mjs":
             self.reply((ROOT/"web/trip.mjs").read_bytes(), "text/javascript")
-        elif self.path in ("/trip.wasm", "/solver.wasm"):
-            self.reply((ROOT/"web"/self.path[1:]).read_bytes(), "application/wasm")
+        elif self.path == "/trip.wasm":
+            self.reply((ROOT/"web/trip.wasm").read_bytes(), "application/wasm")
         elif self.path == "/manifest.json":
             self.reply(json.dumps(list(CRC)).encode(), "application/json")
         elif re.fullmatch(r"/[0-4][.]bsc", self.path):

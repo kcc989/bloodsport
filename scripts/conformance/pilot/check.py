@@ -23,8 +23,8 @@ def check(project):
     sdk = project / "sdk"
     subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=sdk, check=True)
     lock = json.loads((sdk / "sdk.lock.json").read_text())
-    require(set(lock["packages"]) == {"bloodsport.nav", "bnav", "physics"}
-            and set(lock["hosts"]) == {"physics"}, "unexpected dependencies")
+    require(set(lock["packages"]) == {"bloodsport.nav", "bnav", "physics", "bbox3d"}
+            and not lock["hosts"], "unexpected dependencies")
     lib = c.CDLL(str(project / "libtrace.so"))
     require(lib.pilot_abi() >> 16 == 1, "incompatible ABI")
     lib.pilot_run.argtypes = [c.POINTER(c.c_float), c.c_size_t, c.c_uint32]
@@ -39,8 +39,7 @@ def check(project):
 
     require(not native(0, 539) and not native(2), "native accepted invalid request")
     report = dict(revision=lock["revision"], archive=lock["archive_sha256"], cases=[])
-    files = ["libtrace.so", "trace.h", "web/app.wasm", "web/solver.wasm",
-             "web/index.html", "sdk/sdk.lock.json"]
+    files = ["libtrace.so", "trace.h", "web/app.wasm", "web/index.html", "sdk/sdk.lock.json"]
     report["sha256"] = {p: hashlib.sha256((project / p).read_bytes()).hexdigest() for p in files}
     handler = partial(SimpleHTTPRequestHandler, directory=str(project / "web"))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:

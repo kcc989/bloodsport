@@ -148,8 +148,8 @@ def bench(times):
 
 def main():
     lock = json.loads((ROOT/"sdk/sdk.lock.json").read_text())
-    assert set(lock["packages"]) == {"physics", "animation", "bloodshot"}
-    assert set(lock["hosts"]) == {"physics"}
+    assert set(lock["packages"]) == {"physics", "bbox3d", "animation", "bloodshot"}
+    assert not lock["hosts"]
     traces, times = native()
     result = dict(revision=lock["revision"], archive=lock["archive_sha256"],
                   native=bench(times), cases=summarize(traces), overlap={})
@@ -183,7 +183,7 @@ def main():
         browser.close()
         server.shutdown()
     result["sha256"] = {f:hashlib.sha256((ROOT/f).read_bytes()).hexdigest()
-                        for f in ("libtrace.so", "web/app.wasm", "web/solver.wasm")}
+                        for f in ("libtrace.so", "web/app.wasm")}
     (ROOT/"report.json").write_text(json.dumps(result, indent=2)+"\n")
     print(json.dumps(result, indent=2))
 

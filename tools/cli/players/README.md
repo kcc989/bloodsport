@@ -65,7 +65,7 @@ Keep evidence private until reviewed.
 
 ## Replay a pendulum between Chromium and the native solver
 
-Build the [physics sandbox](../../../examples/physics) with the Rust, Wasm
+Build the [physics sandbox](../../../examples/physics) with the Wasm
 and Blood toolchains. Both adapters read the same suite. The browser clicks
 the real step and impulse controls. The native adapter uses the terminal
 host's loader and calls the same Blood exports through its Python bindings.

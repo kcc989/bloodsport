@@ -32,7 +32,7 @@ priv fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failed } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, physics.Solver, std.Log.Null } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         try {
             capture()?
             0
@@ -43,7 +43,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     } }
 }
 
-priv fn capture() needs { bgpu.Gpu, physics.Solver, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+priv fn capture() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
     let atlas = load("web/knight.rgba")?
     let data = Vec.filled(WORDS, 0u32)
     let start = std.perf.now_ns()

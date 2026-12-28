@@ -4,7 +4,6 @@ import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import {bridge,reader} from "./solver.mjs";
 const build = JSON.parse(readFileSync(join(process.argv[2],"build.json")));
 const digest = data => createHash("sha256").update(data).digest("hex");
 const file = name => {
@@ -12,15 +11,13 @@ const file = name => {
   assert.equal(digest(data),build.sha256[name]);
   return data;
 };
-assert.equal(digest(readFileSync(new URL("solver.mjs",import.meta.url))),build.sha256["solver.mjs"]);
-const load = (name,env={}) => new WebAssembly.Instance(new WebAssembly.Module(file(name+".wasm")),{env}).exports;
-const host = bridge(load("solver")), app = load("app",host.env);
+const app = new WebAssembly.Instance(new WebAssembly.Module(file("app.wasm"))).exports;
 app.__wasm_call_ctors?.();
 const bytes = (ptr,n) => new Uint8Array(app.memory.buffer,ptr,n);
 const alloc = n => app.blood_alloc(n,16);
 const mesh = file("knight.glb"), src=alloc(mesh.length), bind=alloc(10280*48), poses=alloc(120*64*48);
 const indices=alloc(65536*4), counts=alloc(16), view=alloc(112), ground=alloc(64);
-const n=200, stride=41*48, state=alloc(app.crowd_size()*4), travel=alloc(16*n);
+const n=200, stride=41*48, state=alloc(app.crowd_size()*4), travel=alloc(4*n), root=alloc(12);
 const ids=alloc(n*4), full=alloc(n*stride), selected=alloc(50*stride), tiered=alloc(50*stride);
 bytes(src,mesh.length).set(mesh);
 bytes(state,app.crowd_size()*4).fill(0);
@@ -30,16 +27,13 @@ const key = app.crowd_bake(src,mesh.length);
 assert.ok(key);
 assert.equal(app.crowd_open(state,199),0);
 assert.equal(app.crowd_open(state,n),1);
-const sample=reader(host,app,state,travel,2,n);
 const active=Array.from({length:n},(_,i)=>i).filter(i=>i*37%200<50);
 assert.equal(app.crowd_select(state,n,view,1,ids,n-1,1),0);
 const baseline=alloc(3716*16), coarse=alloc(3716*16);
 let changed=0, squared=0, peak=0, radius=0;
 for(let tick=0;tick<96;tick++){
-  host.reset();
   assert.equal(app.crowd_advance(state,n),1);
-  assert.equal(sample(tick),1);
-  assert.equal(host.calls,202);
+  assert.equal(app.crowd_read(state,n,tick,travel,n,1),1);
   const before=app.crowd_allocs();
   assert.equal(app.crowd_select(state,n,view,1,ids,n,0),200);
   assert.equal(app.crowd_pose(key,state,n,ids,n,full,n*41,tick,0),1);
@@ -55,13 +49,14 @@ for(let tick=0;tick<96;tick++){
     assert.equal(app.crowd_surface(bind,3716,tiered,41,coarse,3716),1);
     const a=new Float32Array(app.memory.buffer,baseline,3716*4);
     const b=new Float32Array(app.memory.buffer,coarse,3716*4);
-    const [x,y,z]=new Float32Array(app.memory.buffer,travel+4*n,3);
+    assert.equal(app.crowd_root(state,n,0,root,3),1);
+    const [x,y,z]=new Float32Array(app.memory.buffer,root,3);
     for(let p=0;p<a.length;p+=4){
       const error=Math.hypot(a[p]-b[p],a[p+1]-b[p+1],a[p+2]-b[p+2]);
       peak=Math.max(peak,error);
       squared+=error*error;
       for(const row of [a,b]) radius=Math.max(radius,Math.hypot(
-        row[p]-x*.21,row[p+1]-(y-.3)*.21,row[p+2]-(z-(tick+1)/30)*.21));
+        row[p]-x,row[p+1]-y,row[p+2]-z));
     }
   }
   for(const [k,i] of active.entries()){

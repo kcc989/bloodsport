@@ -2,5 +2,5 @@ namespace rig_view
 
 @export("steps")
 pub fn export_steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 {
-    provide { physics.Solver } { steps(data,keys,mode,mut trace,mut poses) }
+    steps(data,keys,mode,mut trace,mut poses)
 }

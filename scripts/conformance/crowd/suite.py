@@ -31,11 +31,11 @@ def table(folder, apple):
         "# Crossing · 50 bodies and 50 characters",
         "",
         f'{backend}, Chromium {run["browser"]}, {run["quality"]}, {run["count"]} measured frames per mode.',
-        f'SDK `{run["build"]["revision"]}`. The four modes sent identical data to the GPU and ended with the same solver save.',
+        f'SDK `{run["build"]["revision"]}`. The two modes sent identical data to the GPU and ended with the same solver save.',
         f"Pixels that differ from scalar, at most: {pixels} in one capture.",
         "",
-        "| Mode | Node CPU | Browser simulation | Encode and submit | GPU passes | Synchronized | Calls per tick |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Mode | Node CPU | Browser simulation | Encode and submit | GPU passes | Synchronized |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for mode in MODES:
         data = read(f"measurement/{mode}/report.json")
@@ -48,8 +48,7 @@ def table(folder, apple):
         encode = stats["encode_submit_ms"]["p95"]
         gpu = p95_passes(data["samples"])
         sync = stats["synchronized_ms"]["p95"]
-        calls = stats["solver_calls"]["max"]
-        lines.append(f"| {mode} | {node:.3f} | {sim:.3f} | {encode:.3f} | {gpu:.3f} | {sync:.3f} | {calls} |")
+        lines.append(f"| {mode} | {node:.3f} | {sim:.3f} | {encode:.3f} | {gpu:.3f} | {sync:.3f} |")
     lines.extend([
         "",
         "Times are p95 milliseconds. Node shows the median of five independent CPU-only p95s.",
