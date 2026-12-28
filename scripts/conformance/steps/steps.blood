@@ -43,6 +43,11 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
     let contact = [animation.ContactFade {};2]
     let marker = [0u64;2]
     let held = [0u64;2]
+    // The nominal contact clock and marker survive an early visual release.
+    let support = [animation.SupportFade {};2]
+    let retiring = [false;2]
+    let forward = 5.0f32
+    let backward = -5.0f32
     let drop = 0.0f32
     let begin = 0u64
     let clip = 1u8
@@ -56,6 +61,14 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
         let velocity = w.velocity(body).get()?
         let jump_now = button.presses>0 && w.pair(body,deck)==.Contact
         let dz = if key==4 { 5.0f32 } else if key==2 { -0.9f32 } else if key==1 { 0.85f32 } else { 1.6f32 }
+        // Last tick's ankle envelope bounds only *requested* motion. Never
+        // reverse, brake by more than half, teleport, or interfere with flight.
+        if mode==5 && !jump_now && w.pair(body,deck)==.Contact {
+            if dz>0.0 { dz = std.f32.max(dz*0.5,std.f32.min(dz,forward)) }
+            else { dz = std.f32.min(dz*0.5,std.f32.max(dz,backward)) }
+        }
+        forward = 5.0
+        backward = -5.0
         let dx = if t<60 { 0.25f32 } else { -0.25f32 }
         if !w.set_velocity(deck,physics.Vector { x:dx }) ||
            !w.set_velocity(body,physics.Vector { x:dx,y:if jump_now { 2.25 } else { velocity.y },z:dz }) ||
@@ -118,7 +131,29 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
             feet[leg] = animation.FootTarget { upper:tip+2,lower:tip+1,tip,
                 support:bloodshot.Transform3D {},anchor:goal.sub(root).sub(offset),
                 pole:hip.add(bloodshot.v3(0.0,0.0,1.0)),weight:contact[leg].weight }
-            trace[j] = contact[leg].weight
+            if mode>=4 {
+                let knee = world[tip+1].origin
+                let span = hip.sub(knee).length()+knee.sub(world[tip].origin).length()
+                let d = feet[leg].anchor.add(up.mul(drop)).sub(hip)
+                let pull = vertices[marker[leg]].add(root).sub(goal).length()
+                if contact[leg].acquire { retiring[leg] = false }
+                // Do not keep chasing a departed sole, even if the ray still hits.
+                if d.length()>span+0.02 || pull>0.30 || !supported || !valid {
+                    retiring[leg] = true
+                }
+                let owner:Option<u64> = if valid && supported { .Some(deck.host_token().to_u64()) } else { .None }
+                support[leg] = animation.support_fade(support[leg],signal && !retiring[leg],
+                    owner,1.0,if signal && retiring[leg] { 5.0 } else { 3.0 })?
+                feet[leg].weight = support[leg].fade.weight
+                if feet[leg].weight>0.0 && !retiring[leg] {
+                    // Reach sphere projected onto the forward axis. Reserve
+                    // two ticks for the next pose, which is still unknown.
+                    let range = std.f32.sqrt(std.f32.max(0.0,span*span-d.x*d.x-d.y*d.y))
+                    forward = std.f32.min(forward,std.f32.max(0.0,(d.z+range)*30.0))
+                    backward = std.f32.max(backward,std.f32.min(0.0,(d.z-range)*30.0))
+                }
+            }
+            trace[j] = feet[leg].weight
             trace[j+1] = if valid { 1.0 } else { 0.0 }
             trace[j+2] = marker[leg].to_f32()
             trace[j+3] = goal.x
@@ -127,7 +162,7 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
             trace[j+6] = vertices[marker[leg]].add(root).sub(goal).length()
         }
         if mode>=2 {
-            if mode==3 {
+            if mode>=3 {
                 // Limit the horizontal correction to a fraction of this rig's leg.
                 // Release a stale plant progressively as the authored foot leaves it.
                 for leg in 0..2 {
@@ -138,7 +173,12 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
                     let fade = std.f32.clamp((1.42-distance)/0.72,0.0,1.0)
                     let y = vertices[lowest(vertices,leg)].y+root.y
                     let floor = if trace[base+9+leg*16]==1.0 { -y } else { 0.0f32 }
-                    let offset = bloodshot.v3(delta.x*pull*fade,std.f32.max(delta.y*fade,floor),delta.z*pull*fade)
+                    // For release, blend the target itself so the fading
+                    // correction cannot drag a boot through the support.
+                    let mix = if mode==3 { 1.0f32 } else { feet[leg].weight }
+                    let offset = bloodshot.v3(delta.x*pull*fade*mix,
+                        std.f32.max(delta.y*fade*mix,floor),delta.z*pull*fade*mix)
+                    if mode>=4 && (mix>0.0 || floor>0.0) { feet[leg].weight = 1.0 }
                     feet[leg].anchor = tip.add(offset)
                 }
             }
@@ -147,10 +187,10 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
             },mut pose,mut world,mut palette,mut errors)?
             animation.skin_positions(run.mesh.positions.view_of(),run.influences.view_of(),palette,mut vertices)?
         }
-        // Keep the original anchors in the trace. In limited mode report
+        // Keep the original anchors in the trace. Report
         // any cosmetic lift separately from physical root displacement.
         let shift = root.sub(up.mul(drop))
-        if mode==3 {
+        if mode>=3 {
             for leg in 0..2 {
                 if trace[base+9+leg*16]==1.0 {
                     shift.y = std.f32.max(shift.y,-vertices[lowest(vertices,leg)].y)
@@ -176,7 +216,7 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
             trace[j+12] = held[leg].to_f32()
             trace[j+13] = world[feet[leg].tip].origin.y+shift.y
             trace[j+14] = errors[leg].after
-            trace[j+15] = key.to_f32()
+            trace[j+15] = if leg==0 { key.to_f32() } else { dz }
         }
         for j in 0..41 {
             let m = palette[j]
@@ -190,7 +230,7 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
 
 @export("steps")
 pub fn steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 {
-    if keys.len!=120 || trace.len!=4800 || poses.len!=4920 || mode>3 { return 0 }
+    if keys.len!=120 || trace.len!=4800 || poses.len!=4920 || mode>5 { return 0 }
     provide { physics.Solver } {
         let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
         let n=try { drive(w,data,keys,mode,mut trace,mut poses)? } catch { _=>0u32 }

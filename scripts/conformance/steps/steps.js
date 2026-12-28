@@ -64,12 +64,19 @@ async function open() {
     const i=t*40;
     $("time").value="TICK "+String(t).padStart(3,"0")+" / 119";
     $("state").textContent=["RUN","WALK","REVERSE","JUMP"][rows[i+5]];
+    $("speed").value=t?((rows[i+2]-rows[i-38])*60).toFixed(2)+" m/s":"—";
     $("peak").value=(1000*rows[i+7]).toFixed(1)+" mm";
     $("support").value=rows[i+4]?"On deck":"Airborne";
     for (const [leg,label] of ["left","right"].entries()){
       const j=i+8+16*leg;
       const drift=Math.hypot(...[0,1,2].map(k=>rows[j+7+k]-rows[j+3+k]));
-      $(label).value=rows[j]===1?(1000*drift).toFixed(1)+" mm":rows[j]?"Blending":"Released";
+      if (t && rows[j]<rows[j-40]) {
+        const speed=60*Math.hypot(rows[j+7]-rows[j-33]-(rows[i+3]-rows[i-37]),
+          rows[j+8]-rows[j-32],rows[j+9]-rows[j-31]);
+        $(label).value="Release · "+speed.toFixed(2)+" m/s";
+      } else {
+        $(label).value=rows[j]===1?(1000*drift).toFixed(1)+" mm":rows[j]?"Blending":"Released";
+      }
     }
   }
   const tick=()=>+$("tick").value;
@@ -102,7 +109,7 @@ async function open() {
   addEventListener("keydown",e=>{
     if(e.code==="Space" && !e.repeat && e.target===document.body){e.preventDefault();change(false)}
   });
-  draw(tick(),3);
+  draw(tick(),5);
   window.lab={
     draw, close, released:()=>closed && !allocations.length,
     evidence:()=>({elapsed,trace:Array.from(rows),palette:Array.from(new Float32Array(app.memory.buffer,poses,4920*12))}),

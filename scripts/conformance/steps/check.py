@@ -16,8 +16,8 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
 WGPU = Path(os.environ["WGPU_HOME"]).resolve()
-TICKS = [34, 44, 70, 97, 106]
-MODES = ["cut", "fade", "plant", "limited"]
+TICKS = [26, 27, 34, 44, 70, 97, 104, 105, 106, 107, 108]
+MODES = ["cut", "fade", "plant", "limited", "release", "coordinated"]
 KEYS = bytes([1]*24+[0]*10+[2]*5+[0]*5+[2]*15+[1]*11+[3]*3+[0]*25+[4]*22)
 
 
@@ -46,7 +46,17 @@ def metrics(traces):
     assert switches.tolist() == [24, 34, 39, 44, 59, 70, 97]
     assert ref[:, 1].max() > .2 and ref[70:97, 4].max() == 0
     for name, rows in zip(MODES, traces):
-        assert np.isfinite(rows).all() and np.array_equal(rows[:, :6], ref[:, :6])
+        assert np.isfinite(rows).all()
+        assert np.array_equal(rows[:, [3,4,5]], ref[:, [3,4,5]])
+        assert np.array_equal(rows[:,23],np.frombuffer(KEYS,np.uint8))
+        if name == "coordinated":
+            ratio = rows[:,39]/ref[:,39]
+            assert ratio.min() == .5 and ratio.max() == 1
+            assert (ratio[70:98] == 1).all()
+            assert np.all(np.diff(rows[:,2])*rows[1:,39] > 0)
+        else:
+            assert np.array_equal(rows[:,39],ref[:,39])
+            assert np.array_equal(rows[:, :6], ref[:, :6])
         f = rows[:, 8:].reshape(120, 2, 16)
         stats = result[name] = dict(peak_mm=round(float(rows[:, 7].max()*1000), 3),
                                    switch_mm=round(float(rows[switches, 7].max()*1000), 3),
@@ -54,7 +64,32 @@ def metrics(traces):
                                    net_visual_offset_mm=round(float(np.abs(rows[:, 6]).max()*1000), 3))
         if name == "cut":
             continue  # different FK samples, so different touchdown times
-        assert np.array_equal(f[:, :, :7], feet[:, :, :7])
+        assert np.array_equal(f[:, :, 1:4], feet[:, :, 1:4])
+        assert np.max(np.abs(f[:,:,4]-feet[:,:,4])) < 1e-6  # ray intersection rounding
+        assert np.array_equal(f[:, :, 12], feet[:, :, 12])
+        if name not in ("release","coordinated"):
+            assert np.array_equal(f[:, :, :7], feet[:, :, :7])
+        # Account for each plant at its actual touchdown, including after
+        # early release. Subtract the moving deck before differencing.
+        acquired = f[:, :, 12] == 1
+        shift = np.broadcast_to((rows[:,2]-ref[:,2])[:,None], acquired.shape)
+        assert np.allclose((f[:,:,5]-feet[:,:,5])[acquired], shift[acquired], atol=1e-6)
+        assert np.all(np.diff(f[:,:,5],axis=0)[~acquired[1:]] == 0)
+        released = np.diff(f[:,:,0],axis=0)<0
+        assert np.array_equal(f[1:,:,2][released],f[:-1,:,2][released])
+        relative = f[:,:,7:10].copy()
+        relative[:,:,0] -= rows[:,3,None]
+        speed = np.linalg.norm(np.diff(relative,axis=0),axis=2)*60
+        common = np.diff(feet[:,:,0],axis=0)<0
+        stats.update(reduced_commands=int((rows[:,39]!=ref[:,39]).sum()),
+                     baseline_release_peak_mps=round(float(speed[common].max()),3),
+                     baseline_release_rms_mps=round(float(np.sqrt(np.mean(speed[common]**2))),3),
+                     release_ticks=int(released.sum()),
+                     release_peak_mps=round(float(speed[released].max()),3),
+                     release_rms_mps=round(float(np.sqrt(np.mean(speed[released]**2))),3),
+                     held_samples=int((f[:,:,0]==1).sum()),
+                     final_z_m=round(float(rows[-1,2]),4),
+                     path_m=round(float(np.abs(np.diff(rows[:,2],prepend=0)).sum()),4))
         delta = f[:, :, 7:10] - f[:, :, 3:6]
         for label, subset in (("reachable", ~beyond), ("unreachable", beyond), ("all", True)):
             samples = delta[eligible & subset].astype(float)
@@ -69,6 +104,13 @@ def metrics(traces):
     assert result["limited"]["peak_mm"] < result["plant"]["peak_mm"]
     assert result["limited"]["penetration_mm"] < 1
     assert result["limited"]["reachable"]["spatial_rms_mm"] < 30
+    coordinated = result["coordinated"]
+    assert 0 < coordinated["held_samples"] < result["plant"]["held_samples"]
+    assert coordinated["reachable"]["spatial_rms_mm"] < 30
+    assert coordinated["net_visual_offset_mm"] < 20 and coordinated["penetration_mm"] < 1
+    assert coordinated["release_peak_mps"] < result["release"]["release_peak_mps"]
+    assert coordinated["peak_mm"] < result["release"]["peak_mm"]
+    assert coordinated["unreachable"]["spatial_rms_mm"] < result["release"]["unreachable"]["spatial_rms_mm"]
     return result
 
 
@@ -83,6 +125,8 @@ def compare(page, traces, report):
             assert np.isfinite(peer).all() and np.array_equal(data, peer), (name, key, np.max(np.abs(data-peer)))
         pixels = []
         worst = 0.0
+        previous = {}
+        release_peaks = {"native":0.0,"web":0.0}
         for tick in TICKS:
             raw = Path(f"frame-{m}-{tick}.rgba")
             a = Image.frombytes("RGBA", (512,512), raw.read_bytes()).convert("RGB")
@@ -98,7 +142,7 @@ def compare(page, traces, report):
                         for kind in ("cpu","gpu")]
             web = np.array(page.evaluate("lab.xyz()"), "<f4").reshape(-1,3)
             assert cpu.shape == gpu.shape == web.shape == (3716,3)
-            for actual in (gpu, web):
+            for backend, actual in (("native",gpu), ("web",web)):
                 delta = float(np.max(np.abs(actual-cpu)))
                 assert delta < 1e-5, (name, tick, delta)
                 worst = max(worst, delta)
@@ -108,29 +152,48 @@ def compare(page, traces, report):
                     j = 8 + leg*16
                     tip = actual[int(row[j+2])] + [0,0,row[2]]
                     assert np.max(np.abs(tip-row[j+7:j+10])) < 1e-5
+                    # Restore world travel, then subtract deck translation.
+                    local = tip - [row[3],0,0]
+                    if (tick-1,leg,backend) in previous and row[j]<traces[m][tick-1,j]:
+                        speed = np.linalg.norm(local-previous[tick-1,leg,backend])*60
+                        release_peaks[backend] = max(release_peaks[backend],float(speed))
+                    previous[tick,leg,backend] = local
+        if m>=2:
+            for peak in release_peaks.values():
+                assert abs(peak-report[name]["release_peak_mps"]) < .001
+            report[name]["gpu_release_peak_mps"] = release_peaks
         report[name]["max_skin_error_m"] = worst
         report[name]["peak_rgb8"] = pixels
-    page.evaluate("lab.draw(12,3)")
+    # Check a visible release speed and the signed solver displacement.
+    soles = traces[5][:,8:].reshape(120,2,16)
+    t = int(np.argmax(np.diff(soles[:,0,0])<0))+1
+    page.evaluate("t=>lab.draw(t,5)",t)
+    change = soles[t,0,7:10].astype(float)-soles[t-1,0,7:10]
+    change[0] -= float(traces[5][t,3])-float(traces[5][t-1,3])
+    assert page.locator("#left").inner_text() == f"Release · {np.linalg.norm(change)*60:.2f} m/s"
+    dz = float(traces[5][t,2])-float(traces[5][t-1,2])
+    assert page.locator("#speed").inner_text() == f"{dz*60:.2f} m/s"
+    page.evaluate("lab.draw(12,5)")
     page.keyboard.press("Space")
     assert page.evaluate("lab.evidence().trace[12*40+4]") == 0
     page.click("#reset")
-    assert np.array_equal(np.array(page.evaluate("lab.evidence().trace"), "<f4"), traces[3].flatten())
+    assert np.array_equal(np.array(page.evaluate("lab.evidence().trace"), "<f4"), traces[5].flatten())
     for slow in (True,False):
         page.locator("#slow").set_checked(slow)
-        page.evaluate("lab.draw(0,3)")
+        page.evaluate("lab.draw(0,5)")
         page.click("#play")
         page.wait_for_function("Number(document.getElementById('tick').value)>=8")
         page.click("#play")
         assert page.locator("#play").inner_text() == "Play"
     page.locator("#slow").check()
-    page.evaluate("lab.draw(44,3)")
+    page.evaluate("lab.draw(105,5)")
     page.screenshot(path="footwork.png", full_page=True)
     page.evaluate("lab.close();lab.close()")
     assert page.evaluate("lab.released()")
 
 
 times = native()
-traces = [np.fromfile(f"trace-{m}.bin","<f4").reshape(120,40) for m in range(4)]
+traces = [np.fromfile(f"trace-{m}.bin","<f4").reshape(120,40) for m in range(len(MODES))]
 report = metrics(traces)
 print(report)
 for name, ms in zip(MODES, times, strict=True):

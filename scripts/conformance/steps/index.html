@@ -28,9 +28,11 @@ footer input{flex:1;min-width:140px;accent-color:#82e5c4}
 <small id="state">FOOTWORK</small><h1>Change of pace</h1>
 <p>Reverse twice during a crossfade. Compare each boot against its first contact point on a moving surface.</p>
 <label>Pose policy<select id="mode">
-<option>Hard cut</option><option>Crossfade</option><option>Crossfade + full IK</option><option selected>Crossfade + limited pull</option>
+<option>Hard cut</option><option>Crossfade</option><option>Crossfade + full IK</option><option>Crossfade + limited pull</option>
+<option>Early release</option><option selected>Release + root limit</option>
 </select></label>
 <div id="meters"><div>Left sole <output id="left"></output></div><div>Right sole <output id="right"></output></div>
+<div>Root velocity · Z <output id="speed"></output></div>
 <div>Peak vertex step <output id="peak"></output></div><div>Support <output id="support"></output></div></div>
 <nav><button id="jump">Jump here</button><button id="reset">Original input</button></nav>
 </section>

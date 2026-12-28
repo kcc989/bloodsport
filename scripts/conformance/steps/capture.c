@@ -1,5 +1,6 @@
 // The same caller-owned replay and rig viewer packets as steps.js.
 #define _POSIX_C_SOURCE 200809L
+#include <math.h>
 #include "trace.h"
 #include "capture.h"
 #include "lit.h"
@@ -32,11 +33,31 @@ int main(int argc, char **argv) {
     CHECK(counts[0]==N && counts[1]==I && counts[2]==J);
     CHECK(!steps(glb,len,keys,Frames-1,0,trace,Frames*40,poses,Frames*J));
     CHECK(!steps(glb,len,keys,Frames,1,trace,Frames*40-1,poses,Frames*J));
+    // Stress each editable jump before allocating GPU resources. A marker
+    // may change only when the previous anchor has fully released.
+    for (unsigned edit=0; edit<Frames; edit++) {
+        const unsigned char original=keys[edit];
+        keys[edit]=3;
+        CHECK(steps(glb,len,keys,Frames,5,trace,Frames*40,poses,Frames*J)==Frames);
+        for (unsigned t=0; t<Frames; t++) {
+            const float *row=trace+t*40;
+            for (unsigned i=0; i<40; i++) CHECK(isfinite(row[i]));
+            CHECK(row[23]==keys[t]);
+            if (t) {
+                for (unsigned j=8; j<40; j+=16) {
+                    const float *prior=row-40+j;
+                    CHECK(prior[0]==0 || prior[2]==row[j+2]);
+                }
+            }
+        }
+        keys[edit]=original;
+    }
+    puts("All 120 native jump edits passed");
     Capture c=capture_open(W,H);
     LitPass pass=lit_material_open(c.device,c.queue,WGPUTextureFormat_RGBA8Unorm,W,H,
         indices,I,6,N,1,4,512,mesh,sizeof mesh,J,(LitAtlas){atlas,1024,1024,sizeof atlas},
         (LitBudget){SIZE_MAX,SIZE_MAX,0});
-    for (unsigned mode=0; mode<4; mode++) {
+    for (unsigned mode=0; mode<6; mode++) {
         char path[64];
         struct timespec a,b;
         clock_gettime(CLOCK_MONOTONIC,&a);
