@@ -36,6 +36,7 @@ TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
            "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
+READBACK = "backends/gfx-web/readback.js"
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
@@ -49,6 +50,15 @@ def hosts(files):
     for family in (INDEXED, COMMANDS):
         if any(p in files for p in family):
             graphics.extend(family)
+    if READBACK in files:
+        graphics.append(READBACK)
+    # Check sibling ES imports against the explicit source list, including
+    # archives made before command readback was a separate module.
+    for path in graphics:
+        if path.endswith(".js"):
+            for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
+                if "backends/gfx-web/" + source not in graphics:
+                    raise ValueError(f"unpackaged graphics import: {path} requires {source}")
     return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
             for key, paths in (("gfx", graphics), ("physics", rust))}
 
@@ -177,7 +187,7 @@ def pack(output, with_hosts=False):
     adapters = []
     if with_hosts:
         packages["physics"] = "packages/physics"
-        adapters = [*TRIANGLE, *INDEXED, *COMMANDS, *RUST, SOLVER + "/src"]
+        adapters = [*TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
