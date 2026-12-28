@@ -1,4 +1,4 @@
-import {init} from "recast-navigation";
+import {init,Raw} from "recast-navigation";
 import {navigationHost} from "./host.mjs";
 import {bakeRecipe,recipeCache} from "./recipe.mjs";
 import {steeringHost} from "./steering.mjs";
@@ -44,6 +44,7 @@ export async function create(callbacks={},works=false){
     const key=nav.adopt(works?cache.bake(open):bakeRecipe(open));
     const alloc=n=>api.blood_alloc(n*4,16)>>>0;
     const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
-    return {api,key,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
+    const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength,Raw.Module.HEAPU8.byteLength];
+    return {api,key,memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }

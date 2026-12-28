@@ -1,17 +1,14 @@
-// One job per private instance. Neither solver handles nor PCM cross this port.
+// A worker owns one mesh and one scratch slot. Each call opens and closes
+// its own Rapier world and paths. Never transfer views into live WASM memory.
 import {create} from "./worker/engine.mjs";
 
-const engine=await create();
-self.onmessage=({data:{count,spike}})=>{
-  self.onmessage=null;
-  const {api,key,alloc}=engine;
-  const ptr=alloc(18);
-  self.postMessage("started");
+const {api,key,alloc,memoryBytes}=await create();
+const ptr=alloc(18);
+self.onmessage=({data:{id,count,spike}})=>{
+  self.postMessage({id,type:"started"});
   const start=performance.now();
-  try {
-    if(!api.lockgate_job(key,count,spike,ptr,18))throw Error("Incomplete simulation");
-    const summary=new Float32Array(api.memory.buffer,ptr,18).slice();
-    self.postMessage({summary,ms:performance.now()-start},[summary.buffer]);
-  }finally{engine.close()}
+  if(!api.lockgate_job(key,count,spike,ptr,18))throw Error("Incomplete simulation");
+  const summary=new Float32Array(api.memory.buffer,ptr,18).slice();
+  self.postMessage({id,type:"done",summary,ms:performance.now()-start,bytes:memoryBytes()},[summary.buffer]);
 };
-self.postMessage("ready");
+self.postMessage({type:"ready"});

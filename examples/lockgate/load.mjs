@@ -1,3 +1,4 @@
+import {createJobs} from "./jobs.mjs";
 import {create} from "./engine.mjs";
 import {paint} from "./paint.mjs";
 import {openStream} from "./output.mjs";
@@ -60,10 +61,11 @@ export async function trial(guarded,batch=null){
     ?WebAssembly.promising(api.lockgate_timed)(key,batch.count,budget,2,config,options.length,output,1000,stats,18)
     :WebAssembly.promising(api.lockgate_batch)(key,batch.count,batch.stride,budget,2,stats,18);
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
-  let stream,sink,timeout,worker,pendingJob;
+  let stream,sink,timeout,worker,pendingJob,profile;
+  const jobsHost=batch?.isolated?(batch.session??createJobs()):null;
   try {
     const prepareStart=performance.now();
-    if(batch?.isolated)worker=await prepareJob(batch);
+    if(batch?.isolated)worker=await jobsHost.prepare(batch);
     const setupMs=performance.now()-prepareStart;
     await context.resume();
     const pcm=new Float32Array(await (await fetch("load.pcm")).arrayBuffer());
@@ -161,6 +163,7 @@ export async function trial(guarded,batch=null){
       if(job.cancelled)return {cancelled:true};
       result().set(job.summary);
       jobs.push(job.ms);
+      profile={id:job.id,cold:job.cold,bytes:job.bytes,setupMs};
       longest=null;
     }
     check(await stream.sync());
@@ -169,7 +172,7 @@ export async function trial(guarded,batch=null){
       s.underruns===observed.silence && h.firstGapAt===observed.first && h.lastGapAt===observed.last &&
       !s.pending && h.gaps===h.resumed && peak<=7680);
     const detail=batch?{checks,longest,summary:[...result()],totalMs:performance.now()-started}:{};
-    if(worker)detail.setupMs=setupMs;
+    if(worker)Object.assign(detail,profile);
     if(options){
       const ticks=traceView();
       check(ticks[0]===result()[2] && witnessed.length===checks &&
@@ -180,47 +183,11 @@ export async function trial(guarded,batch=null){
     return {...detail,jobs,runs:batch?1:runs,meanMs:sum/7200,peak,...s,...h};
   }finally{
     worker?.abort();
+    if(!batch?.session)jobsHost?.close();
     clearTimeout(timeout);
     stream?.close();
     sink?.disconnect();
     await context.close();
     engine.close();
   }
-}
-
-// One-shot ownership keeps late messages from touching the next trial.
-export async function prepareJob({count,spike,signal,onStarted}){
-  const worker=new Worker("./job.mjs",{type:"module"});
-  let active=true,sent=false,ready,finish;
-  const prepared=new Promise(resolve=>{ready=resolve});
-  const result=new Promise(resolve=>{finish=resolve});
-  const timer=setTimeout(()=>close({error:"Worker timeout"}),15000);
-  const abort=()=>close({cancelled:true});
-  function close(value){
-    if(!active)return;
-    active=false;
-    clearTimeout(timer);
-    signal?.removeEventListener("abort",abort);
-    worker.terminate();
-    ready(false);
-    finish(value);
-  }
-  worker.onerror=e=>close({error:e.message||"Worker failed"});
-  worker.onmessage=({data})=>{
-    if(!active)return;
-    if(data==="ready")ready(true);
-    else if(data==="started")onStarted?.();
-    else if(sent && data.summary instanceof Float32Array && data.summary.length===18 &&
-      data.summary[0]===count && data.ms>0)close(data);
-    else close({error:"Invalid worker message"});
-  };
-  signal?.addEventListener("abort",abort,{once:true});
-  if(signal?.aborted)abort();
-  if(!await prepared && (await result).error)throw Error((await result).error);
-  return {start(){
-    if(sent)throw Error("Job already dispatched");
-    sent=true;
-    if(active)worker.postMessage({count,spike});
-    return result;
-  },abort};
 }
