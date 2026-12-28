@@ -248,3 +248,27 @@ multibyte composition and commit events and supplies a focus query.
 Chromium received Japanese composition, cancellation and emoji through its
 DevTools input API. Browser gamepads were simulated. Hardware controllers,
 system IME candidate windows, Safari, Firefox and Cocoa were not exercised.
+
+## Suspend and resume
+
+After draining events call `platform_native.suspended(handle)` or
+`host.suspended()` on the function returned by `attach`. Skip rendering
+while suspended and reset accumulated time. Blur releases held input.
+Resume input on Focus. Neither adapter restores capture or text entry.
+The existing recording format carries focus transitions. It does not encode
+OS power state. Handle application shutdown separately from suspension.
+
+The native adapter processes queued SDL application background, foreground
+and termination events, and per-window minimize, hide, restore and show.
+The framebuffer extent reports zero while paused. Keep polling every live
+window. This desktop pump does not perform mobile OS background callbacks.
+The SDL dummy test injects the transitions and an unlock failure three times.
+
+The web adapter tracks pagehide/pageshow, freeze/resume and visibility
+independently. A resumed canvas measures its current size before the next
+frame. If ResizeObserver is absent the fallback observes window resize
+and resume, so CSS-only layout changes may need an explicit window resize
+event. Check `capabilities(canvas)` for pointer events, pointer capture and
+resize observation. Detaching releases held DOM pointer captures. The
+Chromium check repeats synthetic lifecycle transitions on one canvas with
+ResizeObserver disabled and verifies cleanup with a real mouse press.

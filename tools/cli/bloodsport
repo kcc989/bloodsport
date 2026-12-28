@@ -95,6 +95,13 @@ def main():
     new = subs.add_parser("new", help="create an independent Blood workspace")
     new.add_argument("directory", type=Path)
     new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
+    api = subs.add_parser("api", help="query Blood packages and public symbols")
+    api.add_argument("--workspace", type=Path, default=ROOT)
+    api.add_argument("--package")
+    api.add_argument("--symbol")
+    schema = subs.add_parser("schema", help="list or emit JSON Schemas")
+    schema.add_argument("--project", type=Path)
+    schema.add_argument("name", nargs="?")
     explore = subs.add_parser("explore", help="exercise a controlled browser host twice per case")
     explore.add_argument("--project", type=Path, required=True)
     choices = explore.add_mutually_exclusive_group(required=True)
@@ -188,6 +195,10 @@ def main():
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
+    if args.command in ("api", "schema"):
+        import discovery
+        print(json.dumps(discovery.api(args) if args.command == "api" else discovery.schema(args)))
+        return
     if args.command == "play":
         return scenarios.play(args, (*APPS, "dispatch"))
     if args.command == "summarize":
@@ -201,7 +212,7 @@ def main():
     if args.command == "new":
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
-        print(json.dumps(dict(templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
+        print(json.dumps(dict(discovery=["api", "schema"], templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               players=sorted(path.stem for path in
                                              Path(__file__).with_name("players").glob("*.json")),

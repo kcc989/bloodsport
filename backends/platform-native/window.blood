@@ -7,6 +7,7 @@ pub extern service Host {
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
+    fn suspended(id: u32) -> u32 = "bs_window_suspended"
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
     fn now_ns() -> u64 = "bs_window_now_ns"
@@ -42,6 +43,11 @@ pub fn devices(handle: Handle) -> platform.Capabilities needs { Host } {
     platform.Capabilities { window: true, keyboard: true, pointer: true, capture: true,
         display: display, fullscreen: display, cursor: (bits & 8u32) != 0u32,
         gamepad: (bits & 1u32) != 0u32, touch: (bits & 2u32) != 0u32 }
+}
+
+/// Unavailable for presentation after suspend, hide, minimize or close.
+pub fn suspended(handle: Handle) -> bool needs { Host } {
+    Host.suspended(handle.id) != 0u32
 }
 
 pub fn capture(handle: Handle, enabled: bool) -> bool needs { Host } {

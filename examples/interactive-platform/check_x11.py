@@ -20,7 +20,16 @@ assert d
 
 
 def find_window(title):
-    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    for attempt in range(4):
+        try:
+            listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True,
+                                              stderr=subprocess.PIPE)
+            break
+        except subprocess.CalledProcessError as error:
+            # A temporary SDL window can disappear during xwininfo's traversal.
+            if attempt == 3 or not any(msg in error.stderr for msg in ("Bad Window", "Bad Drawable")):
+                raise
+            time.sleep(.02)
     match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + r'".*? (\d+)x(\d+)\+(\d+)\+(\d+)', listing)
     if match:
         return tuple(int(v, 0) for v in match.groups())
@@ -102,6 +111,7 @@ def verify_single():
     x.XSync(d, 0)
     observe(win, .824, .84)
     time.sleep(.15)
+    key(ord("r"))
     key(0x20)
     observe(win, .08, .55)
     x.XSetInputFocus(d, 1, 2, 0)
@@ -144,6 +154,8 @@ try:
         verify_single()
     out = proc.communicate(timeout=10)[0]
     print(out)
+    if not pair:
+        assert re.search(r"Launch \| rebuilt renderer at tick [1-9]", out)
     assert proc.returncode == 0 and out.endswith("Stopped\n")
     assert not find_window("Right | Space to jump | 400x300" if pair else "Launch | Space to jump | 512x320")
 finally:

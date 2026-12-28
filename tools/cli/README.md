@@ -1,4 +1,60 @@
-# Headless example runner
+# Bloodsport developer CLI
+
+See the [agent workflow](skills/bloodsport/SKILL.md) for a tested sequence
+from API discovery to replay, and the [SDK guide](../../docs/SDK.md) for
+the source kit and its host requirements. The CLI lives in the checkout
+and can target a separate workspace.
+
+## Discover packages and contracts
+
+```sh
+cli=tools/cli/bloodsport
+$cli api
+$cli api --package input --symbol input.decode
+$cli api --package physics
+$cli new ../queue --template observable
+$cli api --workspace ../queue
+$cli api --workspace ../queue --package bs_replay --symbol bs_replay.restore
+$cli describe --project ../queue
+$cli schema --project ../queue
+$cli schema observation --project ../queue
+$cli schema inputs --project ../queue
+```
+
+`api` uses Blood 0.0.25 in the selected trusted workspace. It locates
+source modules using `blood map`, reads candidate package names from the
+nearest package manifests, and checks names and paths via `blood pkg info`.
+Inspect `deps`, `caps`, `source.path` and `allow_ffi` before adding a
+dependency. The manifest gives platform-specific linker requirements.
+Use `--package` for public signatures, source files and available doc comments.
+Use the full symbol spelling reported by Blood with `--symbol`.
+The inventory covers modules seen by the compiler. Empty packages or
+external native libraries can be absent. A successful query does not
+prove a target links. Run the target's build and exercise its entry point.
+
+`describe --project` prints the local registration. `schema` lists available
+JSON Schema documents. Pass a name to emit one Draft 2020-12 document on
+stdout. The command uses only Python's standard library.
+
+| Name | Value being described |
+| --- | --- |
+| `request` | V2 stdin request with JSON-encoded command strings |
+| `trace` | Entire recorded v2 replay including decoded stream values |
+| `browser-inputs` | Generic array of explorer commands |
+| `inputs` | App command array from the project's single-command `input_schema` or browser explorer registration |
+| `observation` | One decoded row from a registered trace schema |
+| `content` | Reload payload with the registered snapshot ID, field names, types and any numeric bounds |
+
+The last three depend on the project. Keep `input_schema` self-contained
+and update it when changing the Blood decoder. Treat schema files as
+structural checks. The application and runner still enforce constraints
+such as a queue's total capacity, tick order, hash equality and per-tick
+stream counts. JSON hash halves are unsigned 64-bit integers. Use a parser
+that preserves them exactly. Run `python3 tools/cli/test_discovery.py`
+with Python's optional `jsonschema` package for schema checks and discovery
+against a separately extracted local SDK kit.
+
+## Headless example runner
 
 From the repository root with Python 3.10+, Blood 0.0.25 and Clang 16+ on PATH
 (or set BLOOD_CC), run:

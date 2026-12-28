@@ -34,7 +34,7 @@ separately built implementations from the checkout.
 | [platform](../packages/platform) | `pacer`, `pace`, `support` | Supply monotonic nanoseconds and capabilities. No window required. |
 | [input](../packages/input) | `sample`, `reset_edges`, `begin_recording` | Supply events and recording storage. |
 | [gfx](../packages/gfx) | `submit`, `indexed`, `visible` | Supply draw buffers. Actual presentation requires a renderer. |
-| [assets](../packages/assets) | `load_glb`, `load_skin`, `load_skins` | Register `backends/bloodshot-core` as `bloodshot`. Supply GLB bytes. |
+| [assets](../packages/assets) | `load_glb`, `load_scene`, `load_skins` | Register `backends/bloodshot-core` as `bloodshot`. Supply GLB bytes. |
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
 | [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `packages/nav/build.sh` for native use. |

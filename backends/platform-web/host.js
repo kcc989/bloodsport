@@ -15,7 +15,11 @@ export function capabilities(canvas) {
     cursor: !!canvas.style,
     fullscreen: !!document.fullscreenEnabled && !!canvas.requestFullscreen && !!document.exitFullscreen,
     capture: !!canvas.requestPointerLock && !!document.exitPointerLock,
-    gamepad: !!navigator.getGamepads,
+    gamepad: typeof navigator.getGamepads === "function",
+    pointer: typeof window.PointerEvent === "function",
+    pointerCapture: typeof canvas.setPointerCapture === "function" &&
+      typeof canvas.releasePointerCapture === "function",
+    observeResize: typeof window.ResizeObserver === "function",
     touch: !!window.PointerEvent && navigator.maxTouchPoints > 0,
   };
 }
@@ -74,7 +78,22 @@ export function attach(canvas, emit, config = null) {
   };
   const options = { signal: lifetime.signal };
   const pads = new Map();
-  const contacts = new Set();
+  const contacts = new Set(), pointers = new Set();
+  const grab = id => {
+    if (!capabilities(canvas).pointerCapture) return;
+    try { canvas.setPointerCapture(id); pointers.add(id); }
+    catch (error) { if (error.name !== "NotFoundError") throw error; }
+  };
+  const releasePointers = () => {
+    for (const id of pointers) {
+      try { canvas.releasePointerCapture(id); }
+      catch (error) { if (error.name !== "NotFoundError") throw error; }
+    }
+    pointers.clear();
+    contacts.clear();
+  };
+  let parked = false, frozen = false, requesting = false;
+  const suspended = () => options.signal.aborted || parked || frozen || document.hidden;
   let sequence = 0, last = 0n, focused = false, locked = false;
   const send = (kind, a = 0, b = 0, device = 0) => {
     if (options.signal.aborted) return;
@@ -86,12 +105,12 @@ export function attach(canvas, emit, config = null) {
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   };
   const focus = () => {
-    const next = document.activeElement === canvas && document.hasFocus() && !document.hidden;
+    const next = document.activeElement === canvas && document.hasFocus() && !suspended();
     if (next === focused) return;
     focused = next;
     if (!focused) {
       unlock();
-      contacts.clear();
+      releasePointers();
       samplePads(pads, [], send);
     }
     send(focused ? Kind.Focus : Kind.Blur);
@@ -100,17 +119,31 @@ export function attach(canvas, emit, config = null) {
     target.addEventListener("focus", focus, options);
     target.addEventListener("blur", focus, options);
   }
-  document.addEventListener("visibilitychange", focus, options);
+  const visibility = () => {
+    focus();
+    if (!suspended()) measure();
+  };
+  document.addEventListener("visibilitychange", visibility, options);
+  window.addEventListener("pagehide", () => { parked = true; visibility(); }, options);
+  window.addEventListener("pageshow", () => { parked = false; visibility(); }, options);
+  document.addEventListener("freeze", () => { frozen = true; visibility(); }, options);
+  document.addEventListener("resume", () => { frozen = false; visibility(); }, options);
   // Identical models can reconnect at the same index between frame samples.
   window.addEventListener("gamepaddisconnected", event => {
     if (pads.delete(event.gamepad.index)) send(Kind.PadRemoved, 0, 0, event.gamepad.index);
   }, options);
   document.addEventListener("pointerlockchange", () => {
-    locked = document.pointerLockElement === canvas;
+    const next = document.pointerLockElement === canvas;
+    if (locked === next) return;
+    locked = next;
+    requesting = false;
     if (locked && !focused) unlock();
     send(Kind.Capture, Number(locked));
   }, options);
-  document.addEventListener("pointerlockerror", () => send(Kind.Capture, -1), options);
+  document.addEventListener("pointerlockerror", () => {
+    if (requesting) send(Kind.Capture, -1);
+    requesting = false;
+  }, options);
   for (const [type, kind] of [["keydown", Kind.Down], ["keyup", Kind.Up]]) {
     canvas.addEventListener(type, event => {
       const code = keys.get(event.code);
@@ -119,6 +152,11 @@ export function attach(canvas, emit, config = null) {
       send(kind, code);
     }, options);
   }
+  canvas.addEventListener("lostpointercapture", event => {
+    pointers.delete(event.pointerId);
+    if (contacts.delete(event.pointerId) && focused)
+      send(Kind.TouchUp, Math.floor(event.offsetX), Math.floor(event.offsetY), event.pointerId);
+  }, options);
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
     canvas.addEventListener(type, event => {
       if (type === "pointerdown") canvas.focus();
@@ -128,7 +166,7 @@ export function attach(canvas, emit, config = null) {
         const id = event.pointerId;
         if (type === "pointerdown") {
           contacts.add(id);
-          canvas.setPointerCapture(id);
+          grab(id);
           send(Kind.TouchDown, x, y, id);
         } else if (contacts.has(id)) {
           if (type === "pointermove") send(Kind.TouchMove, x, y, id);
@@ -141,12 +179,13 @@ export function attach(canvas, emit, config = null) {
         if (locked) send(Kind.Relative, event.movementX, event.movementY);
         else send(Kind.Motion, x, y);
       } else if (type === "pointerdown" || type === "pointerup") {
-        if (!locked && type === "pointerdown") canvas.setPointerCapture(event.pointerId);
+        if (!locked && type === "pointerdown") grab(event.pointerId);
         send(type === "pointerdown" ? Kind.MouseDown : Kind.MouseUp, event.button + 1);
       }
     }, options);
   }
   const measure = () => {
+    if (suspended()) return;
     const ratio = config?.high_dpi ? window.devicePixelRatio : 1;
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const pw = Math.round(width * ratio), ph = Math.round(height * ratio);
@@ -154,22 +193,23 @@ export function attach(canvas, emit, config = null) {
     if (canvas.height !== ph) canvas.height = ph;
     send(Kind.Resize, width, height);
   };
-  const resize = new ResizeObserver(measure);
-  resize.observe(canvas);
-  if (config?.high_dpi) window.addEventListener("resize", measure, options);
+  const resize = capabilities(canvas).observeResize ? new ResizeObserver(measure) : null;
+  resize?.observe(canvas);
+  if (!resize || config?.high_dpi) window.addEventListener("resize", measure, options);
+  if (!resize) queueMicrotask(measure);
   focus();
   function detach() {
     if (options.signal.aborted) return;
     if (cursorChanged) canvas.style.cursor = initialCursor;
     leaveFullscreen().catch(() => {});
     lifetime.abort();
-    resize.disconnect();
+    resize?.disconnect();
     if (config) {
       [canvas.style.width, canvas.style.height, canvas.width, canvas.height] = original;
     }
     unlock();
     pads.clear();
-    contacts.clear();
+    releasePointers();
   }
   // 1 applied, 0 unsupported, -1 failed. All changes require a live attachment.
   detach.fullscreen = async enabled => {
@@ -195,22 +235,28 @@ export function attach(canvas, emit, config = null) {
     cursorChanged = true;
     return 1;
   };
+  detach.suspended = suspended;
   detach.metrics = () => {
     if (options.signal.aborted || !capabilities(canvas).display) return null;
     return Int32Array.of(-1, 0, screen.width, screen.height, 0, canvas.clientWidth,
-      canvas.clientHeight, canvas.width, canvas.height, Number(focused),
+      canvas.clientHeight, suspended() ? 0 : canvas.width, suspended() ? 0 : canvas.height, Number(focused),
       Number(document.fullscreenElement === canvas),
       Number(locked || getComputedStyle(canvas).cursor === "none"));
   };
   detach.capture = async () => {
     if (!focused || options.signal.aborted || !capabilities(canvas).capture) return false;
     try {
+      requesting = true;
       await canvas.requestPointerLock();
       if (options.signal.aborted || !focused) { unlock(); return false; }
       return true;
-    } catch { return false; }
+    } catch {
+      if (requesting) send(Kind.Capture, -1);
+      requesting = false;
+      return false;
+    }
   };
-  detach.release = unlock;
+  detach.release = () => { if (!options.signal.aborted) unlock(); };
   detach.pollPads = () => {
     if (!focused || options.signal.aborted || !navigator.getGamepads) return false;
     try { samplePads(pads, navigator.getGamepads(), send); }

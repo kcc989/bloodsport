@@ -58,6 +58,11 @@ Playwright and Pillow are external development tools. See the
 [verified versions](VALIDATION.md). The kit excludes compiled code and npm
 and Cargo artifacts.
 
+The separate [asset inspection example](../examples/assets/README.md)
+fetches the Khronos BoxTextured (Cesium, CC BY 4.0, logo trademark terms)
+and BoxVertexColors (Marco Hutter, CC0) samples by digest. The samples
+stay outside the Git tree and source kit.
+
 ## Source and adapter inventory
 
 | Consumer or area | Upstream use and license | Source record and evidence |

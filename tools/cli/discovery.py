@@ -1,0 +1,125 @@
+"""Query the selected Blood workspace and describe local wire contracts."""
+import json
+import re
+import subprocess
+
+import adapters
+import projects
+
+
+def query(root, *args):
+    return json.loads(subprocess.check_output(["blood", "--json", *args], cwd=root, text=True))
+
+
+def packages(root):
+    tree = query(root, "map", "--limit", "10000")
+    if tree["skipped"]:
+        raise ValueError("workspace inventory truncated by Blood")
+    found = {}
+    for module in tree["modules"]:
+        directory = (root / module["name"]).resolve()
+        directory.relative_to(root)
+        while not (directory / "package.blood").is_file() and directory != root:
+            directory = directory.parent
+        manifest = directory / "package.blood"
+        if directory in found:
+            continue
+        # Blood 0.0.25 has no pkg list. Only use the manifest as a candidate
+        # name source, and verify workspace membership and path with pkg info.
+        candidate = re.search(r'\bname\s*:\s*"([\w.-]+)"', manifest.read_text())
+        if not candidate:
+            raise ValueError(f"cannot identify {manifest}")
+        info = query(root, "pkg", "info", candidate[1])
+        if (info["source"]["kind"] != "workspace"
+                or (root / info["source"]["path"]).resolve() != directory):
+            raise ValueError(f"package path mismatch in {manifest}")
+        found[directory] = info
+    return sorted(found.values(), key=lambda item: item["name"])
+
+
+def api(args):
+    root = args.workspace.resolve(strict=True)
+    if not (root / "workspace.blood").is_file():
+        raise ValueError("expected a Blood workspace root")
+    if not args.package:
+        if args.symbol:
+            raise ValueError("use --symbol with --package")
+        return dict(packages=packages(root))
+    if not re.fullmatch(r"[\w][\w.-]*", args.package):
+        raise ValueError("invalid package name")
+    info = query(root, "pkg", "info", args.package)
+    if info["source"]["kind"] != "workspace":
+        raise ValueError("expected a local workspace package")
+    path = info["source"]["path"]
+    (root / path).resolve().relative_to(root)
+    result = query(root, "map", "./" + path, "--sig", "--docs", "--limit", "10000")
+    if result["skipped"]:
+        raise ValueError("signature inventory truncated by Blood")
+    symbols = [s for s in result["sigs"] if s["visibility"] == "pub"
+               and (not args.symbol or s["name"] == args.symbol)]
+    if args.symbol and not symbols:
+        raise ValueError(f"no public symbol {args.symbol} in {args.package}")
+    return dict(package=info, symbols=symbols)
+
+
+def obj(**props):
+    return dict(type="object", properties=props, required=list(props))
+
+
+def number(lo, hi):
+    return dict(type="integer", minimum=lo, maximum=hi)
+
+
+def array(item, maximum, minimum=0):
+    return dict(type="array", items=item, minItems=minimum, maxItems=maximum)
+
+
+STRING = dict(type="string", minLength=1)
+U64 = number(0, 2**64-1)
+HASH = dict(obj(lo=U64, hi=U64), additionalProperties=False)
+SNAPSHOT = obj(schema=STRING, payload=dict(STRING, contentMediaType="application/json"))
+REQUEST = obj(start=number(0, 99999), previous=HASH, snapshot=dict(anyOf=[SNAPSHOT, dict(type="null")]),
+              commands=array(dict(STRING, contentMediaType="application/json"), 100000, 1))
+ROW = obj(tick=number(0, 99999), stream=STRING, kind=dict(enum=["counter", "span", "event"]),
+          value={})
+TICK = obj(tick=number(0, 99999), input_hash=HASH, state_hash=HASH, snapshot=SNAPSHOT,
+           streams=dict(type="array", items=ROW))
+TRACE = obj(format=dict(const=adapters.FORMAT), example=STRING, initial=HASH,
+            inputs=array({}, 100000, 1), ticks=array(TICK, 100000, 1))
+COMMAND = dict(obj(steps=number(1, 8)), additionalProperties=False)
+COMMAND["properties"].update(key=dict(const="Space"), click=dict(type="boolean"),
+                             move=dict(type="array", prefixItems=[number(0, 639), number(0, 399)],
+                                       minItems=2, maxItems=2), content={}, input={})
+SCHEMAS = {"request": REQUEST, "trace": TRACE, "browser-inputs": array(COMMAND, 128, 1)}
+
+
+def schema(args):
+    schemas = dict(SCHEMAS)
+    if args.project:
+        config = projects.registration(args.project)
+        if "reload" in config:
+            rule = config["reload"]
+            props = {key: dict(type=kind) for key, kind in rule["fields"].items()}
+            for key, (lo, hi) in rule.get("bounds", {}).items():
+                props[key].update(minimum=lo, maximum=hi)
+            schemas["content"] = obj(schema=dict(const=rule["schema"]),
+                                     snapshot=dict(const=rule["snapshot"]),
+                                     fields=dict(obj(**props), additionalProperties=False))
+        if "input_schema" in config:
+            schemas["inputs"] = array(config["input_schema"], 100000, 1)
+        if "explorer" in config:
+            command = dict(COMMAND, properties=dict(COMMAND["properties"]))
+            if "content" in schemas:
+                command["properties"]["content"] = schemas["content"]
+            schemas["inputs"] = array(command, 128, 1)
+        if "trace_schema" in config:
+            contract = config["trace_schema"]
+            streams = [obj(stream=dict(const=key), kind=dict(const=rule["kind"]),
+                           value=dict(type=rule["type"]), tick=number(0, 99999))
+                       for key, rule in contract["streams"].items()]
+            schemas["observation"] = dict(oneOf=streams)
+    if not args.name:
+        return dict(schemas=sorted(schemas))
+    if args.name not in schemas:
+        raise ValueError("schema unavailable for this registration")
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schemas[args.name]}

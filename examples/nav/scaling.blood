@@ -1,0 +1,111 @@
+namespace nav_demo
+
+// The caller partitions five discs per lane. Independent lanes have a 12-unit
+// pitch and never share a local neighborhood. No global all-pairs pass.
+priv fn center(lane: u64) -> bloodsport.nav.Point {
+    bloodsport.nav.Point { x: 8.0 + (lane%8).to_f32()*16.0, z: 6.0 + (lane/8).to_f32()*12.0 }
+}
+
+priv fn scaling(count: u64) needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let start = std.perf.now_ns()
+    let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,60.0, 128.0,0.0,60.0, 128.0,0.0,0.0]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(base) = bloodsport.nav.bake(bloodsport.nav.Bake { tile: 64 }, xyz, [0,1,2,0,2,3], links) else {
+        assert false
+        return
+    }
+    let boxes: Vec<bloodsport.nav.Blocker> = []
+    let walls: Vec<bloodsport.nav.Segment> = []
+    for lane in 0..count/5 {
+        let c = center(lane)
+        boxes.push(bloodsport.nav.Blocker {
+            low: bloodsport.nav.Position { x: c.x-1.0, y: -1.0, z: c.z-1.0 }
+            high: bloodsport.nav.Position { x: c.x+1.0, y: 1.0, z: c.z+1.0 }
+        })
+        let a = bloodsport.nav.Point { x: c.x-1.0, z: c.z-1.0 }
+        let b = bloodsport.nav.Point { x: c.x+1.0, z: c.z-1.0 }
+        let d = bloodsport.nav.Point { x: c.x-1.0, z: c.z+1.0 }
+        let e = bloodsport.nav.Point { x: c.x+1.0, z: c.z+1.0 }
+        walls.push(bloodsport.nav.Segment { a, b })
+        walls.push(bloodsport.nav.Segment { a: b, b: e })
+        walls.push(bloodsport.nav.Segment { a: e, b: d })
+        walls.push(bloodsport.nav.Segment { a: d, b: a })
+    }
+    let .Some(mesh) = base.obstacles(boxes) else { assert false; return }
+    let zero = bloodsport.nav.Point { x: 0.0, z: 0.0 }
+    let actors = Vec.filled(count, bloodsport.nav.Motion { position: zero, velocity: zero, desired: zero, radius: 0.15 })
+    let paths = Vec.filled(count*16, bloodsport.nav.Position { x: 0.0, y: 0.0, z: 0.0 })
+    let next = Vec.filled(count, 1u64)
+    let end = Vec.filled(count, 0u64)
+    let speed = bloodsport.nav.Avoidance { speed: 1.0, horizon: 1.0 }
+    let suggested = Vec.filled(count, zero)
+    let neighbors = Vec.filled(4, actors[0])
+    for i in 0..count {
+        let c = center(i/5)
+        let x = c.x - 6.5 + (i%5).to_f32()
+        let z = c.z + 0.5
+        actors[i].position = bloodsport.nav.Point { x, z }
+        let a = bloodsport.nav.Position { x, y: 0.0, z }
+        let b = bloodsport.nav.Position { x: x+9.0, y: 0.0, z }
+        let .Found(n) = mesh.route(bloodsport.nav.Filter { radius: 0.25 }, a, b, mut paths[i*16..i*16+16]) else {
+            assert false
+            return
+        }
+        assert n >= 3
+        end[i] = n
+    }
+    assert mesh.close()
+    let setup = std.perf.now_ns() - start
+    let samples: u64 = 0
+    let begin = std.perf.now_ns()
+    for _ in 0..260 {
+        for i in 0..count {
+            let p = actors[i].position
+            actors[i].desired = zero
+            while next[i] < end[i] {
+                let point = paths[i*16+next[i]]
+                let dx = point.x - p.x
+                let dz = point.z - p.z
+                let distance = std.f32.sqrt(dx*dx + dz*dz)
+                if distance < 0.08 { next[i] += 1; continue }
+                actors[i].desired = bloodsport.nav.Point { x: dx/distance, z: dz/distance }
+                break
+            }
+        }
+        for i in 0..count {
+            if next[i] == end[i] { suggested[i] = zero; continue }
+            let lane = i/5
+            let k: u64 = 0
+            for j in lane*5..lane*5+5 {
+                if i != j { neighbors[k] = actors[j]; k += 1 }
+            }
+            let .Some(v) = bloodsport.nav.avoid(actors[i], neighbors, walls[lane*4..lane*4+4], speed) else {
+                assert false
+                return
+            }
+            samples += 1
+            suggested[i] = v
+        }
+        // The demo integrates suggestions. Detect penetration rather than
+        // silently correcting it or relying on a physics engine.
+        for i in 0..count {
+            actors[i].velocity = suggested[i]
+            actors[i].position.x += suggested[i].x*0.05
+            actors[i].position.z += suggested[i].z*0.05
+            let p = actors[i].position
+            let c = center(i/5)
+            assert (p.x-c.x).abs() <= 7.5 && (p.z-c.z).abs() <= 5.5
+            let dx = std.num.max(0.0, (p.x-c.x).abs()-1.0)
+            let dz = std.num.max(0.0, (p.z-c.z).abs()-1.0)
+            assert dx*dx + dz*dz >= 0.0225
+            for j in (i/5)*5..i {
+                let x = p.x - actors[j].position.x
+                let z = p.z - actors[j].position.z
+                assert x*x + z*z >= 0.09
+            }
+        }
+    }
+    let mean = (std.perf.now_ns() - begin)/260
+    for i in 0..count { assert next[i] == end[i] }
+    std.sys.Stdio.write_out("${count} discs, ${samples} suggestions, setup and routes ${setup} ns, mean 50 ms step ${mean} ns\n")?
+}

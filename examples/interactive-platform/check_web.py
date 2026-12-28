@@ -30,6 +30,14 @@ def verify(page):
     output = page.locator("output")
     page.wait_for_function("() => +document.querySelector('output').dataset.tick > 60")
     size = triangle(page, .78, .88)
+    for _ in range(2):
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))")
+        page.get_by_text("Paused", exact=True).wait_for()
+        tick = int(output.get_attribute("data-tick"))
+        page.keyboard.press("Space")
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+        page.wait_for_function("n => +document.querySelector('output').dataset.tick > n", arg=tick)
+        triangle(page, .78, .88)
     page.keyboard.press("Space")
     triangle(page, .08, .44)
     page.locator("h1").click()
@@ -70,6 +78,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             try:
                 verify(page)
+                # Obtain the actual software device without adding a public test API.
+                page.add_init_script("""const request = GPUAdapter.prototype.requestDevice;
+                    GPUAdapter.prototype.requestDevice = async function(...args) {
+                        return window.testGPU = await request.apply(this, args);
+                    };""")
+                page.reload()
+                page.wait_for_function("() => +document.querySelector('output').dataset.tick > 10")
+                page.evaluate("testGPU.destroy()")
+                page.get_by_text("GPU device lost (destroyed). Reload to restart.", exact=True).wait_for()
+                assert page.get_by_role("button").is_disabled()
+                assert len(errors) == 1 and "GPU device lost (destroyed)" in errors[0], errors
+                errors.clear()
+                page.reload()
+                page.wait_for_function("() => +document.querySelector('output').dataset.tick > 10")
+                page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide'))")
+                page.get_by_text("Stopped", exact=True).wait_for()
             finally:
                 print(page.locator("output").inner_text(), errors)
                 browser.close()

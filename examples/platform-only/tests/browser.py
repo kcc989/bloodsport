@@ -133,6 +133,51 @@ with sync_playwright() as playwright:
     count = page.evaluate("editLog.length")
     page.keyboard.type("x")
     assert page.evaluate("editLog.length") == count
+    # Re-run on the same canvas. No stale document listeners or pointer capture.
+    page.evaluate("""async () => {
+        const {attach, capabilities, Kind} = await import("./host.js");
+        const el = document.querySelector("canvas");
+        el.focus();
+        const observer = window.ResizeObserver;
+        window.ResizeObserver = undefined;
+        try {
+            for (let i = 0; i < 3; ++i) {
+                const log = [];
+                const host = attach(el, e => log.push(e));
+                await Promise.resolve();
+                if (capabilities(el).observeResize || host.suspended()) throw Error("Detection");
+                window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}));
+                document.dispatchEvent(new Event("freeze"));
+                if (!host.suspended() || host.metrics()[7] || await host.capture())
+                    throw Error("Suspension");
+                el.dispatchEvent(new KeyboardEvent("keydown", {code:"Space"}));
+                window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}));
+                if (!host.suspended()) throw Error("Nested suspension");
+                el.style.width = (220+i) + "px";
+                document.dispatchEvent(new Event("resume"));
+                if (host.suspended() || el.width !== 220+i) throw Error("Resume");
+                el.style.width = "240px";
+                window.dispatchEvent(new Event("resize"));
+                if (el.width !== 240) throw Error("Fallback resize");
+                const expected = [Kind.Focus,Kind.Resize,Kind.Blur,Kind.Focus,Kind.Resize,Kind.Resize];
+                if (log.map(e=>e.kind).join() !== expected.join() ||
+                    log.some((e,j) => e.sequence !== j || (j && e.t_ns < log[j-1].t_ns)))
+                    throw Error("Lifecycle order " + log.map(e=>e.kind));
+                host();
+                window.dispatchEvent(new Event("resize"));
+                if (!host.suspended() || log.length !== expected.length) throw Error("Late event");
+            }
+        } finally { window.ResizeObserver = observer; }
+        window.pointerHost = attach(el, () => {});
+        el.addEventListener("pointerdown", e => window.tracked = e.pointerId, {once:true});
+    }""")
+    box = page.locator("canvas").bounding_box()
+    page.mouse.move(box["x"] + 15, box["y"] + 12)
+    page.mouse.down()
+    assert page.evaluate("document.querySelector('canvas').hasPointerCapture(tracked)")
+    page.evaluate("pointerHost()")
+    assert not page.evaluate("document.querySelector('canvas').hasPointerCapture(tracked)")
+    page.mouse.up()
     other = browser.new_page(device_scale_factor=2)
     other.goto(page.url.rsplit("/", 1)[0] + "/host.js")
     other.evaluate("""async () => {
