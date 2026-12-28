@@ -36,6 +36,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, st
             bs_inspector.counter("signal.waits", tick, train.stops.to_i64()),
             bs_inspector.counter("clock.dropped", tick, dropped.to_i64()),
             bs_inspector.event("train.returning", tick, train.returning),
+            bs_inspector.event("controls.legal", tick, controls(train)),
             bs_inspector.event("display.pixels", tick, pixels(train.block, input.green)),
         ].to_vec()
         let row = Step { checkpoint, snapshot, streams }

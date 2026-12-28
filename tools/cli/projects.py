@@ -217,6 +217,9 @@ def prepare(args, tmp):
     folder = args.project.resolve(strict=True)
     config = registration(folder)
     name = config["name"]
+    if args.command == "seek" and (config["protocol"] != adapters.FORMAT
+                                   or "search" not in config or "trace_schema" not in config):
+        raise ValueError("expected registered actions and observations in a v2 project")
     if args.command == "describe":
         print(json.dumps(config))
         return
@@ -282,6 +285,9 @@ def prepare(args, tmp):
             raise ValueError("this program exposes no replay or inspection hooks")
         subprocess.run([binary], cwd=folder, check=True)
         return
+    if args.command == "seek":
+        import seek
+        return seek.run(args, config, binary)
     if args.command in ("session", "fuzz"):
         if name in ("custom-world", "platformer", "dispatch"):
             raise ValueError("project name collides with a built-in")

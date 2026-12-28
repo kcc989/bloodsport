@@ -222,3 +222,12 @@ the application policy, failed value and relevant prior state still explain
 the issue. Replay the reduced trace, then run `play` with the reduced case
 and the original scenario name. Report the observed reduction and any
 unchanged history. Avoid claiming a globally minimal cause.
+
+## Explore an application through named controls
+
+Inspect `bloodsport describe --project app` for `search`. Choose an objective
+from the application. Try `bloodsport seek --project app --objective signal
+--policy breadth --seed 3 --steps 5 --output sweep` for Rail. Read
+`sweep/report.json` and replay the selected folder with `--replay sweep/0`
+and a fresh output path. Report the actual search budget and result. Use
+[local commands](../../SEEK.md) for explicit input or a policy comparison.

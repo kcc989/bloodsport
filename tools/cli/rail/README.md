@@ -4,6 +4,9 @@ Build an independent Blood workspace and inspect a six-input trip. The app
 controls the signal, advances its own clock and paints each frame in Blood.
 This example runs offline on the CPU. Each image represents one input.
 It measures neither browser presentation nor display cadence.
+[Try the named controls](../SEEK.md) to reach a signal or compare routes.
+The v2 observation schema adds `controls.legal` after each input.
+
 
 From the SDK checkout, use the pinned Blood release and a Python environment
 with Pillow for PNG output. Bootstrap verifies the release archive against

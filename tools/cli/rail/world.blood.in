@@ -45,3 +45,20 @@ test "driver controls departure and catch-up" {
     let moved = advance(mut train, Input { elapsed_ms: 100, green: true })
     assert train.block == 6 && moved == 0
 }
+
+/// The project decides which controls to offer at each input boundary.
+pub fn controls(train: World) -> Vec<str> {
+    if train.returning { return ["cruise", "creep"].to_vec() }
+    if train.block < 5 { return ["creep", "approach"].to_vec() }
+    if train.block == 5 { return ["hold", "clear"].to_vec() }
+    ["cruise", "creep"].to_vec()
+}
+
+test "only the signal operator can clear departure" {
+    let train = start()
+    assert controls(train)[0] == "creep"
+    let first = advance(mut train, Input { elapsed_ms: 300, green: false })
+    let second = advance(mut train, Input { elapsed_ms: 300, green: false })
+    assert first == 0 && second == 0 && train.stops == 1
+    assert controls(train)[1] == "clear"
+}

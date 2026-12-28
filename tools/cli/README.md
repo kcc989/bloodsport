@@ -8,6 +8,9 @@ and can target a separate workspace.
 [Build Night Rail](rail/README.md) for an independent world, a variable
 input schedule, deterministic CPU pixel capture and replay from a checkpoint.
 
+[Explore legal actions](SEEK.md) with named objectives, seeded policies,
+interactive commands and public replay timelines.
+
 [Debug an inbound train](rail/DEBUG.md) with a failing scenario, filtered
 breakpoint, checkpoint replay and a verified application patch.
 
