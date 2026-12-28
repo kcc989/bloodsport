@@ -214,6 +214,14 @@ def benchmark(binary, config, commands, repeats, cwd, case=None):
 
 
 def prepare(args, tmp):
+    if args.command == "audit":
+        import audit
+        try:
+            raise SystemExit(audit.run(args, tmp))
+        except (ValueError, TypeError, KeyError, OSError, ImportError, RecursionError,
+                subprocess.SubprocessError) as err:
+            print(f"bloodsport audit: {err}", file=sys.stderr)
+            raise SystemExit(2)
     folder = args.project.resolve(strict=True)
     config = registration(folder)
     name = config["name"]

@@ -5,6 +5,9 @@ from API discovery to replay, and the [SDK guide](../../docs/SDK.md) for
 the source kit and its host requirements. The CLI lives in the checkout
 and can target a separate workspace.
 
+[Compare telemetry invariants](AUDIT.md) across seeds, reduce a failure and
+verify the repair on the same inputs.
+
 [Build Night Rail](rail/README.md) for an independent world, a variable
 input schedule, deterministic CPU pixel capture and replay from a checkpoint.
 
