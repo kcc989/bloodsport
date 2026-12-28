@@ -18,6 +18,8 @@ priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
     let k = pulse.key(config)
     let used = pulse.begin(mut log)
     let active = false
+    let paused = false
+    let owner = [0u64;2]
     let start = 0u64
     let last = 0u64
     let dirty = true
@@ -25,20 +27,28 @@ priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
     while true {
         while platform_native.poll(handle) is .Some(e) {
             if e.kind is .Close || (e.kind is .Down && e.a==41) { return used }
-            if e.kind is .Focus {
+            let tag = input.tag(e.kind).to_i32()
+            if e.kind is .Down && e.a==44 {
+                paused = !paused
+                tag = if paused { 4 } else { 5 }
+            } else if paused { continue }
+            if tag==5 {
                 active = true
                 start = e.t_ns
-            } else if e.kind is .Blur {
+            } else if tag==4 {
                 active = false
-            } else if !active || !(e.kind is .Down || e.kind is .Up) || e.a!=k { continue }
-            used = pulse.append(mut log,config,input.tag(e.kind).to_i32(),e.a,e.t_ns)
+            } else if !active { continue }
+            let edge = pulse.action(mut owner,k,tag,e.a,e.device)
+            if edge==0 { continue }
+            let code = if edge==1 || edge==2 { k } else { 0 }
+            used = pulse.append(mut log,config,edge,code,e.t_ns)
             if used==0 || used.to_u64()==log.len() { return used }
             dirty = true
         }
         let beat = if active { pulse.beat(config,start,platform_native.Host.now_ns()) } else { 0u64 }
         if dirty || beat!=last {
             if dirty && pulse.score(config,log[0..used.to_u64()],0,mut totals)!=1 { return 0 }
-            let title = if active { "Pulse · Live" } else { "Pulse · Paused" }
+            let title = if paused { "Pulse · Suspended" } else if active { "Pulse · Live" } else { "Pulse · Paused" }
             if !platform_native.set_title(handle,"$title · ${totals[0]}/${totals[1]} · Beat $beat") { return 0 }
             dirty = false
             last = beat

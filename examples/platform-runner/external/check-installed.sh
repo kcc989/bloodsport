@@ -11,6 +11,14 @@ python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
 "$base/stage.sh" "$app" --kit "$work/kit.tar.gz"
 printf J6 >"$app/pulse.cfg"
 CHROMIUM="${CHROMIUM:-/usr/bin/chromium}" "$app/run.sh" check
+(
+    cd "$app"
+    host=sdk/backends/platform-native
+    blood build pulse_bridge --emit staticlib --emit-header pulse.h -o libpulse.a
+    "${CC:-cc}" -Wall -Wextra -Werror -I. -I"$host" "$base/controls.c" "$host/window.c" \
+        libpulse.a -lSDL2 -lm -lpthread -ldl -o controls
+    SDL_VIDEODRIVER=dummy ./controls
+)
 printf J6 | cmp - "$app/pulse.cfg"
 cmp "$app/sdk/backends/platform-web/host.js" "$app/public/host.js"
 python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$app/sdk" \
