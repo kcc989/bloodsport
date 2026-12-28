@@ -15,8 +15,8 @@ NumPy and Pillow, and shasum on PATH. Point WGPU_HOME at the matching
 containing include and lib. The script runs without SDL or a browser.
 
 From a committed checkout, create an isolated application directory.
-Skip the archive and install steps if you already have a matching kit
-with the lit hosts, animation, assets and gfx.
+If you already have the lit hosts, animation, assets and gfx installed,
+set RIG_SDK to that absolute directory and omit both sdk.py commands.
 
 ```bash
 set -e
@@ -39,12 +39,27 @@ and checks its SHA-256. For offline use put that exact Knight.glb in the
 application's target directory first. Keep the temporary directory to
 retain the results. The build checks installed file hashes before compiling.
 
-Find `crowd.log` and `crowd.json` in `target/rig-view` on Linux or
-`target/rig-view-metal` on macOS. Check the exit status, adapter name
-and type. The report rejects CPU, unknown and recognized software adapters
-in hardware mode. Verify the device independently before publishing results.
-Pass `--allow-software` to allow a software run. To test without timestamp
-queries, rerun with `RIG_NO_TIMESTAMPS=1` after saving the previous output.
+Check the exit status first. Successful runs publish `crowd.log` and
+`crowd.json` in `target/rig-view` on Linux or `target/rig-view-metal` on
+macOS. Save those files before a new successful run replaces them.
+
+**Hardware mode checks the adapter after capture.** It uses the default
+wgpu adapter and rejects CPU, unknown and recognized software devices.
+Verify the adapter name and type independently. An integrated or discrete
+device may still lack timestamp queries. The report then includes only
+host measurements and marks pass times unavailable.
+
+A rejected run leaves earlier results unchanged. Use the printed
+`crowd-run.*` log path to inspect a software fallback without repeating
+the render. For example, from the application directory run the following
+with the exact path from the failure message.
+
+```bash
+python3 examples/rig-view/crowd_report.py target/rig-view/crowd-run.EXAMPLE --allow-software
+```
+
+To allow a software run from the outset use `crowd.sh --allow-software`.
+Set `RIG_NO_TIMESTAMPS=1` to test the host-only path on a capable device.
 
 ## Reading a report
 
