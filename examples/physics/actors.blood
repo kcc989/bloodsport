@@ -28,3 +28,39 @@ priv fn actors_frame(w: physics.World, mut positions: [physics.Vector], frame: u
         positions[i] = next
     }
 }
+
+// Preserve the exact 128-controller profile fixture with additional sustained downward input.
+// Each trace contains 70 frames in actor order, three world coordinates per sample.
+priv fn record_slide(w: physics.World, mut out: [f32]) needs { physics.Solver } fails { std.NotFound } {
+    let positions = make_actors(w)?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,snap: 0.2,step_height: 0.3 }
+    for frame in 0u64..70u64 {
+        assert w.step(1.0/60.0,1)
+        for i in 0u64..positions.len() {
+            let p = positions[i]
+            let m = w.move_capsule(shape.clone(),p.clone(),physics.Vector { x: 0.03,y: -0.04 },1.0/60.0).get()?
+            let d = m.displacement
+            let next = physics.Vector { x: p.x+d.x,y: p.y+d.y,z: p.z+d.z }
+            let g = w.ground(shape.clone(),next.clone(),0.1).get()?
+            assert m.grounded && g.walkable && g.hit.normal.y > 0.99
+            let k = (128*frame+i)*3
+            out[k] = next.x
+            out[k+1] = next.y
+            out[k+2] = next.z
+            positions[i] = next
+        }
+    }
+}
+
+@export("slide_trace")
+pub fn slide_trace(mut out: [f32]) -> u32 {
+    if out.len() != 26880 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
+            let ok = try { record_slide(w,mut out)?; true } catch { std.NotFound {} => false }
+            if !w.close() || !ok { return 0 }
+            8960u32
+        } catch { std.NotFound {} => 0u32 }
+    }
+}

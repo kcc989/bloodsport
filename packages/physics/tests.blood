@@ -1172,3 +1172,39 @@ test "BPSC 3 contacts resolve child keys and reject invalid or ambiguous pair re
         assert (match g.encode() { .None => true, .Some(_) => false })
     }
 }
+
+test "downward input preserves tangent on yawed boxes and respects a wall and a ledge" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let deck = w.add(Description { motion: .Fixed,shape: .Box { half: Vector { x: 12.0,y: 0.2,z: 1.0 } } }).get()?
+        assert w.set_state(deck,BodyState { position: Vector { y: -0.2 },rotation: Rotation { x: 0.0,y: 1.0,z: 0.0,w: 1.0 },linear: Vector {},angular: Vector {} })
+        let shape = Capsule { radius: 0.25,half_segment: 0.75 }
+        let p = Vector { y: 1.01 }
+        for _ in 0u64..70u64 {
+            let m = w.move_capsule(shape.clone(),p.clone(),Vector { z: 0.03,y: -0.04 },1.0/60.0).get()?
+            assert m.grounded && m.contacts.len() > 0 && m.contacts[0].body == deck
+            p.z = p.z+m.displacement.z
+            p.x = p.x+m.displacement.x
+            p.y = p.y+m.displacement.y
+        }
+        assert std.f32.abs(p.z-2.1) < 0.00005 && std.f32.abs(p.x) < 0.00005 && std.f32.abs(p.y-1.01) < 0.00005
+        let wall = w.add(Description { motion: .Fixed,position: Vector { z: 3.0,y: 1.0 },shape: .Box { half: Vector { x: 1.0,y: 1.0,z: 0.1 } } }).get()?
+        let stopped = w.move_capsule(shape.clone(),p,Vector { z: 1.5,y: -0.04 },0.1).get()?
+        assert stopped.displacement.z > 0.45 && stopped.displacement.z < 0.56 && w.remove(wall)
+        let drop = w.move_capsule(shape,Vector { x: 1.5,y: 1.01 },Vector { y: -0.3 },0.1).get()?
+        assert !drop.grounded && drop.displacement.y < -0.29 && w.close()
+    }
+}
+
+test "downhill motion follows a shallow rotated box" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let deck = w.add(Description { motion: .Fixed,shape: .Box { half: Vector { x: 8.0,y: 0.2,z: 2.0 } } }).get()?
+        assert w.set_state(deck,BodyState { position: Vector {},rotation: Rotation { x: 0.0,y: 0.0,z: 0.08715574,w: 0.9961947 },linear: Vector {},angular: Vector {} })
+        let shape = Capsule { radius: 0.25,half_segment: 0.75,snap: 0.3 }
+        let p = Vector { y: 1.2171 }
+        let m = w.move_capsule(shape.clone(),p,Vector { x: -0.6,y: -0.15 },0.1).get()?
+        assert m.grounded && m.displacement.x < -0.55 && m.displacement.y < -0.09
+        assert w.close()
+    }
+}

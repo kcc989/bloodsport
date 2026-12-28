@@ -670,11 +670,23 @@ The last frame checks travel. There are no ray queries in this workload.
 p95). Each frame steps the world and advances each center horizontally
 by 3 cm, samples support and checks travel. Eight static strips share
 one stored box. There is no actor-to-actor collision, rendering or path
-planning. Repeatedly requesting 4 cm of additional downward travel per
-tick on these 24 × 0.4 × 2 m strips produced up to 9 cm horizontal drift
-in the first 44 frames in a separate Linux diagnostic. Avoid forcing a
-large downward displacement on already supported capsules when precise
-travel matters. Recheck clearance and normals on the actual geometry.
+planning.
+
+**Supported slide regression.** The separate slide_trace replay adds
+4 cm downward displacement to every 3 cm forward request on the same
+24 × 0.4 × 2 m boxes. The original native trace drifted horizontally by
+0.097971 m in 70 ticks. The corrected implementation projects the request
+onto a level face only for a single solid box spanning the entire footprint
+and a nonpenetrating start within controller offset. The up axis must
+match a box axis to within 1e-6 per transverse component. Contact reports
+the supporting body and up normal. Push, kinematic platforms, competing
+colliders, slopes and edge crossings retain Rapier's full controller.
+These other configurations do not inherit this error bound.
+
+The lab replay checks all 8,960 XYZ positions against analytic travel
+within 0.00005 m per coordinate, and compares native and Chromium traces
+within 0.00001 m. Run verify.sh --web followed by browser_test.py to
+repeat both checks. Separate tests cover yaw, downhill travel and walls.
 
 [Stress checks](../../examples/physics/stress.blood) run through the same
 external Blood consumer on native and WASM. They launch 32 CCD spheres

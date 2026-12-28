@@ -106,6 +106,23 @@ pub extern "C" fn bsp_capsule_interaction(
                 Group::from_bits_retain(mask),
             ));
         s.motion.contacts.clear();
+        // Avoid accumulating GJK normal error while sliding on an isolated flat face.
+        if mass == 0. {
+            if let Some((body, delta)) = supported_slide(
+                s,
+                &filter,
+                *up,
+                vector![x, y, z],
+                vector![dx, dy, dz],
+                radius,
+                half,
+                offset,
+            ) {
+                s.motion.contacts.push((body, *up));
+                s.motion.delta = delta;
+                return Some(3);
+            }
+        }
         let mut collisions = Vec::new();
         let movement = controller.move_shape(
             seconds,
@@ -276,4 +293,71 @@ pub extern "C" fn bsp_point_delta(
         s.motion.delta = to.transform_point(&from.inverse_transform_point(&p)) - p;
         Some(1)
     })
+}
+
+// Restrict the plane solution to a single solid cuboid covering the whole
+// swept footprint. Rapier handles every ambiguous case, including ledges,
+// slopes, push, kinematic friction and any other possible collision.
+fn supported_slide(
+    s: &super::World,
+    filter: &QueryFilter,
+    up: Vector<Real>,
+    start: Vector<Real>,
+    requested: Vector<Real>,
+    radius: Real,
+    half: Real,
+    offset: Real,
+) -> Option<(u32, Vector<Real>)> {
+    let down = -up.dot(&requested);
+    if down <= 0.0 {
+        return None;
+    }
+    let tangent = requested + up * down;
+    let end = start + tangent;
+    let pad = up.abs() * half + Vector::repeat(radius + offset + 1e-5);
+    let bounds = Aabb::new(
+        Point::from(start.inf(&end) - pad),
+        Point::from(start.sup(&end) + pad),
+    );
+    let mut candidate = None;
+    let mut multiple = false;
+    s.query
+        .colliders_with_aabb_intersecting_aabb(&bounds, |handle| {
+            let c = &s.shapes[*handle];
+            if filter.test(&s.bodies, *handle, c) && c.compute_aabb().intersects(&bounds) {
+                if candidate.is_some() {
+                    multiple = true;
+                    return false;
+                }
+                candidate = Some(c);
+            }
+            true
+        });
+    if multiple {
+        return None;
+    }
+    let c = candidate?;
+    if s.bodies[c.parent()?].is_kinematic() {
+        return None;
+    }
+    let extents = c.shape().as_cuboid()?.half_extents;
+    let pose = c.position();
+    let local_up = pose.rotation.inverse_transform_vector(&up);
+    let axis = local_up.iamax();
+    let sign = local_up[axis].signum();
+    let a = pose.inverse_transform_point(&Point::from(start));
+    let b = pose.inverse_transform_point(&Point::from(end));
+    for i in 0..3 {
+        if i != axis
+            && (local_up[i].abs() > 1e-6
+                || a[i].abs().max(b[i].abs()) + radius + offset > extents[i])
+        {
+            return None;
+        }
+    }
+    let gap = a[axis] * sign - extents[axis] - half - radius;
+    if gap < 0. || gap > offset + 1e-5 || gap - offset > down {
+        return None;
+    }
+    Some((c.user_data as u32, tangent - up * (gap - offset).max(0.)))
 }
