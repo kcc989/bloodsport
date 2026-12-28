@@ -1,0 +1,68 @@
+namespace workshop
+
+// Same horizontal pulse, two independent objects. Only the capsule has gravity.
+priv fn pulse(w:physics.World,hz:u64,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,
+    brake:f32,degrees:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let angle=degrees*0.01745329252
+    let deck=w.add(physics.Description { motion:.Fixed,
+        shape:.Box { half:physics.Vector { x:12.0,y:0.2,z:2.0 } } }).get()?
+    let floor=w.collider_at(deck,0).get()?
+    let pose=physics.BodyState { position:physics.Vector { y:-0.2 },
+        rotation:physics.Rotation { x:0.0,y:0.0,z:std.f32.sin(angle*0.5),w:std.f32.cos(angle*0.5) },
+        linear:physics.Vector {},angular:physics.Vector {} }
+    if !w.set_state(deck,pose) { return false }
+
+    // A 1 kg sphere of radius 0.5 contributes 0.1 kg m² on each axis.
+    let wheel=w.add(physics.Description { motion:.Dynamic,position:physics.Vector { z:5.0 },
+        shape:.Ball { radius:0.5 },material:physics.Material { mass:.Kilograms { value:1.0 } } }).get()?
+    let extra=inertia-0.1
+    if !w.set_extra_mass(wheel,kg-1.0,physics.Vector {},physics.Vector { x:extra,y:extra,z:extra }) { return false }
+    let properties=w.mass_properties(wheel).get()?
+    let shape=physics.Capsule { radius:0.25,half_segment:0.75 }
+    let state=character.State { center:physics.Vector { y:0.75+0.46/std.f32.cos(angle)-0.2 } }
+    let dt=1.0f32/hz.to_f32()
+    let supported=true
+    for i in 0u64..3*hz {
+        let response=character.AxisResponse { acceleration:if supported { ground } else { air },friction:brake }
+        let speed=if i<2*hz { 3.0f32 } else { 0.0f32 }
+        state.velocity=character.axis_velocity(state.velocity,physics.Vector { x:1.0 },shape.up,
+            speed,0.0,response,response,dt).get()?
+        if i==hz/2 {
+            // The query capsule uses caller-owned virtual mass and a separate vertical kick.
+            state.velocity=character.impulse_velocity(state.velocity,physics.Vector { x:-push,y:8.0 },2.0).get()?
+            if !w.impulse_at(wheel,physics.Vector { x:-push },physics.Vector { y:0.25,z:5.0 }) { return false }
+        }
+        let input=character.Intent { gravity:physics.Vector { y:-9.81 },snap_limit:.Some(0.05) }
+        let result=character.advance_rest(w,shape.clone(),state,input,dt,0.2,floor).get()?
+        let tick=result.tick
+        supported=tick.support==.Walkable
+        state=tick.next
+        if !w.step(dt,1) { return false }
+        let body=w.capture(wheel).get()?
+        let k=12*i
+        rows[k]=state.center.x
+        rows[k+1]=state.center.y
+        rows[k+2]=tick.actual_velocity.x
+        rows[k+3]=if supported { 1.0f32 } else { 0.0f32 }
+        rows[k+4]=body.position.x
+        rows[k+5]=body.linear.x
+        rows[k+6]=body.angular.z
+        rows[k+7]=body.rotation.z
+        rows[k+8]=body.rotation.w
+        rows[k+9]=properties.mass
+        rows[k+10]=properties.principal.z
+        rows[k+11]=if result.held { 1.0f32 } else { 0.0f32 }
+    }
+    true
+}
+
+@export("workshop_tune")
+pub fn tune(rate:u32,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,brake:f32,degrees:f32,mut rows:[f32]) -> u32 {
+    let hz=rate.to_u64()
+    if rows.len()!=36*hz || (rate!=30 && rate!=60 && rate!=120) { return 0 }
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.create(physics.Vector {}) else { return 0 }
+        let ok=try { pulse(w,hz,kg,inertia,push,ground,air,brake,degrees,mut rows)? } catch { _ => false }
+        if w.close() && ok { rate*3 } else { 0u32 }
+    }
+}

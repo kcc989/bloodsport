@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Impulse and recovery · Bloodsport</title>
+<style>
+* {box-sizing:border-box}
+body {background:#f4f2e9;color:#142b35;font:16px system-ui;margin:0}
+main {max-width:1120px;padding:24px;margin:auto}
+small {font:bold 13px monospace;color:#50656a;letter-spacing:.08em}
+h1 {font-size:34px;letter-spacing:-.04em;margin:6px 0}
+p {margin:6px 0 18px;color:#425b62}
+canvas {width:100%;display:block;border-radius:16px}
+button,select {font:600 16px system-ui;cursor:pointer;border-radius:8px;padding:8px 12px}
+button {background:#142b35;color:white;border:none;min-width:94px}
+select {background:white;color:#142b35;border:1px solid #bcc9c6;width:100%}
+label {font-size:14px;font-weight:600}
+select {margin-top:6px}
+#settings,#metrics {display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+#metrics {margin:14px 0 22px}
+#metrics div {padding:10px 14px;border-left:4px solid #17786e;background:#e4ebe5}
+#metrics div:last-child {border-color:#d67826}
+strong {display:block;font-size:22px;font-variant-numeric:tabular-nums}
+footer {display:flex;align-items:center;gap:15px;margin:16px 0}
+input {accent-color:#17786e;flex:1;min-width:25px}
+output {min-width:58px}
+@media(max-width:680px){#settings,#metrics {grid-template-columns:1fr 1fr}main {padding:12px}}
+</style>
+<main>
+<small>BLOODSPORT &nbsp; / &nbsp; PHYSICS</small>
+<h1>Impulse and recovery</h1>
+<p>At 0.5 s both objects receive a leftward impulse. The capsule also lifts off. At 2 s it brakes.</p>
+<canvas width="2100" height="580" aria-label="Side view of the capsule on a slope and the free sphere rotating in zero gravity"></canvas>
+<footer><button id="play">Pause</button><input type="range" aria-label="Playback" id="time" min="0" value="0"><output id="clock"></output><button id="restart">Restart</button></footer>
+<div id="metrics" aria-live="polite"></div>
+<div id="settings"></div>
+<p>Grey outlines and the outer spin mark show the default settings at this rate. Recovery times start at the impulse.</p>
+</main>
+<script type="module" src="tune.mjs"></script>
+</html>
