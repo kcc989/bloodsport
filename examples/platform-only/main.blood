@@ -15,7 +15,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
         let was_captured = captured
         let was_focused = window.focused
         input.reset_edges(mut button)
-        while platform_native.poll(handle) is .Some(event) {
+        while platform_native.poll_any() is .Some(item) {
+            if !platform_native.belongs(item, handle) { continue }
+            let event = item.event
             input.sample(mut button, event)
             input.reset_edges(mut toggle_f)
             input.reset_edges(mut toggle_h)
@@ -63,7 +65,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
 pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     provide { platform_native.Host } {
         let window = platform.Window { width: 480, height: 300 }
-        if platform_native.open(window) is .Some(handle) {
+        if platform_native.create(platform.WindowConfig { width: window.width, height: window.height }) is .Some(handle) {
             run(handle, mut window)
             platform_native.close(move handle)
             std.sys.Stdio.write_out("Closed at ${window.width}x${window.height}\n")?

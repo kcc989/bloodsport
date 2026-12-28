@@ -117,3 +117,16 @@ test "host metrics distinguish logical and framebuffer sizes and reject invalid 
     words[11] = 2
     assert surface(words) is .None
 }
+
+/// Initial logical size and preferences. The actual size may differ after the host opens.
+@derive(Copy)
+pub struct WindowConfig {
+    width: i32
+    height: i32
+    resizable: bool = true
+    high_dpi: bool = false
+}
+
+pub fn valid(config: WindowConfig) -> bool {
+    config.width > 0 && config.height > 0 && config.width <= 16384 && config.height <= 16384
+}

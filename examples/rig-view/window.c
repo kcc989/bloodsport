@@ -8,7 +8,7 @@ int main(void) {
   load_robot();
   uint32_t id = bs_window_open(W, H);
   CHECK(id);
-  SDL_Window *window = SDL_GetWindowFromID(id);
+  SDL_Window *window = bs_window_borrow(id);
   WGPUInstance instance = example_instance();
   WGPUSurface surface = bs_window_surface(instance, id);
   CHECK(surface);

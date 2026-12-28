@@ -15,7 +15,7 @@ Native needs Clang, SDL2 development headers and library (2.0.18 or later)
 and a desktop display. Hold Space to change the window title, resize and
 press Escape to print the final logical size. Linux X11 was tested in Xvfb.
 The macOS link declaration is unverified. SDL owns the event queue during
-this single-window proof. Use the main thread, close the handle once, and
+this proof. Use the main thread, close the handle once, and
 limit titles to 255 UTF-8 bytes without embedded NULs. A failed open returns
 `.None`. SDL event timestamps and `Host.now_ns()` share a millisecond clock
 expressed in nanoseconds.
@@ -104,3 +104,48 @@ are unavailable in this browser adapter, so index is −1 and count and Hz
 are zero. SDL reports the current monitor and mode. The index can change
 when displays are reconfigured. Framebuffer dimensions are zero when
 minimized or when built with SDL headers older than 2.26.
+
+## Window ownership
+
+`platform_native.create(platform.WindowConfig { width: 640, height: 400 })`
+opens a resizable window. Set `high_dpi` to request native backing scale.
+`platform_native.open` remains available. Pass matching width, height and
+high_dpi preferences as the optional third argument of browser `attach` to
+set initial CSS size and backing scale. Browser resize policy stays in CSS.
+Without a config the caller owns layout. The display snapshot reports the
+actual backing size. Call detach for every canvas.
+
+On the main thread poll `platform_native.poll_any()` and use
+`platform_native.belongs(item, handle)` to dispatch `item.event`. Opaque
+platform IDs differ from SDL IDs. C consumers borrow the underlying window
+through `bs_window_borrow` only until close. Release the GPU surface before
+the window. The host owns SDL polling and supports up to 16 simultaneous
+windows. Quit and controller connections are broadcast. Controller state
+targets keyboard focus, with a single-window fallback for headless tests.
+Relative mode belongs to one focused window and releases on blur or close.
+The host shuts down SDL subsystems on final close.
+
+Per-window poll preserves other windows' records. Each queue holds 512
+events. When any queue fills, polling stops fetching SDL events until a
+queued item is drained. Prefer poll_any for FIFO order and to avoid blocking
+on an unattended window. SDL's own finite OS queue can overflow if the
+application stops pumping. Closing discards that window's remaining events.
+
+## Portable smoke test
+
+Run `examples/platform-only/check-native.sh` for the SDL dummy controller,
+multi-window ownership and Blood tests. Add `--window` for the actual native
+probe. On a macOS ARM64 desktop use Blood 0.0.25, Clang from the developer
+tools, and SDL2 2.26+ from Homebrew. Set SDL_PREFIX to a custom SDL2 prefix
+if needed. The script uses a temporary compiler wrapper to locate headers
+and libraries. From a logged-in desktop session run
+
+```sh
+SDL_VIDEODRIVER=cocoa examples/platform-only/check-native.sh --window
+```
+
+Expect Space to change the title, F and H to toggle fullscreen and cursor,
+a click to capture, switching applications to release capture, and Escape
+to report the resized logical dimensions. Linux x86-64 was tested. macOS
+compilation, Cocoa events and Retina scaling have not been verified. The
+optional wgpu surface bridge is X11/Wayland only. It has no Metal layer.

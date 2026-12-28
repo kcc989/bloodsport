@@ -7,6 +7,8 @@ pub extern service Host {
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
     fn now_ns() -> u64 = "bs_window_now_ns"
+    fn create(width: i32, height: i32, flags: u32) -> u32 = "bs_window_create"
+    fn poll_any(mut words: [i32]) -> u64 = "bs_window_poll_any"
     fn open(width: i32, height: i32) -> u32 = "bs_window_open"
     fn poll(id: u32, mut words: [i32]) -> u64 = "bs_window_poll"
     fn close(id: u32) = "bs_window_close"
@@ -77,4 +79,32 @@ pub fn hide_cursor(handle: Handle, hidden: bool) -> platform.Control needs { Hos
         return .Applied
     }
     .Failed
+}
+
+pub fn create(config: platform.WindowConfig) -> Option<Handle> needs { Host } {
+    if !platform.valid(config) { return .None }
+    let resize = if config.resizable { 1u32 } else { 0u32 }
+    let dpi = if config.high_dpi { 2u32 } else { 0u32 }
+    let id = Host.create(config.width, config.height, resize | dpi)
+    if id == 0u32 { return .None }
+    .Some { value: Handle { id: id } }
+}
+
+@derive(Copy)
+pub struct Routed {
+    priv owner: u32
+    event: input.Event
+}
+
+pub fn belongs(item: Routed, handle: Handle) -> bool { item.owner == handle.id }
+
+pub fn poll_any() -> Option<Routed> needs { Host } {
+    let words: [i32; 6] = [0; 6]
+    let stamp = Host.poll_any(mut words)
+    if stamp == 0u64 { return .None }
+    let device = words[3].to_u32().to_u64() | (words[4].to_u32().to_u64() << 32u64)
+    if input.decode(words[0], words[1], words[2], device, stamp - 1u64) is .Some(event) {
+        return .Some { value: Routed { owner: words[5].to_u32(), event: event } }
+    }
+    .None
 }

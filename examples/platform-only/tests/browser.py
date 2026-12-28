@@ -82,5 +82,29 @@ with sync_playwright() as playwright:
             host.hideCursor(false) !== -1 || await host.fullscreen(true) !== -1)
             throw Error("Detached display controls");
     }""")
+    other = browser.new_page(device_scale_factor=2)
+    other.goto(page.url.rsplit("/", 1)[0] + "/host.js")
+    other.evaluate("""async () => {
+        const {attach} = await import('./host.js');
+        const create = () => {
+            const el = document.createElement("canvas");
+            el.tabIndex = 0;
+            document.body.append(el);
+            const events = [];
+            const host = attach(el, e => events.push(e), {width:160,height:90,high_dpi:true});
+            return {el, events, host};
+        };
+        const a = create(), b = create();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (a.host.metrics()[7] !== 320 || b.host.metrics()[8] !== 180) throw Error("Backing scale");
+        a.el.focus();
+        a.host();
+        if (a.el.width !== 300 || a.el.style.width !== "") throw Error("Canvas restore");
+        const count = a.events.length;
+        b.el.focus();
+        if (a.events.length !== count || !b.host.metrics()[9]) throw Error("Event routing");
+        b.host();
+    }""")
+    other.close()
     assert not errors, errors
     browser.close()

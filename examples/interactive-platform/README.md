@@ -75,7 +75,7 @@ SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh
 ```
 
 The optional [surface bridge](../../backends/platform-native/surface.h)
-accepts the SDL window ID and a borrowed instance. The graphics caller owns
+accepts the platform window ID and a borrowed instance. The graphics caller owns
 the returned surface. Release it before closing the SDL window. Any pass
 compatible with the configured surface format can use the acquired view.
 Only the resident triangle pass has been exercised here. Wayland is
@@ -107,3 +107,13 @@ python3 examples/interactive-platform/compare.py
 The comparison checks held and press bits and all 64 triangle bytes at
 300 fixed ticks. It covers tied key transitions, repeated down and blur.
 This is a regression check for this build and scenario only.
+
+### Two native windows
+
+Run `SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh --pair`.
+Each window owns a separate scene, solver world, GPU device and surface.
+Space launches only in the focused window. Escape closes that window.
+The remaining scene continues until its own window closes. This fixture
+prioritizes independent lifetimes over sharing GPU memory. Run the Xvfb
+check above with `--pair` appended to check_x11.py inside the quoted command
+to verify both surfaces, focus transfer and continued input after one closes.

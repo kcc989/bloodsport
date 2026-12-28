@@ -27,4 +27,4 @@ clang -std=c23 -Wall -Wextra -Werror --embed-dir="$shader" -I. -I"$shader" -I"$p
     -L. -L"$WGPU_HOME/lib" -lscene -lwgpu_native -lSDL2 -o launch
 if [[ ${1:-} == --build ]]; then exit 0; fi
 export LD_LIBRARY_PATH="$out:$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec ./launch
+exec ./launch "$@"

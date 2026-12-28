@@ -47,7 +47,16 @@ export function samplePads(previous, devices, send) {
   }
 }
 
-export function attach(canvas, emit) {
+export function attach(canvas, emit, config = null) {
+  const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
+  if (config) {
+    for (const size of [config.width, config.height]) {
+      if (!Number.isInteger(size) || size < 1 || size > 16384)
+        throw new RangeError("Invalid logical canvas size");
+    }
+    canvas.style.width = config.width + "px";
+    canvas.style.height = config.height + "px";
+  }
   const lifetime = new AbortController();
   const initialCursor = canvas.style.cursor;
   let cursorChanged = false, ownsFullscreen = false;
@@ -127,12 +136,17 @@ export function attach(canvas, emit) {
       }
     }, options);
   }
-  const resize = new ResizeObserver(() => {
-    canvas.width = canvas.clientWidth;
-    canvas.height = canvas.clientHeight;
-    send(Kind.Resize, canvas.width, canvas.height);
-  });
+  const measure = () => {
+    const ratio = config?.high_dpi ? window.devicePixelRatio : 1;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const pw = Math.round(width * ratio), ph = Math.round(height * ratio);
+    if (canvas.width !== pw) canvas.width = pw;
+    if (canvas.height !== ph) canvas.height = ph;
+    send(Kind.Resize, width, height);
+  };
+  const resize = new ResizeObserver(measure);
   resize.observe(canvas);
+  if (config?.high_dpi) window.addEventListener("resize", measure, options);
   focus();
   function detach() {
     if (options.signal.aborted) return;
@@ -140,6 +154,9 @@ export function attach(canvas, emit) {
     leaveFullscreen().catch(() => {});
     lifetime.abort();
     resize.disconnect();
+    if (config) {
+      [canvas.style.width, canvas.style.height, canvas.width, canvas.height] = original;
+    }
     unlock();
     pads.clear();
     contacts.clear();

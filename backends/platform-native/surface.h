@@ -3,10 +3,11 @@
 #pragma once
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
+#include "window.h"
 #include <webgpu/wgpu.h>
 
 static inline WGPUSurface bs_window_surface(WGPUInstance instance, uint32_t id) {
-    SDL_Window *window = SDL_GetWindowFromID(id);
+    SDL_Window *window = bs_window_borrow(id);
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
     if (!instance || !window || !SDL_GetWindowWMInfo(window, &info)) return NULL;
