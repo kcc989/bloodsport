@@ -1,6 +1,6 @@
 //! Each collider token combines Rapier's slot and generation. Always check the
 //! globally unique parent ID too: different worlds can reuse the same slot.
-use super::{bounded, with, World};
+use super::{bounded, compound, with, World};
 use rapier3d::{
     na::{Quaternion, UnitQuaternion},
     prelude::*,
@@ -58,6 +58,8 @@ pub extern "C" fn bsp_child(
         let rotation = UnitQuaternion::try_new(Quaternion::new(qw, qx, qy, qz), 1e-8)?;
         let kind = if s.bodies[h].is_fixed() { 0 } else { 1 };
         let builder = data.resolve(s, shape, kind, a, b, c, rows, cols)?;
+        let mass =
+            compound::Update::new(&*builder.shape, compound::Policy::new(amount, fixed_mass))?;
         let collider = if fixed_mass == 0 {
             builder.density(amount)
         } else {
@@ -79,6 +81,7 @@ pub extern "C" fn bsp_child(
             h,
             &mut s.bodies,
         );
+        mass.apply(s, co);
         s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
         s.bodies[h].wake_up(true);
         s.dirty = true;
@@ -110,6 +113,7 @@ pub extern "C" fn bsp_remove_child(w: u32, key: u32, t: u64) -> u32 {
         s.rules.forget(h);
         s.revisions.remove(&t);
         s.refresh.remove(&h.into_raw_parts());
+        s.compound_mass.remove(&h.into_raw_parts());
         s.bodies[parent].recompute_mass_properties_from_colliders(&s.shapes);
         s.dirty = true;
         Some(1)
@@ -253,11 +257,11 @@ pub extern "C" fn bsp_set_child_mass(
         if !s.bodies[parent].is_dynamic() || !(1e-6..=1e6).contains(&amount) || fixed_mass > 1 {
             return None;
         }
-        if fixed_mass == 0 {
-            s.shapes[h].set_density(amount);
-        } else {
-            s.shapes[h].set_mass(amount);
-        }
+        compound::Update::new(
+            s.shapes[h].shape(),
+            compound::Policy::new(amount, fixed_mass),
+        )?
+        .apply(s, h);
         // A caller can apply an impulse before the next pipeline update.
         let body = &mut s.bodies[parent];
         body.recompute_mass_properties_from_colliders(&s.shapes);

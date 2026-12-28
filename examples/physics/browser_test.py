@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 from articulated import browser as verify_articulated
 from ballast import browser as verify_ballast
 from clearance import browser as verify_clearance
+from compound import browser as verify_compound
 from network import browser as verify_network
 from timeline import browser as verify_timeline
 
@@ -29,6 +30,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             verify_articulated(page, web / "articulated.bin")
             verify_ballast(page, web.parent / "sandbox" / "drop.so")
             verify_clearance(page)
+            verify_compound(page, web.parent / "sandbox" / "drop.so")
             print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")

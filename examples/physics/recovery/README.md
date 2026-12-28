@@ -25,7 +25,10 @@ CHROMIUM=/usr/bin/chromium python3 examples/physics/recovery/verify.py --web --p
 | Exact 2, settings | 8,464 | Exact trace | Accepted |
 | Exact 3, settings and contact rule | 8,524 | Exact trace | Accepted |
 | Exact 4, pending geometry refresh and rule | 8,548 | Exact trace | Rejected |
+| Exact 5, compound mass policy and pending refresh | 9,010 | Exact trace | Rejected |
 | Portable BPSC 3, edited description and rule | 340 | Rebuilt on both targets | Outside this comparison |
+
+Schema 5 uses a single box child inside a compound. After tracing, a second replacement reduces the box height and verifies the fixed 3 kg setting still applies.
 
 For schemas 2 and 3 the previous adapter reproduced all 120 height samples, then the current reader also reproduced the full trace from a save re-encoded by that adapter before stepping. This evidence covers the two pinned builds and these fixtures. The older schema 1 test uses a locally constructed legacy payload. Neither the envelope nor the CRC identifies a particular application commit. Keep an external build ID if exact build identity matters.
 
@@ -35,4 +38,4 @@ The application owns the edited dimensions and stable keys 10–12. It writes a 
 
 Instantiation starts with zero velocity, no contact cache and awake dynamic bodies. The application checks the default activation and local iteration settings and explicitly reapplies its two overrides. The first step produces two contact starts and the control is awake. Exact restoration retains both contacts and the sleeping control, so the first step produces zero starts. There is no implicit fallback from an incompatible save. Keep the portable description independently if rebuilds are required.
 
-The harness checks rejection of a short buffer, another signature, wrong backend, inconsistent length, corrupt checksum and valid-checksum changes to the schema, architecture and solver iteration count. A valid envelope with zero iterations passes inspection and fails payload validation. These are trusted test fixtures. Never deserialize untrusted Rapier data.
+The harness checks rejection of a short buffer, another signature, wrong backend, inconsistent length, corrupt checksum and valid-checksum changes to the schema, architecture and solver iteration count or refresh flag. A valid envelope with zero iterations passes inspection and fails payload validation. These are trusted test fixtures. Never deserialize untrusted Rapier data.

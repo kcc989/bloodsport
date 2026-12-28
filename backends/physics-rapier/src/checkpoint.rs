@@ -22,6 +22,7 @@ impl World {
             settings: self.settings,
             rules: self.rules.clone(),
             refresh: self.refresh.clone(),
+            compound_mass: self.compound_mass.clone(),
             islands: self.islands.clone(),
             broad: self.broad.clone(),
             narrow: self.narrow.clone(),

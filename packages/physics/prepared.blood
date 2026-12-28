@@ -76,6 +76,18 @@ priv fn read_hit(w: World, i: u32, index: u64) -> RayHit needs { Solver } {
     }
 }
 
+priv fn read_impact(w:World,i:u32) -> Impact needs { Solver } {
+    let hit = read_hit(w, i, 0)
+    let xy = Solver.detail(w.id, i, 5)
+    let zs = Solver.detail(w.id, i, 6)
+    let status = (zs >> 32u64).to_u32()
+    let code = cast_status(status)
+    Impact {
+        collider: hit.collider, fraction: hit.distance, point: hit.point, normal: hit.normal, status: code
+        moving: Vector { x: bottom(xy), y: top(xy), z: bottom(zs) }
+    }
+}
+
 pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Option<Vec<Impact>> needs { Solver } {
     let p = path.origin
     let q = path.rotation
@@ -86,15 +98,7 @@ pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Opti
     if n < 0 { return .None }
     let results = Vec.with_capacity<Impact>(n.to_u64())
     for i in 0u32..n.to_u32() {
-        let hit = read_hit(w, i, 0)
-        let xy = Solver.detail(w.id, i, 5)
-        let zs = Solver.detail(w.id, i, 6)
-        let status = (zs >> 32u64).to_u32()
-        let code = cast_status(status)
-        results.push(Impact {
-            collider: hit.collider, fraction: hit.distance, point: hit.point, normal: hit.normal, status: code
-            moving: Vector { x: bottom(xy), y: top(xy), z: bottom(zs) }
-        })
+        results.push(read_impact(w,i))
     }
     .Some(move results)
 }

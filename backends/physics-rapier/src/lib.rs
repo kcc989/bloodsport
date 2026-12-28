@@ -2,13 +2,14 @@
 use rapier3d::prelude::*;
 mod batch;
 mod capsule;
-mod clearance;
 mod checkpoint;
+mod clearance;
 mod colliders;
+mod compound;
 mod contact_graph;
 mod debug;
-mod geometry;
 mod gather;
+mod geometry;
 mod interaction;
 mod mechanism;
 mod motion;
@@ -32,6 +33,8 @@ struct World {
     resources: BTreeMap<u32, geometry::Stored>,
     #[serde(skip)]
     revisions: BTreeMap<u64, u64>,
+    #[serde(skip)]
+    compound_mass: BTreeMap<(u32, u32), compound::Policy>,
     #[serde(skip)]
     refresh: std::collections::BTreeSet<(u32, u32)>,
     #[serde(skip)]
@@ -201,6 +204,8 @@ pub extern "C" fn bsp_insert(
             .resolve(s, shape, kind, a, b, c, rows, cols)?
             .friction(friction)
             .restitution(restitution);
+        let mass =
+            compound::Update::new(&*collider.shape, compound::Policy::new(amount, fixed_mass))?;
         let collider = if fixed_mass == 0 {
             collider.density(amount)
         } else {
@@ -227,6 +232,10 @@ pub extern "C" fn bsp_insert(
             h,
             &mut s.bodies,
         );
+        if s.shapes[co].shape().as_compound().is_some() {
+            mass.apply(s, co);
+            s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
+        }
         s.ids.insert(key, (h, co));
         s.dirty = true;
         Some(key)
@@ -244,6 +253,7 @@ pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
             s.rules.forget(*collider);
             s.revisions.remove(&colliders::token(*collider));
             s.refresh.remove(&collider.into_raw_parts());
+            s.compound_mass.remove(&collider.into_raw_parts());
         }
         s.bodies.remove(
             h,
