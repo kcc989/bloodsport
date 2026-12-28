@@ -38,6 +38,7 @@ def serve(route):
 recipes = []
 reference = []
 profiles = []
+window = []
 if library := os.environ.get("BS_NAV_RECIPE_LIB"):
     build = c.CDLL(library).bs_nav_recipe
     build.argtypes = [c.c_uint32, c.POINTER(c.c_uint8), c.c_size_t]
@@ -54,6 +55,15 @@ if library := os.environ.get("BS_NAV_RECIPE_LIB"):
             ns = access(buf, size)
             assert ns > 0
             print("Native mean us/area change", ns / 1_000_000)
+            stream = c.CDLL(library).bs_nav_stream
+            stream.argtypes = [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+            stream.restype = c.c_bool
+            stats = (c.c_float*14)()
+            buf[32] = 16  # four world units per cell of the streaming grid
+            assert stream(buf,size,stats,14)
+            buf[32] = 32
+            window = list(stats)
+            print("Native mean us/window change and full bake", window[12:])
         if blocked in (3,4):
             sample = c.CDLL(library).bs_nav_profile
             sample.argtypes = [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
@@ -81,5 +91,5 @@ with sync_playwright() as runner:
     page = browser.new_page()
     page.route("**/*", serve)
     page.goto("https://nav.test/")
-    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(...r)", [recipes,reference,profiles]))
+    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(...r)", [recipes,reference,profiles,window]))
     browser.close()

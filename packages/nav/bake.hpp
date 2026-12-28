@@ -16,6 +16,8 @@ struct Link {
     uint32_t flags, both, id;
 };
 struct Blocker { Position low, high; };
+struct TileCoord { uint32_t x,z; };
+struct Window { const TileCoord* cells; size_t size; uint32_t changes; };
 struct Connections {
     std::vector<float> positions, radii;
     std::vector<unsigned short> flags;
@@ -50,7 +52,7 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
     std::sort(mask.begin(), mask.end());
     mask.erase(std::unique(mask.begin(), mask.end()), mask.end());
     auto index = owner.cache.size();
-    if (index < prior.size() && prior[index]->mask == mask) {
+    if (index < prior.size() && prior[index] && prior[index]->mask == mask) {
         auto& saved = *prior[index];
         owner.cache.push_back(prior[index]);
         if (saved.bytes.empty()) return true;
@@ -183,7 +185,7 @@ std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, 
 
 uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64, bool selective = false) noexcept try {
+    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64, bool selective = false, const Window* window = nullptr) noexcept try {
     if (boxCount > 256 || (boxCount && !boxes)) return 0;
     for (size_t i = 0; i < boxCount; ++i) {
         auto lo = boxes[i].low, hi = boxes[i].high;
@@ -257,10 +259,32 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
         if (!slot) return 0;
         prior = slot->mesh->cache;
     }
+    // Keep grid indexing stable even across evictions and empty Recast
+    // cells. A null entry is inactive, a cached empty cell is resident.
+    std::array<bool,64> active{};
+    if (window) {
+        for (size_t i=0; i<window->size; ++i) {
+            auto cell=window->cells[i];
+            if (cell.x>=unsigned(w) || cell.z>=unsigned(h)) return 0;
+            auto index=cell.z*w+cell.x;
+            if (active[index]) return 0;
+            active[index]=true;
+        }
+        unsigned changes=0;
+        for (size_t i=0; i<size_t(w*h); ++i)
+            changes += active[i] != (i<prior.size() && prior[i]);
+        if (changes>window->changes) return 0;
+    } else {
+        // A blocker edit must never implicitly activate the rest of a recipe.
+        for (size_t i=0; i<size_t(w*h); ++i)
+            active[i]=prior.empty() || (i<prior.size() && prior[i]);
+    }
     int polygons = 0;
     for (int z = 0; z < h; ++z)
-        for (int x = 0; x < w; ++x)
+        for (int x = 0; x < w; ++x) {
+            if (!active[z*w+x]) { owner->cache.push_back(nullptr); continue; }
             if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior, surfaces, permissions, budget)) return 0;
+        }
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
     owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount, surfaces);
     if (!old) return retain(std::move(owner));

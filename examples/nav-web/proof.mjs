@@ -6,7 +6,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test(recipes = [],reference = [],profiles = []) {
+export async function test(recipes = [],reference = [],profiles = [], window = []) {
   await init();
   const host = navigationHost(() => api.memory);
   const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
@@ -16,6 +16,7 @@ export async function test(recipes = [],reference = [],profiles = []) {
   const out = api.blood_alloc(384, 16) >>> 0;
   check(input && out, "Blood allocation");
   try {
+    const streaming=window.length ? await windows(host,api,input,out,recipes,window) : null;
     if (profiles.length) await verifySlopes(host,api,recipes,profiles);
     if (reference.length) await verifyLines(host,api,recipes,reference);
     // Authored U and disconnected island. One world unit is four Recast cells.
@@ -65,7 +66,7 @@ export async function test(recipes = [],reference = [],profiles = []) {
     const second = build();
     check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
     check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners, local: await localized(host, api, search, input, out), tiled: await tiled(host, api, input, out, recipes) };
+    return { meanUs, corners, streaming, local: await localized(host, api, search, input, out), tiled: await tiled(host, api, input, out, recipes) };
   } finally {
     host.closeAll();
     api.blood_free(input, 24);
@@ -553,4 +554,86 @@ async function verifySlopes(host,api,recipes,profiles){
       } finally { api.bs_web_nav_close(key); }
     }
   } finally { cache.clear(); api.blood_free(ptr,32); }
+}
+
+async function windows(host,api,input,out,recipes,reference) {
+  const {recipeCache,bakeRecipe}=await import("./recipe.mjs");
+  const bytes=Uint8Array.from(recipes[2]);
+  bytes[32]=16;
+  const cache=recipeCache(), meta=api.blood_alloc(384,16);
+  const split=[[0,0],[2,0],[3,0]], row=[...split,[1,0]];
+  const src=new Float32Array(api.memory.buffer,input,6);
+  const dst=new Float32Array(api.memory.buffer,out,96);
+  const detail=k=>api.bs_web_nav_detail_query(k,65535,0,.5,input,6,out,96,meta,96,0,input,0);
+  const simple=k=>api.bs_web_nav_query(k,65535,0,.5,input,6,out,96);
+  const oracle=host.adopt(bakeRecipe(bytes));
+  let key=0;
+  function update(cells,budget) {
+    const old=key;
+    key=cache.stream(host,key,bytes,cells,budget);
+    check(key && (!old || simple(old)===-4),"retired stream key");
+  }
+  function reject(cells,budget) {
+    const before=JSON.stringify(cache.stats());
+    let refused=false;
+    try { cache.stream(host,key,bytes,cells,budget); } catch { refused=true; }
+    check(refused && JSON.stringify(cache.stats())===before,"window rollback");
+  }
+  try {
+    const linked=recipeCache();
+    const linkBytes=Uint8Array.from(recipes[0]);
+    const withLink=linked.stream(host,0,linkBytes,[[0,0],[1,0],[2,0]],3);
+    let detached=false;
+    try { linked.stream(host,withLink,linkBytes,[[0,0],[1,0]],1); } catch { detached=true; }
+    src.set([2,0,2,22,0,2]);
+    check(detached && linked.stats().tiles===3 && simple(withLink)===4,"link rollback");
+    check(api.bs_web_nav_close(withLink),"release link window");
+    linked.clear();
+    reject(split,2);
+    update([[0,0]],1);
+    src.set([2,0,2,14,0,2]);
+    check(detail(key)===0 && cache.stats().rasterized===1,"missing destination");
+    reject([[0,0],[0,0]],2);
+    reject([[4,0]],2);
+    update(split,2);
+    const sparseBytes=cache.stats().bytes;
+    for(let floor=0;floor<2;floor++) {
+      src.set([2,floor?5.5:0,2,14,floor?8.5:0,2]);
+      const n=-10000-detail(key);
+      check(n>0 && simple(key)===0,"partial only");
+      const edge=dst.slice(3*n-3,3*n);
+      reject(row,0);
+      update(row,1);
+      check(cache.stats().rasterized===1,"one activation");
+      const count=detail(key);
+      check(count>0,"stream route");
+      const path=dst.slice(0,3*count);
+      const observed=[...edge,...path.slice(-3)];
+      check(observed.every((v,i)=>Math.abs(v-reference[6*floor+i])<.001),"native parity "+observed);
+      check(detail(oracle)===count && path.every((v,i)=>v===dst[i]),"full route parity");
+      const id=api.bs_web_nav_plan_query(key,65535,0,.5,input,6,input,0);
+      const old=key;
+      reject(split,0);
+      const follow=()=>api.bs_web_nav_follow_query(old,id,input,0,out,96);
+      check(id>0 && follow()>0,"failed edit kept route");
+      update(split,1);
+      check(follow()===-4 && !cache.stream(host,old,bytes,row,1),"stale corridor and update");
+      check(!cache.stats().rasterized && cache.stats().bytes===sparseBytes,"evicted bytes");
+    }
+    const begin=performance.now();
+    for(let i=0;i<30;i++) {
+      key=cache.stream(host,key,bytes,row,1);
+      key=cache.stream(host,key,bytes,split,1);
+      check(key,"cycle");
+    }
+    const meanUs=(performance.now()-begin)*1000/60;
+    const start=performance.now();
+    for(let i=0;i<30;i++) bakeRecipe(bytes).destroy();
+    return {meanUs, fullUs:(performance.now()-start)*1000/30, sparseBytes};
+  } finally {
+    cache.clear();
+    api.bs_web_nav_close(key);
+    api.bs_web_nav_close(oracle);
+    api.blood_free(meta,384);
+  }
 }
