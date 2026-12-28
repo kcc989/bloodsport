@@ -94,3 +94,15 @@ int32_t bs_pcm_close(uint64_t id) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     return 0;
 }
+
+// The sole producer requests an explicit pause and discard. Pausing first
+// makes the returned count stable against consumption by the device thread.
+int32_t bs_pcm_reset(uint64_t id) {
+    if (!valid(id)) return -1;
+    if (lost()) return -5;
+    SDL_PauseAudioDevice(device, 1);
+    if (lost()) return -5;
+    int32_t count = bs_pcm_frames(id);
+    SDL_ClearQueuedAudio(device);
+    return count;
+}

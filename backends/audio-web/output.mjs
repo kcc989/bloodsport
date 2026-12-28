@@ -112,7 +112,8 @@ export async function openStream(context, capacity, destination = context.destin
     processorOptions: { capacity },
   });
   const waiting = [];
-  let state = "ready", pending = 0, consumed = 0, underruns = 0;
+  let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
+  let resetting = null;
   function active() { return state === "ready" || state === "started"; }
   function usable() {
     if (context.state === "closed") finish("closed");
@@ -120,7 +121,7 @@ export async function openStream(context, capacity, destination = context.destin
   }
   function onState() { if (context.state === "closed") finish("closed"); }
   function finish(reason) {
-    if (!active()) return false;
+    if (!active() && !resetting) return false;
     state = reason;
     context.removeEventListener("statechange", onState);
     node.port.onmessage = node.onprocessorerror = null;
@@ -128,12 +129,22 @@ export async function openStream(context, capacity, destination = context.destin
     node.port.close();
     node.disconnect();
     pending = 0;
+    resetting?.(false);
+    resetting = null;
     for (const resolve of waiting.splice(0)) resolve(false);
     return true;
   }
   node.port.onmessage = ({ data }) => {
     if (data === "sync") {
       waiting.shift()?.(true);
+      return;
+    }
+    if (data === "reset") {
+      discarded += pending;
+      pending = 0;
+      state = "ready";
+      resetting(true);
+      resetting = null;
       return;
     }
     const [frames, missed] = data;
@@ -146,6 +157,14 @@ export async function openStream(context, capacity, destination = context.destin
   try { node.connect(destination); }
   catch (error) { finish("failed"); throw error; }
   return Object.freeze({
+    reset() {
+      if (!usable()) return Promise.resolve(false);
+      state = "resetting";
+      return new Promise(resolve => {
+        resetting = resolve;
+        node.port.postMessage("reset");
+      });
+    },
     sync() {
       if (!usable()) return Promise.resolve(false);
       return new Promise(resolve => {
@@ -161,7 +180,7 @@ export async function openStream(context, capacity, destination = context.destin
     },
     stats() {
       usable();
-      return { state, consumed, underruns, pending, available: active() ? capacity - pending : 0 };
+      return { state, consumed, underruns, discarded, pending, available: active() ? capacity - pending : 0 };
     },
     push(samples) {
       if (!usable() || !(samples instanceof Float32Array) || !samples.length ||

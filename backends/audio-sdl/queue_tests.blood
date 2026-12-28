@@ -15,6 +15,8 @@ test "paused capacity, malformed data and stale device" {
         assert d.submit(full) is .Queued
         assert d.refill(2048, 512) is .Ready(0)
         assert d.submit([0.0, 0.0]) is .Full
+        assert d.reset() is .Discarded(48000) && d.state() is .Paused
+        assert d.reset() is .Discarded(0) && d.submit(full) is .Queued
         assert d.clear() && d.frames() == 0
         assert d.resume() && d.state() is .Playing
         assert d.pause() && d.state() is .Paused
@@ -23,6 +25,7 @@ test "paused capacity, malformed data and stale device" {
         assert d.submit([0.0, 0.0]) is .Closed
         assert !d.resume() && d.frames() == -1
         assert d.state() is .Closed && !d.clear()
+        assert d.reset() is .Closed
         assert d.refill(2048, 512) is .Closed
         assert d.outputs_changed() is .None
         assert next.close()

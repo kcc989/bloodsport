@@ -13,6 +13,13 @@ class StereoQueue extends AudioWorkletProcessor {
       if (data === null) {
         this.closed = true;
         this.port.close();
+      } else if (data === "reset") {
+        // Earlier consumption reports are ordered before this acknowledgement.
+        this.head = this.used = 0;
+        this.startFrame = Infinity;
+        this.port.postMessage([0, this.missed]);
+        this.missed = 0;
+        this.port.postMessage("reset");
       } else if (data === "sync") {
         this.port.postMessage([0, this.missed]);
         this.missed = 0;

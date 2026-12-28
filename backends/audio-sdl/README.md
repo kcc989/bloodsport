@@ -75,3 +75,14 @@ With FFmpeg 7.1.5 and SDL disk, 48,000 contiguous frames drained in 1,097 ms
 in one run. Every captured channel matched the original fixture. A separate
 SDL dummy check verifies a short valid stream and failure on truncated EOF.
 Physical device latency and audible playback were not measured.
+
+### Explicit reset
+
+Use Device.reset for a seek or before switching producers. It pauses the
+current device before measuring and clearing its software queue. The
+Discarded count is in stereo frames. Lost and Closed are distinct results.
+The caller primes and resumes the same device or closes it explicitly.
+Already submitted hardware buffers cannot be recalled. Device.clear
+remains available when a pause is undesirable. The dummy driver test
+fills all 48,000 frames, resets twice, reuses the device and rejects a
+retired generation.

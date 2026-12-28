@@ -95,3 +95,20 @@ The browser proof feeds 3,071-byte chunks through Blood and compares all
 9,600 frames rendered by an OfflineAudioContext against the original bytes.
 It checks cleanup on all three exit paths. This adapter handles fragmented
 PCM, while compressed sources need an upstream decoder.
+
+### Reset during a seek or source change
+
+Call `await queue.reset()` before submitting the replacement PCM. It
+disarms the start time and discards unread frames in the same processor.
+During the round trip the state is resetting. Push, sync, start and a
+second reset return false (asynchronously for sync and reset). Refill
+reports resetting. A successful reset returns true and leaves an empty
+ready stream. Prime and start it explicitly. If close or processor failure
+wins the race, reset resolves false. The caller still owns the context.
+
+Stats.discarded counts frames explicitly removed by acknowledged resets.
+Consumption and underrun totals are cumulative. Frames rendered before
+the reset reached the worklet cannot be recalled from the device. For a
+deterministic timeline suspend first. The Chromium offline test resets
+with 1,024 pending frames and verifies both channels after restarting at
+frame 2,048. It also closes a live silent stream during a pending reset.
