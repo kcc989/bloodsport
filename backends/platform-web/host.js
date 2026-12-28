@@ -236,6 +236,9 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
   };
   const pads = new Map();
   const contacts = new Set(), pointers = new Set();
+  // DOM buttons uses right=2, middle=4. DOM button and SDL use middle before right.
+  const mouseBits = [1,4,2,8,16];
+  let mouseId = null, mouseHeld = 0;
   const grab = id => {
     if (!capabilities(canvas).pointerCapture) return;
     try { canvas.setPointerCapture(id); pointers.add(id); }
@@ -246,6 +249,8 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
       try { canvas.releasePointerCapture(id); }
       catch (error) { if (error.name !== "NotFoundError") throw error; }
     }
+    mouseHeld = 0;
+    mouseId = null;
     pointers.clear();
     contacts.clear();
   };
@@ -397,8 +402,17 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
       send(kind, code);
     }, options);
   }
+  const cancelMouse = id => {
+    if (mouseId!==id) return;
+    const held=mouseHeld;
+    mouseHeld=0;
+    mouseId=null;
+    for (let i=0; i<mouseBits.length && focused; i++)
+      if (held & mouseBits[i]) send(Kind.MouseUp,i+1);
+  };
   canvas.addEventListener("lostpointercapture", event => {
     pointers.delete(event.pointerId);
+    cancelMouse(event.pointerId);
     if (contacts.delete(event.pointerId) && focused) {
       const {x,y} = logicalPointer(canvas,event);
       send(Kind.TouchCancel, x, y, event.pointerId);
@@ -420,6 +434,22 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
       const position = width && height ? {x,y,width,height} : null;
       if (type === "pointerdown") canvas.focus();
       if (!focused) return;
+      if (event.pointerType==="mouse") {
+        if (type==="pointercancel") { cancelMouse(event.pointerId); return; }
+        // Pointer Events only emits down for the first button and up for
+        // the last. Intermediate transitions arrive as moves with button set.
+        const bit=mouseBits[event.button];
+        if (type==="pointerdown") mouseId=event.pointerId;
+        if (mouseId===event.pointerId && bit) {
+          const down=type==="pointerdown" || (type==="pointermove" && !!(event.buttons & bit));
+          const changed=!!(mouseHeld & bit)!==down;
+          mouseHeld=down ? mouseHeld|bit : mouseHeld & ~bit;
+          if (type==="pointermove" && changed) {
+            send(down ? Kind.MouseDown : Kind.MouseUp,event.button+1,0,0,locked ? null : position);
+            if (!focused || options.signal.aborted) return;
+          }
+        }
+      }
       if (event.pointerType === "touch") {
         const id = event.pointerId;
         if (type === "pointerdown") {
@@ -645,8 +675,8 @@ export function attachText(field, emit) {
   if (!textField()) throw new TypeError("Expected a textarea or text input");
   const lifetime = new AbortController();
   const options = { signal: lifetime.signal };
-  let composing = false, parked = false, last = 0n;
-  const active = () => !lifetime.signal.aborted && !parked && textField() &&
+  let composing = false, parked = false, frozen = false, last = 0n;
+  const active = () => !lifetime.signal.aborted && !parked && !frozen && textField() &&
     !field.disabled && !field.readOnly && field.isConnected && !document.hidden &&
     document.hasFocus() && field.matches(":focus");
   const send = (kind, text) => {
@@ -678,6 +708,8 @@ export function attachText(field, emit) {
         event.data && event.inputType?.startsWith("insert")) send("commit", event.data);
   }, options);
   field.addEventListener("blur", cancel, options);
+  document.addEventListener("freeze", () => { frozen=true; cancel(); }, options);
+  document.addEventListener("resume", () => { frozen=false; }, options);
   window.addEventListener("blur", cancel, options);
   document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); }, options);
   window.addEventListener("pagehide", () => { parked = true; cancel(); }, options);

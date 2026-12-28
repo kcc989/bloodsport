@@ -21,5 +21,19 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         page.evaluate("contract.close()")
         assert not errors,errors
         print("Chromium/WASM contract passed",trace)
+        page.evaluate("async()=>{window.probe=(await import('./events.js')).setup()}")
+        page.keyboard.insert_text("aé")
+        page.evaluate("probe.finishText()")
+        box=page.locator("canvas").bounding_box()
+        page.mouse.move(box["x"]+32,box["y"]+24)
+        for button in ("left","right"):
+            page.mouse.down(button=button)
+        for button in ("left","right"):
+            page.mouse.up(button=button)
+        page.mouse.wheel(0,16)
+        page.wait_for_function("probe.events.some(e=>e.kind===24 && e.b===4096)",timeout=4000)
+        page.evaluate("probe.finish()")
+        assert not errors,errors
+        print("Chromium text, wheel, chord and controller passed")
         browser.close()
     server.shutdown()

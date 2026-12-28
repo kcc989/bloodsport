@@ -58,3 +58,32 @@ The probe substitutes missing and denied browser services locally. It
 does not drive physical devices. Windows x64 and macOS arm64 have
 cross-link checks only in this run. Runtime conformance on those targets
 is unverified. See [desktop checks](../DESKTOP.md) for reproduction.
+
+## Separate physical bindings from text
+
+A synthetic AZERTY-style event carries physical Q and logical “a”.
+SDL_SCANCODE_Q and KeyboardEvent.code KeyQ both produce wire code 20
+even when keysym.sym or KeyboardEvent.key says “a”. Bind a physical
+profile to 20. For text, use platform_native.text_input and poll_entry,
+or attachText on a focused text control. Neither physical code nor
+logical key label can reconstruct composed text.
+
+The [SDL fixture](events.c) injects a UTF-8 commit, retries a short buffer
+at the same timestamp and verifies that disabling text stops delivery.
+The [browser fixture](events.js) inserts the same “aé” with Playwright,
+cancels synthetic preedit on freeze, rejects the late composition end and
+checks that changing the field to password blocks delivery. No installed
+keyboard layout or physical IME is assumed.
+
+The probes compare left/right button presses followed by left/right
+releases at logical point (32,24). DOM Pointer Events report intermediate
+button changes as moves. The host now emits the corresponding button
+edge as well as motion. Cancellation or lost capture releases tracked
+mouse buttons. Blur remains a bulk input reset. Wheel values are signed
+1/256 units with positive Y down. Retain the tag to distinguish browser
+pixels, lines and pages from SDL steps. Ctrl-wheel stays with the browser.
+
+SDL virtual and simulated standard browser controllers exercise axis
+zero at -32767 and left shoulder at button 4. The browser probe revokes
+access while held and checks for removal plus denied status. No physical
+controller, hardware timing or Windows/macOS runtime is covered.

@@ -16,8 +16,9 @@ echo 'Workspace {toolchain:"0.0.25",members:["input","platform","platform-native
 blood check
 blood test
 blood build contract_probe.main -o probe
-xvfb-run -a -n "$((300 + $$ % 10000))" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; python3 "$1"' sh "$base/x11.py"
+"${CC:-cc}" -Wall -Wextra -Werror -Iplatform-native "$base/events.c" platform-native/window.c -lSDL2 -o events
+xvfb-run -a -n "$((300 + $$ % 10000))" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; ./events && python3 "$1"' sh "$base/x11.py"
 mkdir public
-cp platform-web/host.js "$base/index.html" public/
+cp platform-web/host.js "$base"/{index.html,events.js} public/
 blood build platform_web --target wasm32-unknown-unknown --emit cdylib -o public/host.wasm
 python3 "$base/check.py"
