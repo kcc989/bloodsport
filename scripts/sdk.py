@@ -79,12 +79,16 @@ EFFECTS = ["packages/gfx/particles.wgsl", "packages/gfx/decal.wgsl",
            "packages/gfx/extract_particles.py", *EFFECT_INPUTS]
 TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
-GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW, BLOOM)
+# A Blood package that needs bgpu's packages beside it. It is not a workspace member here,
+# and an install gets it only when it names the adapter.
+NATIVE = ["backends/gfx-native/" + name for name in ("package.blood", "commands.blood", "capture.blood")]
+GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
 CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
 GFX_ADAPTERS = {
     "triangle": TRIANGLE,
     "commands": [*COMMANDS, READBACK, *CAPTURE],
+    "native": NATIVE,
     "indexed": [*INDEXED, *CAPTURE],
     "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
     "mesh": MESH,
@@ -361,6 +365,9 @@ def install(archive, dest, names, gfx_adapters=None):
             raise ValueError(f"graphics sources unavailable in this kit: {sorted(paths - available.keys())}")
         check_graphics(files, paths)
         lock["hosts"]["gfx"] = {path: available[path] for path in sorted(paths)}
+    elif "gfx" in lock.get("hosts", {}):
+        # Without bgpu's packages, this one would stop the caller's workspace from compiling.
+        lock["hosts"]["gfx"] = {path: digest for path, digest in lock["hosts"]["gfx"].items() if path not in NATIVE}
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
         for paths in lock["hosts"].values():
@@ -437,7 +444,7 @@ def pack(output, with_hosts=False, with_extras=False):
     blood = dict(sources(files, members))
     # The extractor also needs unregistered, pinned Bloodshot input files.
     files = {name: data for name, data in files.items()
-             if not name.endswith(".blood") or name in EFFECT_INPUTS}
+             if not name.endswith(".blood") or name in EFFECT_INPUTS or name in NATIVE}
     files.update(blood)
     if with_hosts:
         if public_shaders(files) != shader_paths:

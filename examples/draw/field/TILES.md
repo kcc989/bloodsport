@@ -19,8 +19,8 @@ device remain caller-owned.
 
 Use the [typed constructors](../../../packages/gfx/index_pass.blood).
 Forward the payload to `gfx.validate_stream` using a generated export.
-The [native host](tiles.c) sets `GfxCommands.stream` and the current
-output width and height. The [browser](tiles.js) passes true as the last
+The [native host](native/tiles.blood) gives the payload to `Commands.issue`,
+which always checks its bytes. The [browser](tiles.js) passes true as the last
 argument to `commandDevice` and supplies the dimensions to `submit`.
 The legacy validator cannot inspect payload bytes and refuses index uploads.
 
@@ -47,8 +47,8 @@ The legacy validator cannot inspect payload bytes and refuses index uploads.
   WGSL binding types and validation errors remain device responsibilities.
 * Structural rejection leaves the previous descriptors intact and issues
   no commands. Do not reuse a session after a device error. Recreate the
-  device and resources. The C capture utility is for blocking diagnostics
-  and terminates on mapping failure. Application code should handle loss
+  device and resources. The native capture package is for blocking
+  diagnostics and stops the program on mapping failure. Application code should handle loss
   using its own device callbacks.
 
 ## Evidence

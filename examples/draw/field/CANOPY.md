@@ -66,7 +66,7 @@ and multisample depth remain separate. Driver validation covers the final
 WGSL interface.
 
 The [browser check](canopy_test.py) compares screenshots and downloads
-with [native readback](canopy.c), checks light and shadow RGB against
+with [native readback](native/canopy.blood), checks light and shadow RGB against
 independent transfer calculations, counts draws and verifies disposal.
 The native check also replaces the mesh, verifies rejection of an
 ordinary sampler, and compares stored-map reuse with fresh draws.

@@ -166,7 +166,8 @@ python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
 
 | Selection | Installed host sources | Consumer |
 | --- | --- | --- |
-| `commands` | Native and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
+| `native` | Native command execution, capture and readback in Blood. It needs the bgpu packages in your workspace | [Field demos](../examples/draw/field/native.sh) |
+| `commands` | C and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
 | `shaders` | All public WGSL in the archive, including effects provenance when present | [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) uses this with commands |
 | `outline` | Depth contours and shadow transfer WGSL | [Beacon](../examples/draw/field/INK.md) uses this with commands |
 | `bloom` | Scene-linear bloom header, extraction, reduction, expansion, linear composition, grading and shared shadow WGSL | [Orbit](../examples/draw/field/ORBIT.md) uses this with commands |

@@ -100,7 +100,7 @@ After building, run the following from the repository root.
 python3 examples/draw/field/measure_aperture.py > target/aperture.json
 ```
 
-The [native benchmark](aperture.c) uses RGBA, a 512×320 target, 2560
+The [native benchmark](native/aperture.blood) uses RGBA, a 512×320 target, 2560
 candidates and a radius of 124. It discards five warmups and records
 25 samples. The first two intervals cover host planning and encoding
 through queue submission. The next three use pass timestamp pairs and

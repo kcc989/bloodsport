@@ -1,0 +1,46 @@
+namespace field
+
+fn native_tiles(mut f: Field) needs { Native } fails { Failed } {
+    f.begin(17, 56)
+    f.load(["tiles", "surface"])?
+    let l = f.capture.device.limits()
+    expect(support(l.max_bind_groups, l.max_storage_textures_per_shader_stage, l.max_texture_dimension_2d, l.max_compute_invocations_per_workgroup) != 0, "device limits")?
+    expect(support(1, 1, 640, 64) == 0, "low limits were accepted")?
+    let n = tiles(mut f.ops, mut f.data, 0, 0, 0)
+    expect(n == 17, "setup length")?
+    f.run(n, 56, false)?
+    f.expect_live(14)?
+    expect(f.table.storage_source(3) is .None, "tiles exist before a dispatch")?
+    let names = ["depth", "flat", "shift"]
+    for i in 0u32..3 {
+        n = tiles(mut f.ops, mut f.data, 1, if i != 1 { 1 } else { 0 }, if i == 2 { 11 } else { 0 })
+        expect(n == 4, "frame length")?
+        if i == 0 { f.refusals()? }
+        f.run(n, 56, true)?
+        save("${names[i.to_u64()]}.rgba", f.screen()?)?
+    }
+    let .Some(source) = f.table.storage_source(3) else { fail Failed { what: "no tiles" } }
+    let small = try { f.capture.read_rgba8(source, 32767)? }
+    expect(small is .Err, "a read passed its budget")?
+    save("tiles.rgba", f.pixels(.Some(source))?)?
+    f.run(tiles(mut f.ops, mut f.data, 2, 0, 0), 56, false)?
+    f.expect_live(0)?
+    expect(f.table.storage_source(3) is .None, "disposed tiles are readable")?
+}
+
+/// Batches that must change nothing: a draw before its dispatch, a wrong extent, and an index out of range.
+priv fn Field.refusals(mut f: Field) needs { Native } fails { Failed } {
+    let frame = [f.ops[0], f.ops[1], f.ops[2], f.ops[3]]
+    f.ops[0] = frame[2]
+    f.ops[1] = frame[3]
+    expect(!f.takes(2, 56, true), "tiles were drawn before their dispatch")?
+    for i in 0..4 { f.ops[i] = frame[i] }
+    f.table.width = 639
+    expect(!f.takes(4, 56, true), "a wrong extent was accepted")?
+    f.table.width = 640
+    f.ops[0] = gfx.upload(2, 0, 160, 48)
+    f.data[40] = 8
+    expect(!f.takes(4, 56, true), "an index out of range was accepted")?
+    expect(f.table.storage_source(3) is .None, "a refused batch wrote tiles")?
+    f.ops[0] = frame[0]
+}

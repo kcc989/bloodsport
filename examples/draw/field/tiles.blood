@@ -1,11 +1,9 @@
 namespace field
 
-@export("tile_validate")
 pub fn check_stream(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
     if gfx.validate_stream(mut slots,ops,payload,shaders) {1} else {0}
 }
 
-@export("tile_support")
 pub fn support(groups:u32,storage:u32,side:u32,invocations:u32) -> u32 {
     if groups>=2 && storage>=1 && side>=640 && invocations>=64 {1} else {0}
 }
@@ -23,7 +21,6 @@ priv fn quad(mut data:[u32],size:f32,z:f32) {
 }
 
 // Front geometry comes first. With depth disabled the second quad covers it.
-@export("tile_plan")
 pub fn tiles(mut ops:[gfx.Command],mut data:[u32],phase:u32,depth:u32,shift:u32) -> u32 {
     if ops.len<17 || data.len<56 { return 0 }
     if phase==0 {

@@ -7,7 +7,7 @@ http://127.0.0.1:8765/vesper.html. Click the lake to relocate the source.
 **Step** advances the current buffer by 125 ms. **Play** loops a three-second
 burst. Scrubbing replays from its seed. Alternate **Soft** and **Hard** at
 one second to inspect the nearest bank. The calibration modes replace the
-scene with a depth ramp. The [native host](vesper.c) runs offscreen with
+scene with a depth ramp. The [native host](native/vesper.blood) runs offscreen with
 `examples/draw/field/native.sh --vesper`.
 
 | Hard rejection at 1 s | Soft intersection at 1.875 s |

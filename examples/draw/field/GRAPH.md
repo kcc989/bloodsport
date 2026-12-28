@@ -32,7 +32,7 @@ the order. The SDK records no scene, scheduling policy or hidden draws.
 
 Use the [typed constructors](../../../packages/gfx/pass.blood) and the
 [payload validator](../../../packages/gfx/commands.blood) with the
-[web](graph.js) or [native](graph.c) host. Existing single-draw commands
+[web](graph.js) or [native](native/graph.blood) host. Existing single-draw commands
 also work outside explicit passes with their original clear behavior.
 
 * Use `color_texture` for reusable render targets with sampling and

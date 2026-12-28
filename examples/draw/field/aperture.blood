@@ -1,14 +1,12 @@
 namespace field
 
 /// Independent input stream. Caller can replace words 64..2624 before setup.
-@export("dust_seed")
 pub fn seed(mut data:[u32],salt:u32) -> u32 {
     if data.len<2624 { return 0 }
     for i in 0..2560 { data[64+i]=i.to_u32()^salt }
     1
 }
 
-@export("dust_plan")
 pub fn dust(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,y:u32,radius:u32,tick:u32,count:u32,bc:u32) -> u32 {
     if ops.len<24 || data.len<2624 || x>=512 || y>=320 || radius>1024 || count>2560 || phase>2 { return 0 }
     if phase==0 {

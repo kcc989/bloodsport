@@ -39,10 +39,17 @@ WebGPU controls the timing of underlying memory reclamation.
 Use [gfx.Command](../../../packages/gfx/commands.blood) records in a
 caller-owned array and supply contiguous payload bytes separately. Export
 a thin forwarder to `gfx.validate_commands` as in this example. Pass the
-forwarder to [commandDevice](../../../backends/gfx-web/commands.js) or
-initialize a zeroed [GfxCommands](../../../backends/gfx-wgpu/commands.h)
-with a borrowed device, queue, color format and validation callback. The
-application owns shader strings, output attachment and presentation.
+forwarder to [commandDevice](../../../backends/gfx-web/commands.js). A
+native Blood program needs no forwarder: it gives the records to
+[Commands.issue](../../../backends/gfx-native/commands.blood) with a borrowed
+device and its shader strings. A C program initializes a zeroed
+[GfxCommands](../../../backends/gfx-wgpu/commands.h). The application owns
+shader strings, output attachment and presentation.
+
+The native demos in [native/](native/main.blood) are one Blood program.
+[native.sh](native.sh) copies the packages of bgpu from `$WGPU_HOME/packages`
+into its build workspace, because Blood does not accept a package with
+`.Unsafe` as a Git dependency.
 
 * A handle is generation × 64 + slot. Use slots 1 through 63. Start at
   generation zero and advance that slot once per disposal. Each session
@@ -65,7 +72,7 @@ application owns shader strings, output attachment and presentation.
   batch leaves the resource table unchanged. Dispose groups before their
   dependencies. Pending queue work retains resources through completion.
   Submission does not wait. For CPU readback wait on a mapped staging
-  buffer, as in [native.c](native.c), or use browser queue completion.
+  buffer, as in [Capture](../../../backends/gfx-native/capture.blood), or use browser queue completion.
 * Use a trusted forwarder and module. Keep command storage, table and
   payload disjoint. Serialize calls per context. WebGPU validates WGSL,
   layout and capabilities. Successful submission means the structural
