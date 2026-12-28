@@ -32,6 +32,7 @@ pub fn main() needs { std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, bloodshot.RigError, bloodshot.PuppetError, bloodshot.Error, animation.SkinError } {
     check_hinge()?
     check_blend()?
+    check_contact()?
     for count in [1u64, 10u64, 50u64] { measure_skin(count)? }
     let data = triangle()
     let mesh = assets.load_glb(data.view_of(), assets.Primitive {})?
