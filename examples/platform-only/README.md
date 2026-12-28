@@ -421,9 +421,9 @@ NeedBytes leaves the destination unchanged. Retry with sufficient space
 after checking the size against your budget. Ignore all bytes on Rejected.
 A probe with an empty slice and a later read are independent operations.
 Keep files stable while loading. Call `close_assets(move root)` once on all
-exit paths. See [the complete Blood example](tests/read.blood.in).
+exit paths.
 
-The synchronous adapter allows 32 concurrent roots. It pins each root with
+The native adapter allows 32 concurrent roots. It pins each root with
 a directory descriptor and resolves each component with no-follow openat.
 Absolute paths, dot components, empty components, NULs, backslashes, colons,
 keys longer than 4096 bytes and components longer than 255 bytes are rejected.
@@ -447,3 +447,60 @@ Run `examples/platform-only/check-headless.sh` for source verification,
 directory rename, traversal, symlink, FIFO, descriptor lifetime and size
 tests plus a Chromium download, file selection and native byte comparison.
 The low descriptor limit in the native test checks repeated nested opens.
+
+### Asynchronous byte transport
+
+The application owns the byte budget, staging area and request lifetime.
+Only publish the staged bytes after Complete. On failure or cancellation,
+discard them and start a fresh request to retry. An application can then
+pass the completed slice to an asset loader. Catalog entries, validation,
+hashes, decoding and cooked resource lifetime belong above this service.
+Neither host fetches a URL or creates a resource handle.
+
+**Native example.** [The command-line reader](tests/read.blood.in) starts a
+request, closes the root immediately and polls from Blood. It stages up to
+16 MiB and sleeps on Pending. A frame loop can instead poll once per frame.
+
+1. Call `platform_native.begin_read(root, key, limit)` on the main thread.
+   Started owns a copy of the key and a duplicate directory descriptor.
+   Rejected creates no request. The same path restrictions as synchronous
+   access apply. Eight slots each hold at most 64 KiB of file data, a
+   4096-byte key and one worker thread. Slot exhaustion returns Failed.
+2. Call `poll_read(request, mut dst)` with a nonempty buffer. Poll doesn't
+   wait for disk I/O. Consume only the prefix reported by Chunk. The worker
+   waits until the application drains that chunk before reading more.
+   A size above the limit fails before delivering bytes. The initial file
+   length bounds the read. Premature EOF fails and later growth is ignored.
+3. `cancel_read(request)` discards unread bytes, prevents late delivery and
+   preserves an already terminal outcome. Call `close_read(move request)`
+   once on **every** Started path, including cancellation and errors. This
+   cancels unfinished work and joins the worker, so closing may wait on an
+   OS call. Keep all request operations on the main thread.
+
+**Browser example.** `startSelected(file, limit)` accepts an explicit File.
+Each pull reads a single slice with FileReader. The application owns the
+returned Uint8Array. It can call `request.cancel()` while awaiting a pull.
+A concurrent second pull reports Pending. Always close the request.
+
+```js
+const request = startSelected(file, byteBudget);
+try {
+  for (;;) {
+    const {status, bytes} = await request.next();
+    if (status === 0) { commit(); break; }
+    if (status < 0) { discard(status); break; }
+    stage(bytes);
+  }
+} finally {
+  request.close();
+}
+```
+
+The demo uses `readSelected(file, capacity, signal)` to collect these chunks
+into one bounded array. A new selection or shutdown aborts the previous
+read. The demo obtains a fresh WASM memory view after completion.
+
+For a single chunk, `platform.transfer_result(status, capacity)` maps
+positive counts to Chunk, zero to Complete, −7 to Pending, −8 to Cancelled,
+−9 to TooLarge and other negative codes to Rejected. Browser pulls have a
+65,536-byte capacity. The whole-file helper retains the read_result ABI.

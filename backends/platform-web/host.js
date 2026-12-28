@@ -319,17 +319,84 @@ export function attachText(field, emit) {
   return () => lifetime.abort();
 }
 
-// Read only an explicitly selected File. No path resolution or ambient directory.
-export async function readSelected(file, capacity) {
-  if (typeof File !== "function" || typeof File.prototype.arrayBuffer !== "function")
-    return {status:-6};
-  if (!(file instanceof File) || !Number.isSafeInteger(capacity) || capacity < 0)
-    return {status:-2};
-  if (file.size > capacity) return {status:-16-file.size};
+// One request per explicitly granted File. Pull one chunk at a time so a slow
+// consumer never builds a queue. next() transfers the chunk to the application.
+export function startSelected(file, limit) {
+  let terminal = null, active = null, offset = 0;
+  if (typeof File !== "function" || typeof FileReader !== "function")
+    terminal = -6;
+  else if (!(file instanceof File) || !Number.isSafeInteger(limit) || limit < 0)
+    terminal = -2;
+  else if (file.size > limit) terminal = -9;
+  else if (!file.size) terminal = 0;
+
+  function stop(status) {
+    if (terminal === null || status === -5) terminal = status;
+    file = null;
+    if (active) {
+      const {reader, finish} = active;
+      finish(terminal);
+      reader.abort();
+    }
+  }
+  async function next() {
+    if (terminal !== null) return {status:terminal};
+    if (active) return {status:-7};
+    const end = Math.min(offset + 65536, file.size);
+    return new Promise(resolve => {
+      const reader = new FileReader();
+      function finish(status, bytes) {
+        if (active?.reader !== reader) return;
+        reader.onload = reader.onerror = reader.onabort = null;
+        active = null;
+        if (status < 0) terminal = status;
+        else {
+          offset = end;
+          if (offset === file.size) terminal = 0;
+        }
+        resolve(bytes ? {status, bytes} : {status});
+      }
+      function failed(error) {
+        finish(error?.name === "NotAllowedError" || error?.name === "SecurityError" ? -4 :
+               error?.name === "NotFoundError" ? -3 : -1);
+      }
+      active = {reader, finish};
+      reader.onerror = () => failed(reader.error);
+      reader.onabort = () => finish(-8);
+      reader.onload = () => {
+        const bytes = new Uint8Array(reader.result);
+        if (bytes.length !== end - offset) finish(-1);
+        else finish(bytes.length, bytes);
+      };
+      try { reader.readAsArrayBuffer(file.slice(offset, end)); }
+      catch (error) { failed(error); }
+    });
+  }
+  return {next, cancel:() => stop(-8), close:() => stop(-5)};
+}
+
+// Convenience collector. Only this caller allocates a full destination and
+// publishes it after successful EOF. Preserve the original short-buffer ABI.
+export async function readSelected(file, capacity, signal) {
+  const request = startSelected(file, capacity);
+  signal?.addEventListener("abort", request.cancel, {once:true});
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    return bytes.length === file.size ? {status:bytes.length, bytes} : {status:-1};
-  } catch (error) {
-    return {status:error.name === "NotAllowedError" ? -4 : error.name === "NotFoundError" ? -3 : -1};
+    let bytes, offset = 0;
+    for (;;) {
+      if (signal?.aborted) return {status:-8};
+      const chunk = await request.next();
+      if (signal?.aborted) return {status:-8};
+      if (chunk.status === -9) return {status:-16-file.size};
+      if (chunk.status < 0) return {status:chunk.status};
+      bytes ??= new Uint8Array(file.size);
+      if (!chunk.status) return {status:offset, bytes};
+      bytes.set(chunk.bytes, offset);
+      offset += chunk.status;
+    }
+  } catch {
+    return {status:-1};
+  } finally {
+    signal?.removeEventListener("abort", request.cancel);
+    request.close();
   }
 }
