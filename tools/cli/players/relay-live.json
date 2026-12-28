@@ -1,0 +1,42 @@
+{
+  "name": "relay-milestones",
+  "trace_schema": {
+    "id": "relay.milestones.v1",
+    "streams": {
+      "action.name":{"kind":"event","type":"string","per_tick":true},
+      "action.accepted":{"kind":"event","type":"boolean","per_tick":true},
+      "mission.before":{"kind":"event","type":"string","per_tick":true},
+      "mission.status":{"kind":"event","type":"string","per_tick":true},
+      "mission.jumps":{"kind":"event","type":"integer","per_tick":true},
+      "mission.tick":{"kind":"event","type":"integer","per_tick":true},
+      "mission.progress":{"kind":"event","type":"string","per_tick":true}
+    }
+  },
+  "record_actions": {
+    "observe":[{"stream":"action.accepted","values":[true]}],
+    "route":[{"stream":"action.accepted","values":[true]},{"stream":"mission.status","values":["Jump to cross"]}],
+    "pause":[{"stream":"action.accepted","values":[true]},{"stream":"mission.status","values":["Paused"]}],
+    "resume":[{"stream":"action.accepted","values":[true]},{"stream":"mission.status","values":["Jump to cross"]}],
+    "jump":[{"stream":"action.accepted","values":[true]},{"stream":"mission.status","values":["Delivered"]}],
+    "key-jump":[{"stream":"action.accepted","values":[true]},{"stream":"mission.status","values":["Delivered"]}],
+    "reset":[{"stream":"mission.status","values":["Ready"]},{"stream":"mission.tick","values":[0]}]
+  },
+  "scenarios": {
+    "delivery": {
+      "inputs": ["observe","route","pause","resume","key-jump","reset"],
+      "expect": [
+        {"tick":0,"stream":"action.accepted","values":[true]},
+        {"tick":1,"stream":"action.accepted","values":[true]},
+        {"tick":1,"stream":"mission.status","values":["Jump to cross"]},
+        {"tick":2,"stream":"action.accepted","values":[true]},
+        {"tick":2,"stream":"mission.status","values":["Paused"]},
+        {"tick":3,"stream":"action.accepted","values":[true]},
+        {"tick":3,"stream":"mission.status","values":["Jump to cross"]},
+        {"tick":4,"stream":"action.accepted","values":[true]},
+        {"tick":4,"stream":"mission.status","values":["Delivered"]},
+        {"tick":5,"stream":"mission.status","values":["Ready"]},
+        {"tick":5,"stream":"mission.tick","values":[0]}
+      ]
+    }
+  }
+}

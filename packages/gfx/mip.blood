@@ -1,0 +1,102 @@
+namespace gfx
+
+/// The caller passes actual device limits, in texels and layers.
+pub struct SampleLimits { pub dimension:u32, pub layers:u32 }
+@derive(std.Eq)
+pub enum MipStatus { Ready, Extent, View, Levels, Unsupported, Alignment, Capacity }
+
+/// Validate a packed texture independently of a particular command stream.
+pub fn check_mips(d:MipChain,limits:SampleLimits,bytes:u32) -> MipStatus {
+    if d.width==0 || d.height==0 || d.width>8192 || d.height>8192 { return .Extent }
+    let view_ok=match d.view {
+        .Plane => d.layers==1
+        .Cube => d.layers==6 && d.width==d.height
+        .Array2D => d.layers>=1 && d.layers<=256
+    }
+    if !view_ok { return .View }
+    if d.levels==0 || d.levels>14 || (d.width>>(d.levels-1)==0 && d.height>>(d.levels-1)==0) { return .Levels }
+    if d.width>limits.dimension || d.height>limits.dimension || d.layers>limits.layers { return .Unsupported }
+    if !mip_bounds(sampled_texture(1,d),bytes) { return .Capacity }
+    .Ready
+}
+
+/// Downsample linear packed RGBA8/BGRA8 in caller storage. Each level
+/// contains all layers. Integer partitions include odd trailing texels.
+pub fn generate_mips(mut words:[u32],d:MipChain,limits:SampleLimits) -> MipStatus {
+    if d.source%4!=0 { return .Alignment }
+    let linear=match d.format { .RGBA8 => true, .BGRA8 => true, .SRGB8 => false, .R8 => false }
+    if !linear { return .Unsupported }
+    let size=if words.len>1073741823 {0xffffffffu32} else {words.len.to_u32()*4}
+    let status=check_mips(d,limits,size)
+    if status!=.Ready { return status }
+    let w=d.width
+    let h=d.height
+    let start=d.source/4
+    for level in 1u32..d.levels {
+        let nw=if w>1 {w/2} else {1u32}
+        let nh=if h>1 {h/2} else {1u32}
+        let dst=start+w*h*d.layers
+        for layer in 0u32..d.layers {
+            let base=start+w*h*layer
+            for y in 0u32..nh {
+                for x in 0u32..nw {
+                    let sums=[0u32;4]
+                    let count=0u32
+                    for j in (y*h/nh)..((y+1)*h/nh) {
+                        for i in (x*w/nw)..((x+1)*w/nw) {
+                            let texel=words[(base+j*w+i).to_u64()]
+                            for c in 0..4 { sums[c]=sums[c]+((texel>>(8*c.to_u32()))&255) }
+                            count=count+1
+                        }
+                    }
+                    let result=0u32
+                    for c in 0..4 { result=result|(((sums[c]+count/2)/count)<<(8*c.to_u32())) }
+                    words[(dst+(layer*nh+y)*nw+x).to_u64()]=result
+                }
+            }
+        }
+        start=dst
+        w=nw
+        h=nh
+    }
+    .Ready
+}
+
+test "mip generation checks capacity before writing and isolates layers" {
+    let limits=SampleLimits {dimension:8192,layers:256}
+    let d=MipChain {width:3,height:1,layers:2,view:.Array2D,levels:2,format:.RGBA8,source:4}
+    let words=[99u32,0,0,0xff120603,2,5,8,0,0,77]
+    assert generate_mips(mut words,d,limits)==.Ready
+    assert words[7]==0x55060201 && words[8]==5 && words[9]==77 && words[0]==99
+    let small=[42u32;8]
+    assert generate_mips(mut small,d,limits)==.Capacity && small[7]==42
+    assert check_mips(d,SampleLimits {dimension:3,layers:1},36)==.Unsupported
+    d.view=.Cube
+    assert check_mips(d,limits,36)==.View
+    d.width=1
+    d.layers=6
+    assert check_mips(d,limits,36)==.Levels
+    d.levels=1
+    d.format=.SRGB8
+    assert generate_mips(mut words,d,limits)==.Unsupported
+    let slots=[Command {};64]
+    assert validate_commands(mut slots,[sampled_texture(1,d),finish()],28,0)
+    d.view=.Array2D
+    d.width=8192
+    d.height=8192
+    d.layers=256
+    assert !validate_commands(mut slots,[sampled_texture(2,d),finish()],0xffffffff,0)
+}
+
+test "depth sampling needs a stored, inactive Depth32Float attachment" {
+    let slots=[Command {};64]
+    let group=bind_group(3,BindDesc {pipeline:2,resources:[1,0,0,0]})
+    assert validate_commands(mut slots,[depth_texture(1,4,4),compute_pipeline(2,0),group,color_texture(4,4,4),finish()],0,1)
+    let compute=dispatch(Dispatch {group:3,x:1})
+    let attachments=Attachments {color:ColorAttachment {target:4},depth:DepthAttachment {target:1}}
+    assert !validate_commands(mut slots,[compute,finish()],0,1)
+    assert validate_commands(mut slots,[begin_pass(attachments),end_pass(),compute,finish()],0,1)
+    attachments.depth.discard=true
+    assert !validate_commands(mut slots,[begin_pass(attachments),end_pass(),compute,finish()],0,1)
+    assert validate_commands(mut slots,[compute,finish()],0,1)
+}

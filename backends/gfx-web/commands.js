@@ -49,23 +49,24 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
             binding={buffer:object};
             break;
           case 2: {
-            const levels=(e>>>8)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm"][e&255];
-            object=device.createTexture({label,size:[a,b],mipLevelCount:levels,format:d===2?"depth32float":d===5?"depth24plus-stencil8":format,
+            const layers=((e>>>16)&255)+1,dimension=["2d","2d-array","cube"][e>>>24];
+            const levels=((e>>>8)&255)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm"][e&255];
+            object=device.createTexture({label,size:[a,b,layers],mipLevelCount:levels,format:d===2?"depth32float":d===5?"depth24plus-stencil8":format,
               sampleCount:d===4?4:d===5?c:1,
-              usage:d===2 || d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
+              usage:d===2 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING : d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
                 (d===3 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST :
                  d===1 ? GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC : GPUTextureUsage.COPY_DST)});
             if (!d) {
               let width=a,height=b,offset=c;
               for (let mipLevel=0;mipLevel<levels;mipLevel++) {
                 const bytesPerRow=width*(format==="r8unorm"?1:4);
-                device.queue.writeTexture({texture:object,mipLevel},bytes,{offset,bytesPerRow},[width,height]);
-                offset+=bytesPerRow*height;
+                device.queue.writeTexture({texture:object,mipLevel},bytes,{offset,bytesPerRow,rowsPerImage:height},[width,height,layers]);
+                offset+=bytesPerRow*height*layers;
                 width=Math.max(1,width>>1);
                 height=Math.max(1,height>>1);
               }
             }
-            binding=object.createView();
+            binding=object.createView({dimension});
             break;
           }
           case 3: {
@@ -98,7 +99,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
           case 6:
             pipeline=resources.get(a).object;
             dynamic=resources.get(a).dynamic;
-            object=device.createBindGroup({label,layout:pipeline.getBindGroupLayout(f),
+            object=device.createBindGroup({label,layout:pipeline.getBindGroupLayout(f&1),
               entries:[b,c,d,e].filter(Boolean).map((key,binding)=>({binding,resource:dynamic?{buffer:resources.get(key).object,size:dynamic[binding]}:resources.get(key).binding}))});
             break;
           case 7:

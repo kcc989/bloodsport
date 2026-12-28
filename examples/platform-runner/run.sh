@@ -23,12 +23,19 @@ web() {
     cp "$base"/index.html "$root"/backends/platform-web/host.js public/
     blood build runner --emit cdylib --target wasm32-unknown-unknown -o public/runner.wasm
 }
+profile() {
+    [[ -f "$1" ]] || return 1
+    local n
+    n=$(wc -c < "$1")
+    [[ $n -eq 40 || $n -eq 104 ]]
+}
 case ${1:-check} in
+    pad) replay; printf '\002' | "$work/replay" ;;
     native)
         native
         cd "$caller"
         if [[ $# == 2 ]]; then
-            [[ -f "$2" && $(wc -c < "$2") -eq 40 ]]
+            profile "$2"
             "$work/native" < "$2"
         else "$work/native" </dev/null; fi ;;
     export)
@@ -38,9 +45,10 @@ case ${1:-check} in
     replay)
         replay
         cd "$caller"
-        [[ -f "$2" && -f "$3" && $(wc -c < "$2") -eq 40 ]]
+        profile "$2" && [[ -f "$3" ]] || exit 2
         cat -- "$2" "$3" | "$work/replay" ;;
     web) web; python3 -m http.server "${PORT:-8080}" --directory public --bind 127.0.0.1 ;;
+    bench) web; node "$base/bench.mjs" ;;
     targets)
         for target in macos-arm64 windows-x64; do
             blood build runner_native.main --target "$target" --emit ir -o "$target"
@@ -52,6 +60,8 @@ case ${1:-check} in
         native
         replay
         web
+        "${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Ibackends/platform-native \
+            "$base/controller.c" backends/platform-native/window.c -lSDL2 -o controller
         xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'PLATFORM_XVFB=$DISPLAY python3 "$1"' sh "$base/check.py" ;;
     *) exit 2 ;;
 esac
