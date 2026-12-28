@@ -14,7 +14,14 @@ const api=(await WebAssembly.instantiateStreaming(fetch("./pulse.wasm"))).instan
 const canvases=[...document.querySelectorAll("canvas")];
 if(location.search==="?test") window.fixture={api,canvases,mount};
 else {
-  const open=i=>mount(api,canvases[i],i?"J3":"K4");
+  const gpu=location.search==="?gpu";
+  const factory=gpu ? (await import("./gpu.js")).mountGPU : mount;
+  const code=gpu ? await (await fetch("./list.wgsl")).text() : "";
+  const open=i=>{
+    const view=factory(api,canvases[i],i?"J3":"K4",code);
+    view.retry?.();
+    return view;
+  };
   const views=[open(0),open(1)];
   document.querySelectorAll("button").forEach((button,i)=>{
     button.onclick=()=>{
@@ -23,6 +30,12 @@ else {
       button.textContent=(views[i]?"Unmount ":"Mount ")+(i?"J":"K");
     };
   });
+  if(gpu) canvases.forEach((canvas,i)=>{
+    const button=document.createElement("button");
+    button.textContent="Retry "+canvas.getAttribute("aria-label");
+    button.onclick=()=>views[i]?.retry();
+    document.querySelector("p:last-of-type").append(button);
+  });
   const output=document.querySelector("output");
   let frame;
   const render=()=>{
@@ -30,7 +43,7 @@ else {
       if(!view) return "off";
       const state=view.state();
       if(state.full) return "full";
-      return view.frame()() ? state.presses : "lost";
+      return view.frame()() ? state.presses : (state.status ?? "lost");
     }).join(" / ");
     if(output.value!==text) output.value=text;
     frame=requestAnimationFrame(render);

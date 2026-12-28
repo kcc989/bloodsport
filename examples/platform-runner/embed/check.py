@@ -8,7 +8,8 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     Thread(target=server.serve_forever,daemon=True).start()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"),
-            args=["--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+            args=["--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader",
+                  "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
         page=browser.new_page()
         errors=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
@@ -37,6 +38,22 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         expect("off / 1")
         page.locator("button").first.click()
         expect("0 / 1")
+        page.goto(f"http://127.0.0.1:{server.server_port}/?test")
+        page.wait_for_function("!!window.fixture")
+        before=counts()
+        print(page.evaluate("async () => (await import('./gpu-probe.js')).probe(fixture)"))
+        after=counts()
+        print("WebGPU page listeners",before,after)
+        assert before==after
+        page.goto(f"http://127.0.0.1:{server.server_port}/?gpu")
+        expect("0 / 0")
+        page.locator("canvas").first.click()
+        page.keyboard.press("k")
+        expect("1 / 0")
+        page.evaluate('document.querySelector("canvas").getContext("webgpu").getConfiguration().device.destroy()')
+        expect("lost / 0")
+        page.get_by_text("Retry K").click()
+        expect("1 / 0")
         assert not errors,errors
         browser.close()
     server.shutdown()
