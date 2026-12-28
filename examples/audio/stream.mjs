@@ -1,5 +1,5 @@
 import { decodeStereo16 } from "./pcm16.mjs";
-import { capabilities, observeDevice, openStream, selectDevice } from "./output.mjs";
+import { capabilities, observeDevice, openStream, openWorkerStream, bindProducer, selectDevice } from "./output.mjs";
 
 function check(ok, label) {
   if (!ok) throw new Error(label);
@@ -44,7 +44,32 @@ async function voices() {
   }
 }
 
+async function lifecycle() {
+  const ctx = new AudioContext({ sampleRate: 48000, sinkId: {type:"none"} });
+  try {
+    for (const stopContext of [false, true]) {
+      const owner = await openWorkerStream(ctx, 128);
+      const stream = bindProducer(owner.endpoint);
+      let refused = false;
+      try { bindProducer(owner.endpoint); } catch (e) { refused = e instanceof TypeError; }
+      check(refused, "duplicate producer");
+      const block = new Float32Array(256);
+      check(stream.push(block) && !stream.push(block), "worker capacity");
+      const synced = stream.sync();
+      check(!await stream.sync() && await synced, "bounded worker sync");
+      const wait = stream.waitForRoom(128, 128, 3000);
+      if (stopContext) await ctx.close();
+      else check(owner.close(), "owner close");
+      check(!await wait && stream.stats().state === "closed", "cancel pending worker");
+      check(!stream.push(block) && !owner.close() && !stream.close(), "stale worker");
+    }
+  } finally {
+    if (ctx.state !== "closed") await ctx.close();
+  }
+}
+
 export async function testStream() {
+  await lifecycle();
   const { overlapMeanUs, spatialMaxError } = await voices();
   const missing = new DOMException("Unavailable output", "NotFoundError");
   const unavailable = { setSinkId: async () => { throw missing; } };

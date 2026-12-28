@@ -93,7 +93,7 @@ export async function selectDevice(context, sink) {
 }
 
 const modules = new WeakMap();
-export async function openStream(context, capacity, destination = context.destination, traceBlocks = 0) {
+async function queueNode(context, capacity, traceBlocks) {
   if (!Number.isInteger(traceBlocks) || traceBlocks < 0 || traceBlocks > 4096)
     throw new RangeError("Trace capacity must be 0–4096 blocks");
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576)
@@ -109,13 +109,86 @@ export async function openStream(context, capacity, destination = context.destin
   }
   await modules.get(context);
   if (context.state === "closed") throw new Error("Audio context closed");
-  const node = new AudioWorkletNode(context, "bloodsport-stereo-queue", {
+  return new AudioWorkletNode(context, "bloodsport-stereo-queue", {
     numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
     processorOptions: { capacity, traceBlocks },
   });
+}
+
+export async function openStream(context, capacity, destination = context.destination, traceBlocks = 0) {
+  const node = await queueNode(context, capacity, traceBlocks);
+  const stream = producer(node.port, capacity, context.sampleRate, traceBlocks, context, dispose);
+  function dispose() {
+    context.removeEventListener("statechange", onState);
+    node.onprocessorerror = null;
+    node.disconnect();
+  }
+  function onState() { if (context.state === "closed") stream.close(); }
+  node.onprocessorerror = stream.fail;
+  context.addEventListener("statechange", onState);
+  try { node.connect(destination); }
+  catch (error) { stream.close(); throw error; }
+  return stream.api;
+}
+
+// Transfer only the endpoint to the caller's dedicated worker. The page
+// retains the graph and can tear it down even if the worker is killed.
+export async function openWorkerStream(context, capacity, destination = context.destination) {
+  const node = await queueNode(context, capacity, 0);
+  const {port1, port2} = new MessageChannel();
+  // Cancellation must reach the worker even after the context has stopped.
+  const control = new MessageChannel();
+  let closed = false;
+  function finish(reason) {
+    if (closed) return false;
+    closed = true;
+    control.port1.postMessage(reason);
+    control.port1.close();
+    context.removeEventListener("statechange", onState);
+    node.onprocessorerror = null;
+    node.port.onmessage = null;
+    node.port.postMessage(null);
+    node.port.close();
+    node.disconnect();
+    return true;
+  }
+  function close() { return finish("closed"); }
+  function onState() { if (context.state === "closed") close(); }
+  context.addEventListener("statechange", onState);
+  node.onprocessorerror = () => finish("failed");
+  node.port.onmessage = close;
+  try {
+    node.port.postMessage({producer:port1}, [port1]);
+    node.connect(destination);
+  } catch (error) {
+    port2.close();
+    control.port2.close();
+    close();
+    throw error;
+  }
+  return Object.freeze({endpoint:Object.freeze({port:port2, control:control.port2, capacity, sampleRate:context.sampleRate}), close});
+}
+
+const bound = new WeakSet();
+export function bindProducer({port, control, capacity, sampleRate}) {
+  if (!(port instanceof MessagePort) || !(control instanceof MessagePort) || port === control ||
+      bound.has(port) || bound.has(control) ||
+      !Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576 ||
+      !Number.isFinite(sampleRate) || sampleRate <= 0) throw new TypeError("Invalid endpoint");
+  bound.add(port);
+  bound.add(control);
+  const stream = producer(port, capacity, sampleRate, 0, null, () => {
+    control.onmessage = null;
+    control.close();
+  });
+  control.onmessage = ({data}) => data === "failed" ? stream.fail() : stream.close();
+  return stream.api;
+}
+
+function producer(port, capacity, sampleRate, traceBlocks, context, dispose) {
   const waiting = [];
   const stamps = traceBlocks ? new Float64Array(traceBlocks * 7) : null;
-  const frame = () => Math.round(context.currentTime * context.sampleRate);
+  const frame = () => Math.round(context.currentTime * sampleRate);
   let submitted = 0, snapshot = null, ackEnd = -1, ackReceived = -1, ackPending = 0;
   let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
   let gaps=0, resumed=0, cancelled=0, openGap=0, longest=0, peak=0;
@@ -131,19 +204,18 @@ export async function openStream(context, capacity, destination = context.destin
   }
   function active() { return state === "ready" || state === "started"; }
   function usable() {
-    if (context.state === "closed") finish("closed");
+    if (context?.state === "closed") finish("closed");
     return active();
   }
-  function onState() { if (context.state === "closed") finish("closed"); }
+
   function finish(reason) {
     if (!active() && !resetting) return false;
     state = reason;
     settle(false);
-    context.removeEventListener("statechange", onState);
-    node.port.onmessage = node.onprocessorerror = null;
-    node.port.postMessage(null);
-    node.port.close();
-    node.disconnect();
+    port.onmessage = null;
+    port.postMessage(null);
+    port.close();
+    dispose();
     pending = 0;
     snapshot?.(null);
     snapshot = null;
@@ -152,7 +224,8 @@ export async function openStream(context, capacity, destination = context.destin
     for (const resolve of waiting.splice(0)) resolve(false);
     return true;
   }
-  node.port.onmessage = ({ data }) => {
+  port.onmessage = ({ data }) => {
+    if (data === null) { finish("closed"); return; }
     if (data.timeline && snapshot) {
       const blocks = [];
       for (let i = 0; i < Math.min(data.accepted, traceBlocks); ++i) {
@@ -203,16 +276,12 @@ export async function openStream(context, capacity, destination = context.destin
     underruns += missed;
     if (wake && pending <= wake.limit) settle(true);
   };
-  node.onprocessorerror = () => finish("failed");
-  context.addEventListener("statechange", onState);
-  try { node.connect(destination); }
-  catch (error) { finish("failed"); throw error; }
-  return Object.freeze({
+  return {close: () => finish("closed"), fail: () => finish("failed"), api: Object.freeze({
     timeline() {
       if (!stamps || snapshot || !usable()) return Promise.resolve(null);
       return new Promise(resolve => {
         snapshot = resolve;
-        node.port.postMessage("timeline");
+        port.postMessage("timeline");
       });
     },
     reset() {
@@ -221,14 +290,14 @@ export async function openStream(context, capacity, destination = context.destin
       settle(false);
       return new Promise(resolve => {
         resetting = resolve;
-        node.port.postMessage("reset");
+        port.postMessage("reset");
       });
     },
     sync() {
-      if (!usable()) return Promise.resolve(false);
+      if (!usable() || (!context && waiting.length)) return Promise.resolve(false);
       return new Promise(resolve => {
         waiting.push(resolve);
-        node.port.postMessage("sync");
+        port.postMessage("sync");
       });
     },
     refill(target, block, maxExtraFrames = 0) {
@@ -239,7 +308,7 @@ export async function openStream(context, capacity, destination = context.destin
       if (!usable()) return state;
       // A delayed consumption report can include frames already played.
       // Age is a hint only. Never release reservations or exceed capacity.
-      if (maxExtraFrames && ackEnd >= 0 && ackPending) {
+      if (context && maxExtraFrames && ackEnd >= 0 && ackPending) {
         const age = Math.max(0, frame() - ackEnd);
         target = Math.min(capacity, target + Math.min(maxExtraFrames, age, ackPending));
       }
@@ -247,7 +316,7 @@ export async function openStream(context, capacity, destination = context.destin
     },
     health() {
       usable();
-      const ms = 1000 / context.sampleRate;
+      const ms = 1000 / sampleRate;
       return { gaps, resumed, cancelled, emptyQuanta, partialQuanta, firstGapAt, lastGapAt,
         lastDiscardAt, lastDiscardFrames, openGapFrames: openGap, longestGapFrames: longest,
         longestGapMs: longest * ms, queuedMs: pending * ms, peakQueuedMs: peak * ms };
@@ -282,7 +351,7 @@ export async function openStream(context, capacity, destination = context.destin
         stamps[at+5] = ackEnd;
         stamps[at+6] = ackReceived;
       }
-      node.port.postMessage(last ? {last: copy} : copy, [copy.buffer]);
+      port.postMessage(last ? {last: copy} : copy, [copy.buffer]);
       if (stamps && submitted < traceBlocks) {
         stamps[at+3] = frame();
         ++submitted;
@@ -292,14 +361,14 @@ export async function openStream(context, capacity, destination = context.destin
       peak = Math.max(peak, pending);
       return true;
     },
-    start(at) {
+    start(at = context ? undefined : 0) {
       if (!usable() || state !== "ready") return false;
-      const frame = Math.round(time(at) * context.sampleRate);
+      const frame = Math.round(time(at) * sampleRate);
       if (!Number.isSafeInteger(frame)) throw new RangeError("Invalid frame");
-      node.port.postMessage(frame);
+      port.postMessage(frame);
       state = "started";
       return true;
     },
     close() { return finish("closed"); },
-  });
+  })};
 }

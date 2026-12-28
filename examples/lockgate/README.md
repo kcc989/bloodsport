@@ -569,22 +569,22 @@ measurements use a silent browser sink.
 
 #### Running with the source kit
 
-This example also ran with the host-enabled kit at `5da9bb9`. The kit
-provides navigation, physics, Blood audio and the browser audio adapter.
-Copy the sample and the separate SDL adapter from the same checkout as
-the application. The normal Lockgate compiler and host prerequisites
+Select navigation, physics, Blood audio and the SDL adapter directly
+from a host-enabled kit with the native roots. Copy only the application
+from the matching checkout. The normal Lockgate compiler and host prerequisites
 still apply. Set `BLOOD` to an absolute compiler path for the new tree.
 
 ```sh
 stage=$(mktemp -d)
 python3 scripts/sdk.py "$stage/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/sdk" \
-    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics
+    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics \
+    --package audio_sdl --package platform_native
 python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" \
-    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics
+    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics \
+    --package audio_sdl --package platform_native
 mkdir -p "$stage/sdk/examples"
 cp -r examples/lockgate "$stage/sdk/examples/"
-cp -r backends/audio-sdl "$stage/sdk/backends/"
 cd "$stage/sdk"
 sh examples/lockgate/build.sh
 python3 examples/lockgate/soak.py --cycles 2
