@@ -1,7 +1,6 @@
 namespace draw
 
 /// Each host pump calls the application once with raw pointer coordinates.
-@export("draw_frame")
 pub fn frame(mut output: [gfx.Triangle], width: u32, height: u32, x: f32, y: f32) -> u32 {
     let r = std.num.min<f32>(width.to_f32(), height.to_f32()) * 0.36
     gfx.submit(mut output, width, height, gfx.Triangle {

@@ -32,15 +32,15 @@ scripts/bgpu.sh
 WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/draw/build.sh
 ```
 
-This also builds the same application as a native shared library, checks a
+This also builds the same application as a native Blood program with
+[TrianglePass](../../backends/gfx-native/triangle.blood), checks a
 suspended frame and two different input positions, and writes tightly packed
 640×400 RGBA8 frames to `target/draw/{center,moved}.rgba`. The blocking
 readback belongs only to the capture program. The native backend borrows
 the device, queue, encoder and texture view. Keep one pass per in-flight
 encoding and submit the encoder before the next write to that slot. Close
-each pass in place, without copying its owning struct. The browser target
-owns its buffers and canvas configuration and borrows the device. Closing
-either pass twice is safe. Both hosts copy one 64-byte record at submission.
+each pass once. The browser target owns its buffers and canvas
+configuration and borrows the device. Both hosts copy one 64-byte record at submission.
 Neither host retains Blood pointers.
 
 ## Reproduce the evidence

@@ -1,0 +1,243 @@
+namespace gfx_native
+
+/// What a [[DrawList]] draws, by the mesh index of `gfx.Draw`.
+@derive(Copy)
+priv struct ListMesh {
+    vertices: bgpu.Buffer
+    /// None makes the vertices a line list.
+    indices: Option<bgpu.Buffer> = .None
+    /// In vertices.
+    capacity: u32
+    /// The length that a draw can use, in indices or in line vertices.
+    count: u32 = 0
+}
+
+@derive(Copy)
+priv struct ListMaterial {
+    paint: bgpu.Buffer
+    solid: bgpu.BindGroup
+    lines: bgpu.BindGroup
+}
+
+/// Depth-tested opaque draws of `gfx.Draw` rows. It owns its meshes, materials and depth buffer.
+///
+/// An index stays valid until its mesh or material is removed. A later one can then get the same index.
+pub struct DrawList {
+    priv solid: bgpu.RenderPipeline
+    priv lines: bgpu.RenderPipeline
+    priv view: bgpu.Buffer
+    priv draws: bgpu.Buffer
+    priv capacity: u64
+    priv meshes: Vec<Option<ListMesh>> = []
+    priv materials: Vec<Option<ListMaterial>> = []
+    priv depth: Option<bgpu.TextureView> = .None
+}
+
+/// `capacity` is the largest number of draws in a pass, at most 2,097,152. `shader` is the source of backends/gfx-web/list.wgsl.
+pub fn DrawList.open(d: bgpu.Device, format: bgpu_types.TextureFormat, capacity: u32, shader: str) -> DrawList needs { bgpu.Gpu, std.Log } {
+    assert capacity != 0 && capacity <= 1 << 21
+    let module = d.create_shader_module(source: .Wgsl(shader))
+    let solid = list_pipeline(d, module, format, false)
+    let lines = list_pipeline(d, module, format, true)
+    d.drop(module)
+    DrawList {
+        solid
+        lines
+        view: filled_later(d, 96, bgpu_types.BufferUsages.UNIFORM)
+        draws: filled_later(d, 64 * capacity.to_u64(), bgpu_types.BufferUsages.STORAGE)
+        capacity: capacity.to_u64()
+    }
+}
+
+priv fn list_pipeline(d: bgpu.Device, module: bgpu.ShaderModule, format: bgpu_types.TextureFormat, is_lines: bool) -> bgpu.RenderPipeline needs { bgpu.Gpu, std.Log } {
+    let position = [bgpu_types.VertexAttribute { format: .Float32x3, offset: 0, shader_location: 0 }]
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(bgpu_types.ColorTargetState { format })]
+    d.create_render_pipeline(
+        vertex: bgpu.VertexState { module, entry_point: "project", buffers: [.Some(bgpu_core.VertexBufferLayout { array_stride: 12, attributes: position })] },
+        fragment: .Some(bgpu.FragmentState { module, entry_point: if is_lines { "ink" } else { "shade" }, targets: move targets }),
+        primitive: bgpu_types.PrimitiveState { topology: if is_lines { .LineList } else { .TriangleList } },
+        depth_stencil: .Some(bgpu_types.DepthStencilState {
+            format: .Depth32Float
+            depth_write_enabled: .Some(!is_lines)
+            depth_compare: .Some(if is_lines { .LessEqual } else { .Less })
+        }),
+    )
+}
+
+/// A buffer that the queue can write to.
+fn filled_later(d: bgpu.Device, bytes: u64, usage: u64) -> bgpu.Buffer needs { bgpu.Gpu, std.Log } {
+    d.create_buffer(size: bytes, usage: usage | bgpu_types.BufferUsages.COPY_DST)
+}
+
+/// A 32-bit depth texture to draw on.
+fn depth_view(d: bgpu.Device, width: u32, height: u32, usage: u32 = bgpu_types.TextureUsages.RENDER_ATTACHMENT) -> bgpu.TextureView needs { bgpu.Gpu, std.Log } {
+    d.create_view(d.create_texture(size: bgpu_types.Extent3d { width, height }, format: .Depth32Float, usage: usage))
+}
+
+fn drop_view(d: bgpu.Device, view: bgpu.TextureView) needs { bgpu.Gpu } {
+    d.drop(view)
+    d.drop(view.texture())
+}
+
+pub fn DrawList.close(mut s: DrawList, d: bgpu.Device) needs { bgpu.Gpu } {
+    for i in 0..s.meshes.len() { s.remove_mesh(d, i.to_u32()) }
+    for i in 0..s.materials.len() { s.remove_material(d, i.to_u32()) }
+    if s.depth is .Some(view) { drop_view(d, view) }
+    s.depth = .None
+    d.drop(s.solid)
+    d.drop(s.lines)
+    d.drop(s.view)
+    d.drop(s.draws)
+}
+
+/// Replaces the depth buffer if its size changes. Refuses an empty size, and more than 8192 pixels on a side.
+pub fn DrawList.resize(mut s: DrawList, d: bgpu.Device, width: u32, height: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 { return false }
+    if s.depth is .Some(old) {
+        if old.texture().width() == width && old.texture().height() == height { return true }
+        drop_view(d, old)
+    }
+    s.depth = .Some(depth_view(d, width, height))
+    true
+}
+
+priv fn are_finite(values: [f32]) -> bool {
+    for v in values { if !std.f32.is_finite(v) { return false } }
+    true
+}
+
+/// Adds triangles. Refuses an index that is not in `xyz`, and values that are not finite.
+pub fn DrawList.add_mesh(mut s: DrawList, d: bgpu.Device, xyz: [f32], indices: [u32]) -> Option<u32> needs { bgpu.Gpu, std.Log } {
+    let vertices = xyz.len() / 3
+    if xyz.len() % 3 != 0 || vertices > 1 << 24 || indices.is_empty() || indices.len() % 3 != 0 || indices.len() > 1 << 26 || !are_finite(xyz) { return .None }
+    for i in indices { if i.to_u64() >= vertices { return .None } }
+    let mesh = ListMesh {
+        vertices: filled_later(d, 4 * xyz.len(), bgpu_types.BufferUsages.VERTEX)
+        indices: .Some(filled_later(d, 4 * indices.len(), bgpu_types.BufferUsages.INDEX))
+        capacity: vertices.to_u32()
+        count: indices.len().to_u32()
+    }
+    d.write_buffer(mesh.vertices, 0, bgpu.bytes_of(xyz))
+    d.write_buffer(held(mesh.indices), 0, bgpu.bytes_of(indices))
+    .Some(put(mut s.meshes, mesh))
+}
+
+/// Adds an empty line list with space for `capacity` vertices. Fill it with [[DrawList.update]].
+pub fn DrawList.add_lines(mut s: DrawList, d: bgpu.Device, capacity: u32) -> Option<u32> needs { bgpu.Gpu, std.Log } {
+    if capacity == 0 || capacity > 1 << 24 { return .None }
+    .Some(put(mut s.meshes, ListMesh { vertices: filled_later(d, 12 * capacity.to_u64(), bgpu_types.BufferUsages.VERTEX), capacity }))
+}
+
+/// Replaces the vertices. Triangles need the same number of vertices as before, and lines need complete segments.
+pub fn DrawList.update(mut s: DrawList, d: bgpu.Device, mesh: u32, xyz: [f32]) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(m) = at(s.meshes, mesh) else { return false }
+    let space = 3 * m.capacity.to_u64()
+    let fits = if m.indices is .Some { xyz.len() == space } else { xyz.len() <= space && xyz.len() % 6 == 0 }
+    if !fits || !are_finite(xyz) { return false }
+    if !xyz.is_empty() { d.write_buffer(m.vertices, 0, bgpu.bytes_of(xyz)) }
+    if m.indices is .None {
+        m.count = (xyz.len() / 3).to_u32()
+        s.meshes[mesh.to_u64()] = .Some(m)
+    }
+    true
+}
+
+pub fn DrawList.remove_mesh(mut s: DrawList, d: bgpu.Device, mesh: u32) needs { bgpu.Gpu } {
+    let .Some(m) = at(s.meshes, mesh) else { return }
+    d.drop(m.vertices)
+    if m.indices is .Some(indices) { d.drop(indices) }
+    s.meshes[mesh.to_u64()] = .None
+}
+
+/// Refuses a color that is not finite.
+pub fn DrawList.add_material(mut s: DrawList, d: bgpu.Device, color: gfx.Solid) -> Option<u32> needs { bgpu.Gpu, std.Log } {
+    if !are_finite(color.color) { return .None }
+    let paint = filled_later(d, 16, bgpu_types.BufferUsages.UNIFORM)
+    d.write_buffer(paint, 0, bgpu.bytes_of(color.color))
+    let material = ListMaterial { paint, solid: s.bind(d, s.solid, paint), lines: s.bind(d, s.lines, paint) }
+    .Some(put(mut s.materials, material))
+}
+
+priv fn DrawList.bind(s: DrawList, d: bgpu.Device, pipeline: bgpu.RenderPipeline, paint: bgpu.Buffer) -> bgpu.BindGroup needs { bgpu.Gpu, std.Log } {
+    let layout = d.get_bind_group_layout(pipeline, 0)
+    let group = d.create_bind_group(layout: layout, entries: [whole(0, s.view), whole(1, s.draws), whole(2, paint)])
+    d.drop(layout)
+    group
+}
+
+pub fn DrawList.paint(s: DrawList, d: bgpu.Device, material: u32, color: gfx.Solid) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(m) = at(s.materials, material) else { return false }
+    if !are_finite(color.color) { return false }
+    d.write_buffer(m.paint, 0, bgpu.bytes_of(color.color))
+    true
+}
+
+pub fn DrawList.remove_material(mut s: DrawList, d: bgpu.Device, material: u32) needs { bgpu.Gpu } {
+    let .Some(m) = at(s.materials, material) else { return }
+    d.drop(m.solid)
+    d.drop(m.lines)
+    d.drop(m.paint)
+    s.materials[material.to_u64()] = .None
+}
+
+priv fn at<T: Copy>(table: [Option<T>], id: u32) -> Option<T> { if id.to_u64() < table.len() { table[id.to_u64()] } else { .None } }
+
+/// Uses the first free index.
+priv fn put<T: Copy>(mut table: Vec<Option<T>>, item: T) -> u32 {
+    for i in 0..table.len() {
+        if table[i] is .None {
+            table[i] = .Some(item)
+            return i.to_u32()
+        }
+    }
+    table.push(.Some(item))
+    (table.len() - 1).to_u32()
+}
+
+priv fn is_valid_pass(p: gfx.DrawPass) -> bool {
+    let c = p.camera
+    for row in [c.right, c.up, c.forward, c.eye, p.clear, p.illumination] { if !are_finite(row) { return false } }
+    let sun = p.illumination
+    c.forward[3] > 0.0 && c.eye[3] > c.forward[3] && (sun[0] != 0.0 || sun[1] != 0.0 || sun[2] != 0.0)
+}
+
+/// Checks and uploads the pass, then records it. A refused pass changes nothing.
+///
+/// `output` must have the size of the last [[DrawList.resize]]. Submit the encoder before the next call, because each call uses the same buffers.
+pub fn DrawList.encode(s: DrawList, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, pass: gfx.DrawPass, draws: [gfx.Draw]) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(depth) = s.depth else { return false }
+    if draws.len() > s.capacity || !is_valid_pass(pass) { return false }
+    for draw in draws {
+        let .Some(m) = at(s.meshes, draw.mesh) else { return false }
+        if at(s.materials, draw.material) is .None || !gfx.valid_range(draw, m.count, m.indices is .None) { return false }
+    }
+    d.write_buffer(s.view, 0, bgpu.bytes_of(pass.words()))
+    let rows: Vec<u32> = []
+    for draw in draws { for word in draw.words() { rows.push(word) } }
+    if !rows.is_empty() { d.write_buffer(s.draws, 0, bgpu.bytes_of(rows)) }
+    let c = pass.clear
+    let clear = bgpu_types.Color { r: c[0].to_f64(), g: c[1].to_f64(), b: c[2].to_f64(), a: c[3].to_f64() }
+    let rp = e.begin_render_pass(bgpu.RenderPassDescriptor {
+        color_attachments: [.Some(cleared(output, clear))]
+        depth_stencil_attachment: .Some(bgpu.RenderPassDepthStencilAttachment { view: depth, depth_ops: .Some(bgpu_types.Operations { load: .Clear(1.0f32), store: .Discard }) })
+    })
+    for i in 0..draws.len() {
+        let draw = draws[i]
+        let m = held(at(s.meshes, draw.mesh))
+        let material = held(at(s.materials, draw.material))
+        let range = draw.first.to_u64()..draw.first.to_u64() + draw.count.to_u64()
+        rp.set_vertex_buffer(0, m.vertices)
+        if m.indices is .Some(indices) {
+            rp.set_pipeline(s.solid)
+            rp.set_bind_group(0, material.solid)
+            rp.set_index_buffer(indices, .Uint32)
+            rp.draw_indexed(range, 0, i..i + 1)
+        } else {
+            rp.set_pipeline(s.lines)
+            rp.set_bind_group(0, material.lines)
+            rp.draw(range, i..i + 1)
+        }
+    }
+    rp.end(mut e)
+    true
+}

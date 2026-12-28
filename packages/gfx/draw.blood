@@ -28,6 +28,27 @@ pub struct Draw {
     pub z: [f32; 4] = [0.0,0.0,1.0,0.0]
 }
 
+/// The pass as the shader reads it. A Blood program uploads this.
+pub fn DrawPass.words(p: DrawPass) -> [u32; 24] {
+    let out = [0u32; 24]
+    let c = p.camera
+    let rows = [c.right, c.up, c.forward, c.eye, p.clear, p.illumination]
+    for i in 0..24 { out[i] = rows[i / 4][i % 4].to_bits() }
+    out
+}
+
+/// The row as the shader reads it. A Blood program uploads this.
+pub fn Draw.words(d: Draw) -> [u32; 16] {
+    let out = [0u32; 16]
+    out[0] = d.mesh
+    out[1] = d.material
+    out[2] = d.first
+    out[3] = d.count
+    let rows = [d.x, d.y, d.z]
+    for i in 0..12 { out[4 + i] = rows[i / 4][i % 4].to_bits() }
+    out
+}
+
 pub fn valid_range(draw: Draw, length: u32, lines: bool) -> bool {
     let step = if lines { 2u32 } else { 3u32 }
     if draw.count == 0 || draw.first > length || draw.count > length-draw.first ||
@@ -49,6 +70,7 @@ test "draw ABI and safe ranges" {
     assert std.mem.size_of<Draw>() == 64 && std.mem.size_of<DrawPass>() == 96
     assert std.mem.size_of<Solid>() == 16
     let d = Draw { mesh: 0, material: 0, count: 3 }
+    assert d.words()[3] == 3 && d.words()[4] == 1.0f32.to_bits() && d.words()[9] == 1.0f32.to_bits() && d.words()[14] == 1.0f32.to_bits()
     assert valid_range(d, 3, false) && !valid_range(d, 3, true)
     d.first = 0xffffffffu32
     assert !valid_range(d, 3, false)

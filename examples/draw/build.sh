@@ -17,9 +17,10 @@ echo 'Workspace { toolchain: "0.0.25", members: ["packages/gfx", "examples/draw"
 cp "$root/examples/draw/index.html" "$root/backends/gfx-web/triangle.js" "$shader/geometry.wgsl.inc" web/
 cp "$root/vendor/bloodshot/"{LICENSE,THIRD-PARTY-NOTICES.md} web/
 if [[ -n ${WGPU_HOME:-} ]]; then
-  "$blood" build draw --emit cdylib --emit-header draw.h -o libdraw.so
-  clang -std=c23 -Wall --embed-dir="$shader" -I. -I"$shader" -I"$WGPU_HOME/include" \
-    -I"$root/backends/gfx-wgpu" "$root/examples/draw/capture.c" \
-    -L. -L"$WGPU_HOME/lib" -ldraw -lwgpu_native -o capture
-  LD_LIBRARY_PATH="$out:$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./capture
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  mkdir "$stage/draw"
+  cp "$root/examples/draw/lib.blood" "$root/examples/draw/native/"*.blood "$stage/draw/"
+  BLOOD=$blood bash "$root/backends/gfx-native/build.sh" "$out/capture" draw.main "$root/packages/gfx" "$stage/draw"
+  ./capture "$shader/geometry.wgsl.inc"
 fi

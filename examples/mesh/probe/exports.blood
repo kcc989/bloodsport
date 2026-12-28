@@ -1,0 +1,23 @@
+namespace mesh_demo
+
+// The C and WebAssembly interface. Blood programs call the functions themselves.
+
+@export("lab_scene")
+pub fn export_lab_scene(mut bytes: [u8]) -> u32 {
+    description(mut bytes)
+}
+
+@export("lab_open")
+pub fn export_lab_open(data: [u8], mut ids: [u32]) -> u32 {
+    provide { physics.Solver } { open(data, mut ids) }
+}
+
+@export("lab_close")
+pub fn export_lab_close(mut ids: [u32]) -> u32 {
+    provide { physics.Solver } { close(mut ids) }
+}
+
+@export("lab_frame")
+pub fn export_lab_frame(mut ids: [u32], mut pass: [gfx.DrawPass], mut draws: [gfx.Draw], mut lines: [f32], w: u32,h: u32,orbit: f32,ticks: u32,click: u32,x: f32,y: f32,wire: u32) -> u32 {
+    provide { physics.Solver } { frame(mut ids, mut pass, mut draws, mut lines, w, h, orbit, ticks, click, x, y, wire) }
+}

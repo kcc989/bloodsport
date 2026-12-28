@@ -13,7 +13,8 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/{demo,physics/native}
 cp -R backends/bloodshot-core packages/{assets,gfx} "$stage/"
 cp packages/physics/*.blood "$stage/physics/"
-cp "$demo"/probe.blood examples/mesh/{main,route/shapes}.blood "$stage/demo/"
+cp "$demo"/probe.blood examples/mesh/{main,exports,route/shapes,route/shapes_exports}.blood "$stage/demo/"
+cp "$demo/exports.blood" "$stage/demo/probe_exports.blood"
 cp "$demo/package.web" "$stage/demo/package.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","gfx","physics","demo"] }' > "$stage/workspace.blood"
 (cd "$stage" && blood check && blood test gfx &&

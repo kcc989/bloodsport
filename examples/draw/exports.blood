@@ -1,0 +1,8 @@
+namespace draw
+
+// The C and WebAssembly interface. Blood programs call the functions themselves.
+
+@export("draw_frame")
+pub fn export_draw_frame(mut output: [gfx.Triangle], width: u32, height: u32, x: f32, y: f32) -> u32 {
+    frame(mut output, width, height, x, y)
+}
