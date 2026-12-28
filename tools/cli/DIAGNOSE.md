@@ -156,7 +156,7 @@ to the Linux library. Each side runs its own Blood build.
   `inspect` or the [read-only MCP server](MCP.md). Their state hashes
   fingerprint the observed rows. To rerun, use `diagnose` with the saved
   `inputs.json` and projects. These traces do not contain simulator saves.
-- `--pixels` renders the checkpoint input on WebGPU and wgpu-native,
+- `--pixels` renders the checkpoint input on WebGPU and bgpu,
   saving both PNGs and a difference image. `report.json` → `pixels.exact`
   and `pixels.metrics` record unmasked RGBA differences separately from
   the semantic exit code. Check `pixel_exact` and `changed_pixels` in

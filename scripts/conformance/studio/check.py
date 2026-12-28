@@ -14,21 +14,19 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+from rebuild import build_native
+
 root=Path(__file__).resolve().parent
 os.chdir(root)
-wgpu=Path(os.environ["WGPU_HOME"]).resolve()
 lock=json.loads(Path("sdk/sdk.lock.json").read_text())
 assert set(lock["packages"])==set(json.loads(Path("web/conformance.json").read_text())["packages"])
-assert lock["gfx_adapters"]==["commands","outline"]
+assert lock["gfx_adapters"]==["commands","native","outline"]
 subprocess.run(["sha256sum","--quiet","-c","sources.sha256"],check=True)
 for path in ("backends/gfx-web/commands.js","backends/gfx-web/readback.js",
              "packages/gfx/shadow.wgsl","packages/gfx/outline.wgsl"):
     assert Path("sdk",path).read_bytes()==Path("web",Path(path).name).read_bytes(),path
-subprocess.run(["clang","-O2","-std=c23","-Isdk/backends/gfx-wgpu","-Isdk/vendor/bloodshot/src/linux",
-    "--embed-dir=web","-I"+str(wgpu/"include"),"capture.c","-L.","-ltrace","-L"+str(wgpu/"lib"),
-    "-lwgpu_native","-o","capture"],check=True)
-libs=":".join([str(root),str(wgpu/"lib"),os.getenv("LD_LIBRARY_PATH","")])
-log=subprocess.check_output(["./capture"],env={**os.environ,"LD_LIBRARY_PATH":libs},text=True,timeout=120)
+build_native(root,"studio.main",app=True)
+log=subprocess.check_output(["./capture"],text=True,timeout=120)
 print(log)
 def values(key):
     return [int(s.split()[1]) for s in log.splitlines() if s.startswith(key+" ")]

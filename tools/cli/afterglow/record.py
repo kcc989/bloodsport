@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-NATIVE_HOST = "6bbcf963fa4ae2b3ed07702d4780ef16c94145104f2e978f37b75f417d40c97e"
+NATIVE_HOST = "c71ebe37eb7013e8313df42949ba6ceecb7c9e3be17be728d6819d2faebbe835"
 
 
 def sha(path):
@@ -39,7 +39,7 @@ def observe(dest, tape, landing, schema_id):
 def record(app, dest):
     # This host initializes 120 zero bytes and presses Space only at 12.
     # Refuse a modified tape instead of labeling it as the early preset.
-    if sha(app / "capture.c") != NATIVE_HOST:
+    if sha(app / "native/capture.blood") != NATIVE_HOST:
         raise ValueError("unrecognized Afterglow input host")
     dest.mkdir(parents=True)
     # check.py asserts the browser arrays equal native motion and PCM and
@@ -60,7 +60,7 @@ def record(app, dest):
     tape = [dict(space=i == 12) for i in range(120)]
     observe(dest, tape, 44, "afterglow.early.1")
     receipt = dict(build_sha256={f: sha(app / f) for f in (
-        "app/motion.blood", "capture.c", "check.py", "web/studio.js", "libtrace.so",
+        "app/motion.blood", "native/capture.blood", "check.py", "web/studio.js", "libtrace.so",
         "web/app.wasm", "web/solver.wasm", "sdk/sdk.lock.json")},
         files_sha256={p.name: sha(p) for p in dest.iterdir() if p.suffix != ".log"})
     write(dest / "receipt.json", receipt)

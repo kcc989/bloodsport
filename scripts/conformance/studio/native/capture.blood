@@ -1,0 +1,117 @@
+/// Makes the motion, the impact sound and the frames: `capture [KEYS TICK...]`. It uses the same commands as studio.js.
+///
+/// Without arguments it presses the key at tick 12 and draws the six frames of check.py. KEYS has a byte for each of the 120 ticks.
+namespace studio
+
+priv const WIDTH: u32 = 768
+priv const HEIGHT: u32 = 512
+priv const WORDS: u64 = 725916
+
+priv struct Failed { what: str }
+
+/// The tick, the ink width and the exposure in percent.
+@derive(Copy)
+priv struct Shot { tick: u32, ink: u32 = 2, exposure: u32 = 100 }
+
+priv fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { Failed } {
+    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write the output" } }
+}
+
+priv fn load(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+priv fn load_text(path: str) -> str needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+priv fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, physics.Solver, std.Log.Null } {
+        try {
+            capture()?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+priv fn capture() needs { bgpu.Gpu, physics.Solver, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let atlas = load("web/knight.rgba")?
+    let data = Vec.filled(WORDS, 0u32)
+    let start = std.perf.now_ns()
+    expect(model(load("web/knight.glb")?, atlas, mut data).to_u64() == WORDS, "the model was refused")?
+    say("prepare_ns ${std.perf.now_ns() - start}")?
+
+    let rows = Vec.filled(1440, 0.0f32)
+    let pcm = Vec.filled(9600, 0.0f32)
+    let keys = Vec.filled(120, 0u8)
+    expect(motion(keys, mut rows, mut pcm) == 1, "the silent tape was refused")?
+    for x in pcm { expect(x == 0.0, "the silent tape has sound")? }
+    let tape = std.sys.Env.arg(0)
+    if tape is .Some(path) { keys = load(path)? } else { keys[12] = 1 }
+    start = std.perf.now_ns()
+    let event = motion(keys, mut rows, mut pcm)
+    expect(event != 0 && event <= 120 && (tape is .Some || (event > 13 && event < 120)), "event: the tape was refused, or the landing is at the wrong tick")?
+    say("timeline_ns ${std.perf.now_ns() - start}\nlanding ${event - 1}")?
+    save("motion.bin", std.slice.to_vec(bgpu.bytes_of(rows)))?
+    save("impact.f32", std.slice.to_vec(bgpu.bytes_of(pcm)))?
+
+    let shots: Vec<Shot> = []
+    if tape is .Some {
+        while std.sys.Env.arg(1 + shots.len()) is .Some(text) { shots.push(Shot { tick: try { std.num.parse_u32(text)? } catch { _ => fail Failed { what: "$text is not a tick" } } }) }
+    } else {
+        shots = [Shot { tick: 3 }, Shot { tick: 28 }, Shot { tick: event - 1 }, Shot { tick: 92 }, Shot { tick: 28, ink: 0 }, Shot { tick: 28, exposure: 225 }]
+    }
+    let c = try { gfx_native.Capture.open(WIDTH, HEIGHT)? } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+    let done = try { draw_shots(c, data, rows, shots)? }
+    c.close()
+    done?
+}
+
+priv fn draw_shots(c: gfx_native.Capture, data: Vec<u32>, rows: Vec<f32>, shots: Vec<Shot>) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let info = c.adapter.get_info()
+    let kind = match info.device_type {
+        .Cpu => "cpu"
+        .DiscreteGpu => "discrete"
+        .IntegratedGpu => "integrated"
+        _ => "unknown"
+    }
+    say("Adapter ${info.name}\nType $kind")?
+    let scene = load_text("web/scene.wgsl")?
+    let outline = load_text("web/outline.wgsl")?
+    let display = "${load_text("web/shadow.wgsl")?}${load_text("web/display.wgsl")?}"
+    let shaders: Vec<str> = [move scene, move outline, move display]
+    let ops = [gfx.finish(); 14]
+    let table = gfx_native.Commands.new(.Rgba8Unorm, WIDTH, HEIGHT)
+    let done = try {
+        let n = create(mut ops).to_u64()
+        expect(n != 0 && table.issue(c.device, ops[0..n], bgpu.bytes_of(data), shaders) && table.live() == 12, "the resources were refused")?
+        let words = [0u32; 20]
+        expect(frame(mut ops, mut words, rows, 120, 2, 100) == 0, "a tick after the tape was taken")?
+        for i in 0..shots.len() {
+            let shot = shots[i]
+            let start = std.perf.now_ns()
+            n = frame(mut ops, mut words, rows, shot.tick, shot.ink, shot.exposure).to_u64()
+            expect(n != 0 && table.issue(c.device, ops[0..n], bgpu.bytes_of(words), shaders, .Some(c.view())) && table.live() == 12, "frame $i was refused")?
+            let pixels = try {
+                c.wait()?
+                let elapsed = std.perf.now_ns() - start
+                (elapsed, c.read_rgba8(c.texture(), 4 << 20)?)
+            } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+            say("draw_ns ${pixels.0}")?
+            save("frame-$i.rgba", pixels.1)?
+        }
+        n = close(mut ops).to_u64()
+        expect(n != 0 && table.issue(c.device, ops[0..n], [], shaders) && table.live() == 0, "the resources stayed")?
+    }
+    table.close(c.device)
+    done?
+}

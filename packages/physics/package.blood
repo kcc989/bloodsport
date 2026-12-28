@@ -7,9 +7,5 @@ Package {
             lib_dirs: ["native"]
             libs: ["bloodsport_rapier", "gcc_s", "pthread", "dl", "m"]
         }
-        macos: Link {
-            lib_dirs: ["native"]
-            libs: ["bloodsport_rapier"]
-        }
     }
 }

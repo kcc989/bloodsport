@@ -46,22 +46,19 @@ restart. No physical GPU removal or hardware timing was tested.
 ## Draw contract
 
 A native Blood program uses `gfx_native.DrawList` and gives it the text of
-list.wgsl. [native.sh](native.sh) shows the build. A window in C uses
-[list.h](../../../backends/gfx-wgpu/list.h): it includes the header that
-Blood generates before it, and compiles with C23 and
-`--embed-dir=backends/gfx-web`. In JavaScript import drawList and supply
-the text of list.wgsl. No method submits a queue.
+list.wgsl. [native.sh](native.sh) shows the build. In JavaScript import
+drawList and supply the text of list.wgsl. No method submits a queue.
 
-| Operation | Blood | C | JavaScript |
-| --- | --- | --- | --- |
-| Borrow a device, choose color format and draw capacity | DrawList.open | dl_open | await drawList |
-| Create triangles or reserve debug vertices | add_mesh, add_lines | dl_mesh, dl_lines | list.mesh, list.lines |
-| Replace XYZ data in place | update | dl_update | mesh.update |
-| Create or rewrite solid color | add_material, paint | dl_material, dl_paint | list.material, material.update |
-| Create or resize a depth attachment | resize | dl_resize | list.target, target.resize |
-| Validate, upload and record a clear pass | encode | dl_encode | list.encode |
-| Release child resources | remove_mesh, remove_material | dl_mesh_close, dl_material_close, dl_target_close | handle.close |
-| Release context | close | dl_close | list.close |
+| Operation | Blood | JavaScript |
+| --- | --- | --- |
+| Borrow a device, choose color format and draw capacity | DrawList.open | await drawList |
+| Create triangles or reserve debug vertices | add_mesh, add_lines | list.mesh, list.lines |
+| Replace XYZ data in place | update | mesh.update |
+| Create or rewrite solid color | add_material, paint | list.material, material.update |
+| Create or resize a depth attachment | resize | list.target, target.resize |
+| Validate, upload and record a clear pass | encode | list.encode |
+| Release child resources | remove_mesh, remove_material | handle.close |
+| Release context | close | list.close |
 
 1. Supply tightly packed float32 XYZ positions and u32 triangle indices.
    Triangle updates must keep the vertex count. Lines reserve a vertex

@@ -10,7 +10,7 @@ render loop. No scene registry, controller or world package is installed.
 ## Run outside the checkout
 
 Use the [Linux prerequisites](../../../docs/VALIDATION.md#reproduce-the-manual-suite)
-including wgpu-native and Chromium. Add NumPy to that Python environment.
+including bgpu and Chromium. Add NumPy to that Python environment.
 From the checkout, choose a new project directory.
 
 ```sh
@@ -45,7 +45,7 @@ restarts the experiment.
 
 * [Install](install.sh) selects `input`, `physics`, `assets`, `animation`
   and `gfx` with the lit adapter. The only additional dependency is
-  `bloodshot`. Rust and wgpu-native remain separate host requirements.
+  `bloodshot`. Rust and bgpu remain separate host requirements.
 * [Cook](cook.py) reuses the [rig importer](../../../examples/rig-view/knight.py)
   and its SHA-256 check. It uses a local `target/Knight.glb` if present or
   downloads the pinned [CC0 KayKit Knight by Kay Lousberg](../../../examples/rig-view/CHARACTER.md).
@@ -80,7 +80,7 @@ restarts the experiment.
   This application chooses responsiveness over a strict reach guarantee.
   It never reverses a request, edits a solver position or slows a jump.
   It makes no attempt to regain lost distance.
-* [Native](capture.c) and [browser](steps.js) hosts reuse the rig viewer's
+* [Native](native/capture.blood) and [browser](steps.js) hosts reuse the rig viewer's
   texture layout, camera and batch functions. [The test](check.py) compares
   every pose palette and trace, then reads the actual skinned vertex buffers
   on both targets at ticks 26–27, 34, 44, 70, 97 and 104–108. It checks them against

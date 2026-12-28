@@ -32,7 +32,6 @@ priv fn cook(glb:[u8], atlas:[u8], mut data:[u32]) -> u32
     data.len.to_u32()
 }
 
-@export("studio_model")
 pub fn model(glb:[u8],atlas:[u8],mut data:[u32]) -> u32 {
     if data.len!=12444+48*3716*4 || atlas.len!=4194304 { return 0 }
     try { cook(glb,atlas,mut data)? } catch { _=>0u32 }

@@ -56,7 +56,7 @@ It compares every native and WASM coordinate to 0.001 pixels, checks
 color and reserved bytes exactly, then compares one actual render per
 scenario to one RGB level. A triangle capture must have more than 16 distinct
 colors. The provided fixtures use interpolated colors. Native rendering
-uses the installed wgpu-native pass and the browser uses WebGPU. The
+uses the installed Blood pass and the browser uses WebGPU. The
 check also drives playback and verifies its final frame.
 
 A passing run writes `report.json` with SDK revision, archive digest,
@@ -98,8 +98,8 @@ consists of six axis points shared by three instances of one octahedron.
 To use another application set `"profile": "indexed"` in the JSON. Keep
 the triangle scenario and capacity rules. Export `trace_abi` with major 2,
 `trace_size() -> u32` returning 504 and `trace_run` accepting a mutable
-slice of your package's C-layout `Frame`. The native compiler verifies
-field offsets against the generated header. All words are little-endian.
+slice of your package's C-layout `Frame`. The capture program
+reads the fields at these offsets. All words are little-endian.
 
 | Byte | Field | Type |
 | --- | --- | --- |
@@ -150,10 +150,10 @@ separately from the [float tolerances](#evidence-and-limits). Inspect each
 application's `report.json` and PNG files for the individual comparisons.
 
 The summary also records the native adapter description, Chromium version,
-browser adapter, host architecture, compiler versions and wgpu-native
-library digest. `--verify` recomputes the archive and project hashes without
+browser adapter, host architecture, compiler versions and bgpu
+revision. `--verify` recomputes the archive and project hashes without
 rebuilding or executing those projects. It covers the app, SDK, web files,
-native library, header, capture tool, harness, report and paired PNGs.
+native library, header, capture program and its source, harness, report and paired PNGs.
 It excludes build caches and transient raw readback. Check before editing,
 or copy a project to another folder to experiment. Preserve an independent
 copy of the summary if you need a baseline. Local hashes detect changes,
@@ -167,7 +167,7 @@ packet errors. That test imports Pillow and Playwright but opens no devices.
 ## Physics without a renderer
 
 Run from Linux x86-64 with the [compiler prerequisites](../../README.md#run-the-first-example),
-Cargo, Rust with the WASM target, Playwright and Chromium. Neither wgpu-native
+Cargo, Rust with the WASM target, Playwright and Chromium. Neither bgpu
 nor SDL is required. Choose a fresh path outside the checkout.
 
 ```sh

@@ -58,22 +58,6 @@ struct Rig {
     packet: Vec<u8> = []
 }
 
-impl gfx.Row for Bind {
-    fn put(row: Bind, mut out: Vec<u8>) {
-        for x in row.p { out.push_u32_le(x.to_bits()) }
-        for id in row.joints { out.push_u32_le(id) }
-        for w in row.weights { out.push_u32_le(w.to_bits()) }
-        out.push_u32_le(row.rgb)
-    }
-}
-
-fn no_joint() -> gfx.Joint { gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] } }
-
-fn no_view() -> gfx.LitView {
-    let zero = [0.0f32; 4]
-    gfx.LitView { camera: gfx.Camera { right: zero, up: zero, forward: zero, eye: zero }, sun: zero, focus: zero, stride: 0, instances: 0, shadows: 0 }
-}
-
 priv fn read_exactly(path: str, bytes: u64) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
     let data = read_file(path)?
     expect(data.len() == bytes, "$path has the wrong size")?

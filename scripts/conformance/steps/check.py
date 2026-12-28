@@ -13,9 +13,10 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+from rebuild import build_native
+
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
-WGPU = Path(os.environ["WGPU_HOME"]).resolve()
 TICKS = [26, 27, 34, 44, 70, 97, 104, 105, 106, 107, 108]
 MODES = ["cut", "fade", "plant", "limited", "release", "coordinated"]
 KEYS = bytes([1]*24+[0]*10+[2]*5+[0]*5+[2]*15+[1]*11+[3]*3+[0]*25+[4]*22)
@@ -23,13 +24,8 @@ KEYS = bytes([1]*24+[0]*10+[2]*5+[0]*5+[2]*15+[1]*11+[3]*3+[0]*25+[4]*22)
 
 def native():
     Path("web/keys.bin").write_bytes(KEYS)
-    subprocess.run(["clang", "-O2", "-std=c23", "-Isdk/backends/gfx-wgpu",
-                    "-Isdk/vendor/bloodshot/src/linux", "--embed-dir=sdk/backends/gfx-web",
-                    "-I"+str(WGPU/"include"), "capture.c", "-L.", "-ltrace",
-                    "-L"+str(WGPU/"lib"), "-lwgpu_native", "-o", "capture"], check=True)
-    libs = [str(ROOT), str(WGPU/"lib"), os.getenv("LD_LIBRARY_PATH", "")]
-    log = subprocess.check_output(["./capture", *map(str, TICKS)], timeout=120, text=True,
-                                  env={**os.environ, "LD_LIBRARY_PATH": ":".join(libs)})
+    build_native(ROOT, "rig_view.main", app=True)
+    log = subprocess.check_output(["./capture", *map(str, TICKS)], timeout=120, text=True)
     print(log)
     return [float(line.split()[2]) for line in log.splitlines() if line.startswith("replay ")]
 

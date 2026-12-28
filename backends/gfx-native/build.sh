@@ -23,7 +23,12 @@ shift 2
 stage=$output-stage
 rm -rf "$stage/packages" "$stage/bgpu"
 mkdir -p "$stage/packages"
-for package in "$here" "$@"; do cp -R "$package" "$stage/packages/"; done
+for package in "$here" "$@"; do
+  # Two packages can have folders with the same name.
+  folder=$stage/packages/$(basename "$package")
+  while [[ -e $folder ]]; do folder+=-2; done
+  cp -R "$package" "$folder"
+done
 cp -R "$wgpu/packages" "$stage/bgpu"
 echo 'Workspace { toolchain: "0.0.25", members: ["packages/*", "bgpu/*"] }' > "$stage/workspace.blood"
 if [[ $(uname -s) == Darwin && -d $stage/packages/platform-native && -z ${BLOOD_CC:-} ]]; then

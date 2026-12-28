@@ -42,8 +42,7 @@ a thin forwarder to `gfx.validate_commands` as in this example. Pass the
 forwarder to [commandDevice](../../../backends/gfx-web/commands.js). A
 native Blood program needs no forwarder: it gives the records to
 [Commands.issue](../../../backends/gfx-native/commands.blood) with a borrowed
-device and its shader strings. A C program initializes a zeroed
-[GfxCommands](../../../backends/gfx-wgpu/commands.h). The application owns
+device and its shader strings. The application owns
 shader strings, output attachment and presentation.
 
 The native demos in [native/](native/main.blood) are one Blood program.
