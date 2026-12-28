@@ -34,7 +34,8 @@ typedef struct {
     uint32_t id, sdl_id;
     int hidden;
     bool minimized, obscured;
-    size_t head, count;
+    size_t head, count, peak;
+    uint64_t stalls;
     Record queue[QUEUE_SIZE];
 } Slot;
 
@@ -79,7 +80,12 @@ static Slot *by_sdl(uint32_t id) {
     return NULL;
 }
 
-static uint64_t last_ms;
+static uint64_t last_ms, last_now;
+static uint64_t sample_ms(void) {
+    uint64_t now = SDL_GetTicks64();
+    if (now > last_now) last_now = now;
+    return last_now;
+}
 static int controllers;
 static int initial_cursor;
 static SDL_GameController *pads[8];
@@ -111,7 +117,7 @@ uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags) {
         return 0;
     }
     if (!live) {
-        last_ms = 0;
+        last_ms = last_now = 0;
         initial_cursor = SDL_ShowCursor(SDL_QUERY);
         controllers = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
     }
@@ -136,7 +142,21 @@ static uint64_t tick_ns(uint64_t ms) {
     return ms*1000000ULL;
 }
 
-uint64_t bs_window_now_ns(void) { return tick_ns(SDL_GetTicks64()); }
+uint64_t bs_window_now_ns(void) {
+    return tick_ns(sample_ms());
+}
+
+// Per-window pressure. A blocked poll leaves SDL input untouched.
+uint32_t bs_window_pressure(uint32_t id, uint64_t *words, size_t count) {
+    Slot *s = lookup(id);
+    if (!s || !words || count != 5) return 0;
+    words[0] = s->count;
+    words[1] = QUEUE_SIZE;
+    words[2] = s->peak;
+    words[3] = s->stalls;
+    words[4] = s->count ? s->queue[s->head].stamp-1 : 0;
+    return 1;
+}
 
 // SDL2 event stamps wrap every 2^32 ms. Use the nearest past half-cycle.
 // Future or ambiguous samples use arrival time, preserving queue order.
@@ -257,7 +277,10 @@ uint32_t bs_window_title(uint32_t id, const uint8_t *bytes, size_t n) {
 // Keep the SDL queue intact under backpressure. poll_any drains the oldest record.
 static int pump(void) {
     for (size_t i = 0; i < MAX_WINDOWS; ++i)
-        if (slots[i].count == QUEUE_SIZE) return 0;
+        if (slots[i].count == QUEUE_SIZE) {
+            if (slots[i].stalls != UINT64_MAX) ++slots[i].stalls;
+            return 0;
+        }
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         Slot *target = NULL;
@@ -479,7 +502,7 @@ static int pump(void) {
         words[2] = b;
         words[3] = (int32_t)device;
         words[4] = (int32_t)(device >> 32);
-        last_ms = event_ms(SDL_GetTicks64(), e.common.timestamp, last_ms);
+        last_ms = event_ms(sample_ms(), e.common.timestamp, last_ms);
         record.stamp = tick_ns(last_ms) + 1;
         for (size_t i = 0; i < MAX_WINDOWS; ++i) {
             Slot *s = &slots[i];
@@ -487,6 +510,7 @@ static int pump(void) {
             record.serial = ++serial;
             s->queue[(s->head + s->count) % QUEUE_SIZE] = record;
             ++s->count;
+            if (s->count > s->peak) s->peak = s->count;
         }
         return 1;
     }

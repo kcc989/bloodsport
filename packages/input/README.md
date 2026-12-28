@@ -12,7 +12,8 @@ lifecycle changes. Preserve insertion order when nanosecond timestamps tie.
    `pop_due` for a clock domain. On `Full`, retain the rejected event and
    retry after draining. For a live source, `enqueue_live` can return
    `Dispatch`. Process its oldest event immediately. The new arrival is
-   already queued.
+   already queued. Check `pressure(queue)` for full attempts, forced
+   dispatches and rejected timestamps. See [drain policies](../../examples/platform-only/BURSTS.md).
 2. Route by window or recording source before sampling. For a single key
    use `Button` and `sample`. For chords or alternatives use `Action`,
    `Binding` and `map_action`. Context zero stays active. Call

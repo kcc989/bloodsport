@@ -13,6 +13,7 @@ pub extern service Host {
     fn pointer_state(id:u32) -> i32 = "bs_window_pointer_state"
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
+    fn pressure(id:u32,mut words:[u64]) -> u32 = "bs_window_pressure"
     fn now_ns() -> u64 = "bs_window_now_ns"
     fn create(width: i32, height: i32, flags: u32) -> u32 = "bs_window_create"
     fn poll_any(mut words: [i32]) -> u64 = "bs_window_poll_any"
@@ -20,6 +21,23 @@ pub extern service Host {
     fn poll(id: u32, mut words: [i32]) -> u64 = "bs_window_poll"
     fn close(id: u32) = "bs_window_close"
     fn title(id: u32, bytes: [u8]) -> u32 = "bs_window_title"
+}
+
+@derive(Copy)
+pub struct Pressure {
+    pending:u64
+    capacity:u64
+    high_water:u64
+    blocked_polls:u64
+    oldest_ns:u64
+}
+
+/// Only the host-owned FIFO is observable. Use poll_any to recover from a blocked peer.
+pub fn pressure(handle:Handle) -> Option<Pressure> needs { Host } {
+    let words = [0u64;5]
+    if Host.pressure(handle.id,mut words)!=1 { return .None }
+    .Some(Pressure {pending:words[0],capacity:words[1],high_water:words[2],
+        blocked_polls:words[3],oldest_ns:words[4]})
 }
 
 pub fn capabilities() -> platform.Capabilities {

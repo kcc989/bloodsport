@@ -384,4 +384,22 @@ with sync_playwright() as playwright:
         assert not errors,errors
         context.close()
         print("Clipboard sample, activation, denial, size, busy and close passed")
+    burst = browser.new_page()
+    burst.on("pageerror", lambda error: errors.append(str(error)))
+    burst.goto(page.url.split("?")[0] + "?capacity=8&batch=1")
+    burst.get_by_text("Presses 0 · Releases 0", exact=True).wait_for(timeout=5000)
+    burst.locator("canvas").evaluate("""el=>{
+        for(let i=0;i<2;i++){
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent("keydown",{code:"Space"}));
+            for(let j=0;j<96;j++)
+                el.dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse",clientX:j}));
+            el.blur();
+        }
+    }""")
+    burst.get_by_text("Presses 2 · Releases 2", exact=True).wait_for(timeout=5000)
+    stats = burst.locator("#status").inner_text()
+    assert "Paused" in stats and "Peak 8/8" in stats and "Queued 0" in stats,stats
+    assert "Early drains 0" not in stats and not errors,(stats,errors)
+    print("Bounded burst and focus recovery passed")
     browser.close()

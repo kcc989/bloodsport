@@ -121,7 +121,11 @@ pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
             run(handle, mut window, mut delays,mut intervals)
             let ids = [0u32;8]
             let snapshot = platform_native.controllers(handle,mut ids)
+            let pressure = platform_native.pressure(handle)
             platform_native.close(move handle)
+            if pressure is .Some(stats) {
+                std.sys.Stdio.write_out("Window queue peak ${stats.high_water}/${stats.capacity} · Blocked ${stats.blocked_polls}\n")?
+            }
             if snapshot is .Ready(count) {
                 std.sys.Stdio.write_out("Controllers $count\n")?
             }

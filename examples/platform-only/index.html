@@ -24,13 +24,19 @@
 <button id="inspectPaste">Check for sample in clipboard</button></p>
 <p id="clipStatus" role="status">Paste checks at most 1024 UTF-8 bytes. Text stays local.</p>
 <script type="module">
-import { attach, capabilities, viewport, Kind, readSelected, attachClipboard } from "./host.js";
+import { attach, eventQueue, capabilities, viewport, Kind, readSelected, attachClipboard } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
 const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
-const queue = [];
-const queueLimit = 256;
+const params = new URLSearchParams(location.search);
+function budget(key, fallback) {
+  const n = Number(params.get(key));
+  return Number.isInteger(n) && n >= 1 && n <= 65536 ? n : fallback;
+}
+const queueLimit = budget("capacity", 256);
+const perFrame = budget("batch", queueLimit);
+const queue = eventQueue(queueLimit);
 let earlyDrains = 0;
 const app = instance.exports;
 const clipboard = attachClipboard();
@@ -174,24 +180,30 @@ if (app.bs_web_record_version?.() === 65536) {
     protect = checked.checked;
     checked.disabled = true;
     used = app.bs_web_record_begin(ptr, capacity);
-    origin = BigInt(Math.round(performance.now() * 1e6));
+    origin = detach.nowNs();
     record.textContent = "Save recording";
     note.textContent = "Recording canvas input locally";
     canvas.focus();
   };
 }
+let running = true;
 const detach = attach(canvas, event => {
-  if (queue.length === queueLimit) {
+  if (!running) return;
+  let status = queue.offer(event);
+  if (status === "full") {
     earlyDrains++;
-    drain();
+    drain(queueLimit);
+    if (!running) return;
+    status = queue.offer(event);
   }
-  queue.push(event);
+  if (status !== "accepted") throw Error("Out of order input");
+  if (event.kind===Kind.Blur) drain(queueLimit);
   if (!ptr) return;
   const {kind, a, b, device, t_ns} = event;
   const size = app.bs_web_record_append(ptr, capacity, 1, kind, a, b, BigInt(device), t_ns - origin);
   if (size > 0) used = size;
   else finish(size === -2 ? "Capacity reached" : "Invalid event");
-});
+}, null, {coalesced:true});
 const status = document.querySelector("#status");
 let active = false, relative = 0, taps = 0, locked = false, last = 0n, next = 0;
 function control(event) {
@@ -203,11 +215,13 @@ function control(event) {
 }
 canvas.addEventListener("keydown", control);
 canvas.focus();
-let state = 0, held = 0, presses = 0, releases = 0, running = true;
-function drain() {
-  const now = BigInt(Math.round(performance.now() * 1e6));
-  for (const { kind, a, b, t_ns, sequence } of queue) {
-    if (!running) break;
+let state = 0, held = 0, presses = 0, releases = 0;
+function drain(limit) {
+  const now = detach.nowNs();
+  for (let i=0; i<limit && running; ++i) {
+    const event = queue.take();
+    if (!event) break;
+    const { kind, a, b, t_ns, sequence } = event;
     if (!app.bs_web_delay(delays, bins, t_ns, now)) throw Error("Invalid event clock");
     if (t_ns < last || sequence !== next++) throw new Error("Out of order");
     last = t_ns;
@@ -225,11 +239,11 @@ function drain() {
     presses += (result >> 4) & 1;
     releases += (result >> 5) & 1;
   }
-  queue.length = 0;
 }
 function frame() {
   detach.pollPads();
-  drain();
+  drain(perFrame);
+  const stats = queue.pressure();
   context.fillStyle = held ? "#97fdd4" : "#26354c";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = held ? "#101725" : "#f5f7fb";
@@ -242,7 +256,7 @@ function frame() {
   const screenSize = monitor.status === 1 ? "Display " + monitor.words[2] + "×" + monitor.words[3] :
     "Display information unavailable";
   const p95 = app.bs_web_percentile_ms(delays, bins, 95);
-  const stamp = BigInt(Math.round(performance.now()*1e6));
+  const stamp = detach.nowNs();
   if (active && previousFrame !== undefined && !app.bs_web_delay(intervals,bins,previousFrame,stamp))
     throw Error("Invalid frame clock");
   previousFrame = active ? stamp : undefined;
@@ -257,11 +271,13 @@ function frame() {
     (caps.wheel ? " · Wheel supported" : " · Wheel unreported");
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : (pointer & 4) ? "Requesting" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
-    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains, diagnostics].join(" · ");
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains, "Peak " + stats.highWater + "/" + stats.capacity, "Queued " + stats.pending, diagnostics].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {
     canvas.removeEventListener("keydown", control);
+    const discarded = queue.discard();
+    if (discarded) status.textContent += " · Discarded at stop " + discarded;
     detach();
     clipboard.close();
     copySample.disabled = inspectPaste.disabled = true;

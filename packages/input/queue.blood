@@ -7,6 +7,9 @@ pub struct Queue {
     priv capacity: u64 = 0u64
     priv latest: u64 = 0u64
     priv peak: u64 = 0u64
+    priv full: u64 = 0u64
+    priv forced: u64 = 0u64
+    priv backward: u64 = 0u64
 }
 
 @derive(Copy, Eq)
@@ -16,11 +19,30 @@ pub fn queue() -> Queue { Queue {} }
 pub fn pending(queue: Queue) -> u64 { queue.used }
 pub fn high_water(queue: Queue) -> u64 { queue.peak }
 
+/// Counts attempts, not unique events or drops. Rejected events remain caller-owned.
+@derive(Copy)
+pub struct Pressure {
+    pending:u64
+    high_water:u64
+    full_attempts:u64
+    forced_dispatches:u64
+    clock_rejections:u64
+}
+
+pub fn pressure(q:Queue) -> Pressure {
+    Pressure {pending:q.used,high_water:q.peak,full_attempts:q.full,
+        forced_dispatches:q.forced,clock_rejections:q.backward}
+}
+
+priv fn increment(mut count:u64) {
+    if count<0xffffffffffffffffu64 { count += 1u64 }
+}
+
 /// A rejected push never overwrites or coalesces an earlier event.
 pub fn enqueue(mut queue: Queue, mut slots: [Event], event: Event) -> Push {
     if slots.len() == 0 || (queue.capacity != 0 && queue.capacity != slots.len()) { return .InvalidStorage }
-    if event.t_ns < queue.latest { return .OutOfOrder }
-    if queue.used == slots.len() { return .Full }
+    if event.t_ns < queue.latest { increment(mut queue.backward); return .OutOfOrder }
+    if queue.used == slots.len() { increment(mut queue.full); return .Full }
     queue.capacity = slots.len()
     slots[(queue.head + queue.used) % queue.capacity] = event
     queue.latest = event.t_ns
@@ -86,6 +108,7 @@ pub fn enqueue_live(mut queue: Queue, mut slots: [Event], event: Event, now_ns: 
     slots[queue.head] = event
     queue.head = (queue.head + 1u64) % queue.capacity
     queue.latest = event.t_ns
+    increment(mut queue.forced)
     .Dispatch { oldest: oldest }
 }
 
@@ -102,4 +125,6 @@ test "live pressure preserves releases, tied order and future events" {
     } else { assert false }
     if pop_due(mut q, slots, 4u64) is .Some(e) { assert e.kind is .Up } else { assert false }
     assert pending(q) == 0u64 && high_water(q) == 1u64
+    let stats = pressure(q)
+    assert stats.full_attempts==2 && stats.forced_dispatches==1 && stats.clock_rejections==1
 }

@@ -75,7 +75,45 @@ export function samplePads(previous, devices, send) {
   }
 }
 
-export function attach(canvas, emit, config = null) {
+// A rejected event stays with the caller. No implicit dropping or motion merging.
+// Ownership of an accepted event passes to this ring until take() or discard().
+export function eventQueue(capacity) {
+  if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576)
+    throw new RangeError("Invalid input capacity");
+  const slots = new Array(capacity);
+  let head = 0, size = 0, peak = 0, full = 0, backward = 0, discarded = 0, latest = 0n;
+  function take() {
+    if (!size) return null;
+    const event = slots[head];
+    slots[head] = undefined;
+    head = (head + 1) % capacity;
+    size--;
+    return event;
+  }
+  return {
+    offer(event) {
+      if (typeof event?.t_ns !== "bigint" || event.t_ns < 0n || event.t_ns > 0xffffffffffffffffn)
+        throw new TypeError("Expected a u64 timestamp");
+      if (event.t_ns < latest) { backward++; return "out-of-order"; }
+      if (size === capacity) { full++; return "full"; }
+      slots[(head + size) % capacity] = event;
+      latest = event.t_ns;
+      peak = Math.max(peak, ++size);
+      return "accepted";
+    },
+    take,
+    discard() {
+      const n = size;
+      while (size) take();
+      discarded += n;
+      return n;
+    },
+    pressure: () => ({capacity,pending:size,highWater:peak,fullAttempts:full,
+      clockRejections:backward,discarded,oldestNs:size ? slots[head].t_ns : null}),
+  };
+}
+
+export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
   const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
   if (config) {
     for (const size of [config.width, config.height]) {
@@ -113,10 +151,16 @@ export function attach(canvas, emit, config = null) {
   let parked = false, frozen = false, request = null;
   const suspended = () => options.signal.aborted || parked || frozen || document.hidden;
   let sequence = 0, last = 0n, focused = false, locked = false;
+  let backward = 0;
+  const nowNs = () => {
+    const time = BigInt(Math.round(performance.now() * 1e6));
+    if (time < last) backward++;
+    else last = time;
+    return last;
+  };
   const send = (kind, a = 0, b = 0, device = 0) => {
     if (options.signal.aborted) return;
-    const time = BigInt(Math.round(performance.now() * 1e6));
-    if (time > last) last = time;
+    nowNs();
     emit({ kind, a, b, device, t_ns: last, sequence: sequence++ });
   };
   const unlock = () => {
@@ -206,7 +250,15 @@ export function attach(canvas, emit, config = null) {
           }
         }
       } else if (type === "pointermove") {
-        if (locked) send(Kind.Relative, event.movementX, event.movementY);
+        // Use either the underlying samples or the parent event, never both.
+        const samples = coalesced ? event.getCoalescedEvents?.() : null;
+        if (samples?.length) {
+          for (const point of samples) {
+            if (!focused || options.signal.aborted) break;
+            if (locked) send(Kind.Relative, point.movementX, point.movementY);
+            else send(Kind.Motion, Math.floor(point.offsetX), Math.floor(point.offsetY));
+          }
+        } else if (locked) send(Kind.Relative, event.movementX, event.movementY);
         else send(Kind.Motion, x, y);
       } else if (type === "pointerdown" || type === "pointerup") {
         if (!locked && type === "pointerdown") grab(event.pointerId);
@@ -275,6 +327,8 @@ export function attach(canvas, emit, config = null) {
                                          screen.availWidth, screen.availHeight)};
   };
   detach.suspended = suspended;
+  detach.nowNs = nowNs;
+  detach.clockCorrections = () => backward;
   detach.metrics = () => {
     if (options.signal.aborted) return null;
     return Int32Array.of(-1, 0, window.screen?.width || 0, window.screen?.height || 0, 0, canvas.clientWidth,

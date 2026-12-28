@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [input pressure, drain policies and replay measurements](BURSTS.md).
+
 See [recording preflight](../../packages/input/COMPATIBILITY.md) and the [external application guide](../../packages/platform/EXTERNAL.md).
 
 See [wheel and multi-touch playback](GESTURES.md) for sampling, new BSIR tags and mobile viewport diagnostics.
@@ -559,7 +561,7 @@ each call. Use `enqueue` for strict backpressure. If live input cannot pause,
 On Dispatch, process the returned oldest event immediately. The new event
 is already queued. Full means the oldest event is still in the future and
 the caller retains the new event. InvalidStorage and OutOfOrder also leave
-the queue unchanged. Do not silently drop a release or disconnect.
+the queued events unchanged. Do not silently drop a release or disconnect.
 
 The browser probe drains its 256-event batch early when full, keeping
 presentation on requestAnimationFrame. The early drain count appears next
