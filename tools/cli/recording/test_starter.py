@@ -76,9 +76,11 @@ class Starter(unittest.TestCase):
         for host in ("native","browser"):
             dest = self.root/host
             script = self.root/"app/controls.py"
-            command = [sys.executable,"-I",script,"--host",host,"--save",dest]
+            frames = self.root/(host+"-frames")
+            command = [sys.executable,"-I",script,"--host",host,"--save",dest,"--evidence",frames]
             args = (self,command,dest,"Meter","Space to charge",[(0x20,.35),(0xff52,.23)])
             exercise(*args,lose_focus=True)
+            self.assertFalse(frames.exists())
             with tempfile.TemporaryFile() as stream:
                 exercise(*args,stdout=stream)
                 stream.seek(0)
@@ -87,10 +89,25 @@ class Starter(unittest.TestCase):
             self.assertEqual([e["action"] for e in events],["charge","charge","boost","boost"])
             for event in events:
                 self.assertEqual(set(event),{"tick","action","held"})
-            replay = self.call(sys.executable,"-IS",script,"--replay",dest)
+            check = (sys.executable,"-IS",script,"--replay",dest,"--verify",frames)
+            replay = self.call(*check)
             self.assertEqual(first,replay)
             levels = replay["levels"]
             self.assertEqual(levels[-1],events[1]["tick"]-events[0]["tick"])
+            receipt = json.loads((frames/"frames.json").read_bytes())
+            self.assertEqual(receipt["actions_sha256"],first["actions_sha256"])
+            observations = receipt["frames"]
+            self.assertTrue(3 <= len(observations) <= 40)
+            self.assertEqual([o["level"] for o in observations],levels[:len(observations)])
+            self.assertGreater(observations[-1]["level"],0)
+            self.assertEqual(len(set(o["rgb_sha256"] for o in observations)),len(observations))
+            image = frames/"2.ppm"
+            rgb = image.read_bytes()
+            image.write_bytes(rgb[:-1]+bytes([rgb[-1]^1]))
+            error = self.call(*check,status=1)
+            self.assertEqual((error["error"],error["tick"]),("diverged",2))
+            image.write_bytes(rgb)
+            self.assertEqual(self.call(*check),first)
 
 
 if __name__ == "__main__":

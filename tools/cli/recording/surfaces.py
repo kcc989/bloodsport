@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PLATFORM = (ROOT / "sdk" if (ROOT / "recorder.json").is_file() else ROOT) / "backends"
 
 
-def drive(mapping, poll, draw, titles, verify=None):
+def drive(mapping, poll, draw, titles, verify=None, *, on_progress=None):
     ready, active, full = titles
     take = actions.Recorder(mapping)
     deadline = time.monotonic()+120
@@ -35,6 +35,8 @@ def drive(mapping, poll, draw, titles, verify=None):
         title = ready if take.start is None else full if position >= mapping.ticks else active
         current = (title, position, len(take.events))
         if current != previous:
+            if on_progress and take.start is not None and take.stop is None:
+                on_progress(position, take.record())
             changed = previous is None or previous[2] != current[2]
             draw(title, min(position, mapping.ticks-1), take.record() if changed else None)
             previous = current

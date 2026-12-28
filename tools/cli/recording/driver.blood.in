@@ -1,0 +1,12 @@
+namespace starter
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let inputs = std.sys.Stdio.read_all_bytes(41)?
+    if inputs.len() != 40 { return }
+    let level: u64 = 0
+    for i in 0..inputs.len() {
+        if inputs.byte(i) > 3 { return }
+        level = advance(level, inputs.byte(i))
+        std.sys.Stdio.write_out("${level}\n")?
+    }
+}

@@ -1,0 +1,20 @@
+// The readback is from the app's RGB surface, never the window or desktop.
+#include <SDL2/SDL.h>
+#include "window.h"
+
+int present(uint32_t id, uint8_t *pixels, uint8_t *out) {
+    SDL_Window *window = bs_window_borrow(id);
+    SDL_Surface *screen = window ? SDL_GetWindowSurface(window) : NULL;
+    if (!screen) return 0;
+    SDL_Surface *input = SDL_CreateRGBSurfaceWithFormatFrom(pixels,136,32,24,408,SDL_PIXELFORMAT_RGB24);
+    SDL_Surface *app = SDL_CreateRGBSurfaceWithFormat(0,136,32,32,SDL_PIXELFORMAT_RGBA32);
+    int ok = input && app &&
+        !SDL_BlitSurface(input,NULL,app,NULL) &&
+        !SDL_BlitScaled(app,NULL,screen,NULL) &&
+        !SDL_UpdateWindowSurface(window) &&
+        !SDL_ConvertPixels(136,32,app->format->format,app->pixels,app->pitch,
+                           SDL_PIXELFORMAT_RGB24,out,408);
+    SDL_FreeSurface(app);
+    SDL_FreeSurface(input);
+    return ok;
+}

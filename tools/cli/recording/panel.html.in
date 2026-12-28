@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{max-width:816px;margin:8vh auto;padding:1rem;color:#edf6ff;background:#101729;font:18px system-ui}
+canvas{width:100%;display:block;image-rendering:pixelated;margin:20px 0}
+canvas:focus{outline:2px solid #859cfb}
+</style>
+<h1>Charge meter</h1>
+<output>Preparing controls…</output>
+<canvas width="136" height="32"></canvas>
+<script>
+async function prepare() {
+  const {instance:{exports:app}}=await WebAssembly.instantiate(await (await fetch("meter.wasm")).arrayBuffer(),{});
+  app.__wasm_call_ctors();
+  const ptr=app.blood_alloc(13056,1);
+  const ctx=document.querySelector("canvas").getContext("2d",{willReadFrequently:true});
+  const image=ctx.createImageData(136,32);
+  window.stepMeter=([level,mask,tick])=>{
+    const next=app.meter_step(level,mask,tick,ptr,13056);
+    const rgb=new Uint8Array(app.memory.buffer,ptr,13056);
+    for(let i=0;i<4352;i++){
+      image.data[4*i]=rgb[3*i];
+      image.data[4*i+1]=rgb[3*i+1];
+      image.data[4*i+2]=rgb[3*i+2];
+      image.data[4*i+3]=255;
+    }
+    ctx.putImageData(image,0,0);
+    const pixels=ctx.getImageData(0,0,136,32).data.filter((v,i)=>i%4!==3);
+    return [next,btoa(String.fromCharCode(...pixels))];
+  };
+}
+</script>

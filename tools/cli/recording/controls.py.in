@@ -13,41 +13,6 @@ KIT = ROOT/"recorder"
 sys.path.insert(0, str(KIT/"tools/cli"))
 
 
-def capture(mapping, host, tmp):
-    from recording import surfaces
-    titles = ("Meter | Enter to record", "Meter | Space to charge | Up to boost | Enter to stop",
-              "Meter | Full | Enter to save")
-
-    def drive(poll, display, verify=None):
-        def draw(title, tick, record):
-            display(f"{title} | {tick+1}/{mapping.ticks}")
-        return surfaces.drive(mapping, poll, draw, titles, verify).record()
-
-    if host == "native":
-        with surfaces.sdl(tmp, mapping, None, (600, 90)) as (_, _, poll, title):
-            return drive(poll, title)
-    from playwright.sync_api import Error as BrowserError
-    try:
-        return browser(tmp, mapping, drive)
-    except BrowserError:
-        raise RuntimeError("browser_unavailable") from None
-
-
-def browser(tmp, mapping, drive):
-    from recording import surfaces
-    site = tmp/"site"
-    site.mkdir()
-    (site/"index.html").write_text('<canvas width="620" height="90"></canvas>')
-    with surfaces.chromium(site, mapping, lambda page,url: page.goto(url)) as (page,poll,verify):
-        def display(title):
-            page.evaluate("""t=>{
-              document.title=t;
-              const ctx=document.querySelector("canvas").getContext("2d");
-              ctx.clearRect(0,0,620,90); ctx.font="16px sans-serif"; ctx.fillText(t,16,50);
-            }""", title)
-        return drive(poll, display, verify)
-
-
 def masks(mapping, tape):
     values = bytearray(mapping.ticks)
     for event in mapping.validate(tape):
@@ -69,16 +34,27 @@ def run(args):
     mapping = Map("meter.1", {"charge":"Space", "boost":"ArrowUp"}, rate=20, ticks=40)
     if args.status:
         return dict(info, schema=mapping.schema, actions=mapping.names)
+    if (args.evidence and not args.host) or (args.verify and not args.replay):
+        raise ValueError("use --evidence with --host or --verify with --replay")
+    if args.evidence and args.save and (args.evidence.exists() or args.evidence.is_symlink()
+                          or args.evidence.resolve() == args.save.resolve()):
+        raise FileExistsError
     if args.host and not args.save:
         raise ValueError("recording requires a fresh --save file")
+    if any(path and not path.parent.is_dir() for path in (args.save,args.evidence)):
+        raise ValueError("choose an existing output parent")
     if args.save and (args.save.exists() or args.save.is_symlink()):
         raise FileExistsError
     if info["prerequisites"][args.host or "replay"]["missing"]:
         raise RuntimeError("missing_prerequisites")
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
+        observed = None
+        if args.host or args.verify:
+            sys.path.insert(0,str(ROOT))
+            import meter_host
         if args.host:
-            tape = capture(mapping, args.host, tmp)
+            tape, observed = meter_host.capture(mapping, args.host, tmp, masks)
         elif args.sample:
             tape = mapping.record([dict(tick=t,action=a,held=h) for t,a,h in [
                 (2,"charge",True),(6,"boost",True),(10,"boost",False),(14,"charge",False)]])
@@ -92,10 +68,13 @@ def run(args):
         if len(rows) != mapping.ticks:
             raise ValueError("missing meter samples")
         levels = [int(row) for row in rows]
+        digest = hashlib.sha256(payload).hexdigest()
+        if observed or args.verify:
+            meter_host.compare(masks(mapping,tape),levels,digest,args.host,observed,args.evidence,args.verify)
         if args.save:
             with open(args.save,"xb",opener=lambda p,f:os.open(p,f,0o600)) as out:
                 out.write(payload)
-        return dict(schema=mapping.schema, levels=levels, actions_sha256=hashlib.sha256(payload).hexdigest())
+        return dict(schema=mapping.schema, levels=levels, actions_sha256=digest)
 
 
 if __name__ == "__main__":
@@ -106,6 +85,8 @@ if __name__ == "__main__":
     mode.add_argument("--sample",action="store_true")
     mode.add_argument("--replay",type=Path)
     parser.add_argument("--save",type=Path)
+    parser.add_argument("--evidence",type=Path,help="new directory of observed app frames during --host")
+    parser.add_argument("--verify",type=Path,help="check saved app frames during --replay")
     args = parser.parse_args()
     try:
         print(json.dumps(run(args)))
@@ -113,16 +94,26 @@ if __name__ == "__main__":
         code = "invalid_input"
         recovery = "Check tape, schema and recorder installation. Use --sample to generate a fresh tape."
         if isinstance(error, FileExistsError):
-            code, recovery = "occupied", "Choose a new --save path."
+            code, recovery = "occupied", "Choose new output paths."
         elif isinstance(error, subprocess.SubprocessError):
             code, recovery = "build_or_run_failed", "Run blood test and review compiler output."
         elif str(error).startswith("cancelled"):
             code, recovery = "cancelled", "Return focus and start a new take."
+        elif str(error) == "short_take":
+            code, recovery = "short_take", "Record at least two complete ticks before stopping."
+        elif str(error) == "overrun":
+            code, recovery = "overrun", "Retry with less host load. The catch-up limit is eight steps."
+        elif str(error).startswith("diverged:") or str(error) in ("invalid_frame","invalid_receipt"):
+            code, recovery = str(error), "Check the tape, app build and RGB evidence. Record a fresh take."
         elif str(error) == "damaged_recorder":
             code, recovery = "damaged_recorder", "Reinstall the recorder from the trusted source kit."
-        elif str(error) in ("browser_unavailable","SDL window creation failed"):
+        elif str(error) in ("browser_unavailable","SDL window creation failed","SDL presentation failed"):
             code, recovery = "host_unavailable", "Check X11 display access, or use --sample without a display."
         elif isinstance(error, RuntimeError) or isinstance(error, ImportError):
             code, recovery = "missing_prerequisites", "Run --status and install missing tools."
-        print(json.dumps(dict(error=code,recovery=recovery)))
+        details = {}
+        if code.startswith("diverged:"):
+            details["tick"] = int(code.split(":")[1])
+            code = "diverged"
+        print(json.dumps(dict(error=code,recovery=recovery,**details)))
         sys.exit(1)
