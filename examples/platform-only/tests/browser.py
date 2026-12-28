@@ -33,6 +33,8 @@ with sync_playwright() as playwright:
 
     status("Active")
     status("Queue p95 bin")
+    status("Loop p95 bin")
+    status("Controllers 0")
     # The browser cannot schedule a frame during this synchronous burst.
     page.locator("canvas").evaluate("""canvas => {
         for (let i = 0; i < 513; i++) {
@@ -113,16 +115,22 @@ with sync_playwright() as playwright:
         const host = attach(canvas, event => events.push(event.kind));
         const drop = () => window.dispatchEvent(Object.assign(
             new Event("gamepaddisconnected"), {gamepad:pad}));
+        const ids = new Uint32Array(2);
         host.pollPads();
+        if (host.controllers(ids.subarray(0,0)) !== 1 || host.controllers(ids) !== 1 ||
+            ids[0] !== 1) throw Error("Controller enumeration");
         drop();
+        if (host.controllers(ids) !== 0) throw Error("Stale controller");
         drop();
         host.pollPads();
         blocked = true;
-        if (host.pollPads()) throw Error("Permission failure");
+        if (host.pollPads() || host.controllers(ids) !== -3) throw Error("Permission failure");
         blocked = false;
         host.pollPads();
         canvas.blur();
+        if (host.controllers(ids) !== 0) throw Error("Blur retained controller");
         host();
+        if (host.controllers(ids) !== -4) throw Error("Detached controller list");
         drop();
         const cycle = [Kind.PadAdded, Kind.PadDown, Kind.PadRemoved];
         const expected = [Kind.Focus, ...cycle, ...cycle, ...cycle, Kind.Blur];

@@ -266,11 +266,28 @@ export function attach(canvas, emit, config = null) {
     }
   };
   detach.release = () => { if (!options.signal.aborted) unlock(); };
+  let padAccess = 0;
+  detach.controllers = ids => {
+    if (options.signal.aborted) return -4;
+    if (typeof navigator.getGamepads !== "function") return -2;
+    if (padAccess < 0) return padAccess;
+    if (!(ids instanceof Uint32Array)) return -1;
+    if (ids.length >= pads.size) {
+      let index = 0;
+      for (const id of pads.keys()) ids[index++] = id;
+    }
+    return pads.size;
+  };
   detach.pollPads = () => {
     if (!focused || options.signal.aborted || !navigator.getGamepads) return false;
-    try { samplePads(pads, navigator.getGamepads(), send); }
+    try {
+      const devices = navigator.getGamepads();
+      padAccess = 0;
+      samplePads(pads, devices, send);
+    }
     catch (error) {
       if (error.name !== "SecurityError") throw error;
+      padAccess = -3;
       samplePads(pads, [], send);
       return false;
     }
@@ -399,4 +416,16 @@ export async function readSelected(file, capacity, signal) {
     signal?.removeEventListener("abort", request.cancel);
     request.close();
   }
+}
+
+// Snapshot an explicitly selected WebGPU adapter. Browsers do not expose a
+// physical adapter inventory. A supported feature may be disabled on a device.
+export function adapterInfo(adapter) {
+  if (!adapter) return null;
+  return Object.freeze({
+    count:null,
+    backend:"webgpu",
+    fallback:adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter ?? null,
+    timestamps:adapter.features.has("timestamp-query")
+  });
 }

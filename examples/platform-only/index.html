@@ -28,9 +28,11 @@ const queueLimit = 256;
 let earlyDrains = 0;
 const app = instance.exports;
 const bins = 251;
-const delays = app.blood_alloc(bins * 4, 4) >>> 0;
+const delays = app.blood_alloc(bins * 8, 4) >>> 0;
 if (!delays) throw Error("Histogram allocation failed");
-new Uint32Array(app.memory.buffer, delays, bins).fill(0);
+new Uint32Array(app.memory.buffer, delays, bins * 2).fill(0);
+const intervals = delays + bins*4, ids = new Uint32Array(8);
+let previousFrame;
 const record = document.querySelector("#record");
 const note = document.querySelector("#note");
 const capacity = 16 + 32 * 65536;
@@ -124,7 +126,7 @@ function drain() {
     if (t_ns < last || sequence !== next++) throw new Error("Out of order");
     last = t_ns;
     if (kind === Kind.Focus) active = true;
-    if (kind === Kind.Blur) active = false;
+    if (kind === Kind.Blur) { active = false; previousFrame = undefined; }
     if (kind === Kind.Relative) relative += Math.abs(a) + Math.abs(b);
     if (kind === Kind.TouchDown) taps++;
     if (kind === Kind.Capture) locked = a === 1;
@@ -153,16 +155,23 @@ function frame() {
   const screenSize = monitor.status === 1 ? "Display " + monitor.words[2] + "×" + monitor.words[3] :
     "Display information unavailable";
   const p95 = app.bs_web_percentile_ms(delays, bins, 95);
+  const stamp = BigInt(Math.round(performance.now()*1e6));
+  if (active && previousFrame !== undefined && !app.bs_web_delay(intervals,bins,previousFrame,stamp))
+    throw Error("Invalid frame clock");
+  previousFrame = active ? stamp : undefined;
+  const period = app.bs_web_percentile_ms(intervals,bins,95);
+  const cadence = period < 0 ? "Loop idle" : "Loop p95 bin " + period + (period === 250 ? "+" : "") + " ms";
+  const pads = detach.controllers(ids);
   const delay = p95 < 0 ? "No samples" : "Queue p95 bin " + p95 + (p95 === 250 ? "+" : "") + " ms";
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
-    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, screenSize, "Early drains " + earlyDrains].join(" · ");
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {
     canvas.removeEventListener("keydown", control);
     detach();
-    app.blood_free(delays, bins * 4);
+    app.blood_free(delays, bins * 8);
     finish("Stopped");
     record.disabled = file.disabled = true;
     selection?.abort();

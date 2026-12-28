@@ -1,6 +1,7 @@
 namespace platform_native
 
 pub extern service Host {
+    fn controllers(id:u32, mut ids:[u32]) -> i32 = "bs_window_controllers"
     fn monitor(id: u32, index: i32, mut words: [i32]) -> i32 = "bs_window_monitor"
     fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
     fn text(id: u32, enabled: u32) -> u32 = "bs_window_text"
@@ -171,4 +172,10 @@ pub fn monitor(handle: Handle, index: i32) -> platform.MonitorResult needs { Hos
     let words: [i32; 7] = [0; 7]
     let status = Host.monitor(handle.id, index, mut words)
     platform.monitor_result(status, words)
+}
+
+/// Poll first. IDs match the device field of this session's pad events.
+pub fn controllers(handle:Handle, mut ids:[u32]) -> platform.Controllers needs { Host } {
+    let status = Host.controllers(handle.id, mut ids)
+    platform.controller_result(status,ids.len())
 }

@@ -79,6 +79,29 @@ with sync_playwright() as playwright:
         check(result.status === total && result.bytes.every((v,i) => v === (i & 255)), "Collector restart");
     }""")
     print("Browser FileReader cancellation, restart and 164001 bytes verified")
+    page.evaluate("""async () => {
+        const {instance} = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
+        const app = instance.exports;
+        const ptr = app.blood_alloc(192,16);
+        if (!ptr || app.bs_web_record_begin(ptr,176) !== 16) throw Error("Recording init");
+        try {
+            for (const [source,kind,key,device,time] of [
+                [1,15,0,8n,10n], [2,4,0,0n,10n], [1,1,44,0n,10n],
+                [1,18,0,8n,11n], [1,2,44,0n,12n]
+            ]) {
+                if (app.bs_web_record_append(ptr,176,source,kind,key,0,device,time) <= 0)
+                    throw Error("Mixed input append");
+            }
+            const end = ptr + 176;
+            for (const [when,expected] of [[12n,"4,1,1"],[10n,"2,1,0"],[11n,"3,1,0"],
+                                           [9n,"0,0,0"],[12n,"4,1,1"]]) {
+                if (app.bs_web_record_controls(ptr,176,1,when,44,8n,0,end,3)!==1 ||
+                    new Uint32Array(app.memory.buffer,end,3).join()!==expected)
+                    throw Error("Controller seek at "+when);
+            }
+        } finally { app.blood_free(ptr,192); }
+    }""")
+    print("WASM replayed tied keyboard and controller events across a disconnect")
     browser.close()
 if os.getenv("BS_NATIVE_FILES") == "1":
     with tempfile.TemporaryDirectory() as directory:

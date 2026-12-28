@@ -87,6 +87,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
 
         canvas = page.locator("canvas")
         canvas.wait_for()
+        assert "WebGPU" in page.locator("#device").text_content()
 
         def capture():
             encoded = canvas.evaluate("c => c.toDataURL().split(',')[1]")
