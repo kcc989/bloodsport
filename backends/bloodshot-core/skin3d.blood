@@ -102,8 +102,13 @@ priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation, selected:u6
         // A sibling mesh's morph weights cannot change this skin's TRS.
         // Keep the selected node strict unless the morph reader handles it.
         if channel.target.path=="weights" && node!=selected {
-            if node>=doc.nodes.len() || channel.sampler>=clip.samplers.len() || doc.nodes[node].mesh is .None {
+            if node>=doc.nodes.len() || channel.sampler>=clip.samplers.len() {
                 fail invalid("skin: invalid sibling weights target")
+            }
+            let .Some(mesh)=doc.nodes[node].mesh else { fail invalid("skin: sibling weights need a mesh") }
+            let sampler=clip.samplers[channel.sampler]
+            if mesh>=doc.meshes.len() || sampler.input>=doc.accessors.len() || sampler.output>=doc.accessors.len() {
+                fail invalid("skin: invalid sibling weights references")
             }
             continue
         }
