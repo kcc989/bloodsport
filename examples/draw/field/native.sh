@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$PWD
+sdk=$(cd "${FIELD_SDK:-$root}" && pwd)
 wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
 cd target/field
 export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -19,13 +20,13 @@ extra=()
 args=()
 if [[ ${1:-} == --canopy || ${1:-} == --aperture || ${1:-} == --silk ]]; then args=("$1"); fi
 if [[ ${1:-} == --window || ${#args[@]} -gt 0 ]]; then
-  platform=$root/backends/platform-native
+  platform=$sdk/backends/platform-native
   apps=(window)
   extra=(-I"$platform" "$platform/window.c" -lSDL2)
 fi
 for app in "${apps[@]}"; do
-  clang -std=c23 -O2 -Wall --embed-dir="$root/packages/gfx" --embed-dir="$root/examples/draw/field" -I. -I"$wgpu/include" \
-  -I"$root/vendor/bloodshot/src/linux" -I"$root/backends/gfx-wgpu" \
+  clang -std=c23 -O2 -Wall --embed-dir="$sdk/packages/gfx" --embed-dir="$root/examples/draw/field" -I. -I"$wgpu/include" \
+  -I"$sdk/vendor/bloodshot/src/linux" -I"$sdk/backends/gfx-wgpu" \
   "$root/examples/draw/field/$app.c" "${extra[@]}" -L. -lfield -L"$wgpu/lib" -lwgpu_native -o "$app"
   "./$app" "${args[@]}"
   if [[ $app == transit ]]; then ./transit flight; fi

@@ -62,33 +62,46 @@ materials, geometry, pass order, pick policy and update loop.
 
 ## Reproduce with the source kit
 
-Use the toolchain and WGPU_HOME described in [README](README.md). From
-a committed checkout, the following installs just the gfx package and
-command and shader adapters, and copies the example alongside that SDK.
+Use the [Linux prerequisites](README.md) with Blood on PATH, shasum and
+an absolute WGPU_HOME. From the repository root, the following Bash commands
+create a separate SDK and application. The installation needs the command
+hosts and shader bundle. The bundle includes the pinned Bloodshot particle
+sources for the extraction check. There is no lit or animation dependency.
 
-```sh
+```bash
+set -e -o pipefail
 stage=$(mktemp -d)
-kit="$stage/gfx.tar.gz"
+kit="$stage/bloodsport.tar.gz"
+export FIELD_SDK="$stage/field"
+selection=(--package gfx --gfx-adapter commands --gfx-adapter shaders)
 python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$stage/sdk" \
-  --package gfx --gfx-adapter commands --gfx-adapter shaders
+python3 scripts/sdk.py "$kit" --install "$FIELD_SDK" "${selection[@]}"
+python3 scripts/sdk.py "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/before"
 mkdir -p "$stage/project/examples/draw"
 cp -R examples/draw/field "$stage/project/examples/draw/"
-for d in packages vendor backends; do
-  ln -s "../sdk/$d" "$stage/project/$d"
-done
 (
   cd "$stage/project"
   examples/draw/field/build.sh
-  examples/draw/field/native.sh --helios
-  python3 -m http.server 8765 --bind 127.0.0.1 --directory target/field/web
+  examples/draw/field/native.sh --helios | tee target/helios.log
+  python3 examples/draw/field/helios_report.py target/helios.log
+  python3 examples/draw/field/check.py --helios
 )
+python3 scripts/sdk.py "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/after"
+cmp "$stage/before" "$stage/after"
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$stage/project/target/field/web"
 ```
 
-For automated verification run the full native script and
-`python3 examples/draw/field/check.py` in the staged project in place of
-the focused native run and server. The [Helios checks](helios_test.py)
-use the same page, controls and pointer events as a manual run.
+Open [Helios](http://127.0.0.1:8765/helios.html). The native and browser
+checks above are paired for SwiftShader. For hardware measurements follow
+[the physical adapter instructions](#repeat-on-a-physical-adapter).
+Keep FIELD_SDK set for both build and native commands. Unset it to use
+checkout sources again. The optional SDL window examples need the
+platform_native package too. [Stride](stride/README.md) has a separate
+build and asset requirements.
+
+For all 15 pages, omit `--helios` from both native and browser commands
+and skip `helios_report.py`, which expects one adapter log. The [Helios checks](helios_test.py) use the actual page, controls
+and pointer events in both modes.
 
 ## Results and limits
 
