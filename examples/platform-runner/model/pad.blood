@@ -1,0 +1,80 @@
+namespace runner
+
+/// The alternate app profile uses one logical controller per view.
+pub fn save_pad(mut data:[u8],deadzone:i32,threshold:i32,button:i32) -> bool {
+    if button==9 { return false }
+    let rows = [
+        input.ControlRow {action:1,context:1,first:.Axis {slot:1,axis:0,deadzone,threshold}},
+        input.ControlRow {action:2,context:2,first:.Mouse {button:1},
+            second:.Some {value:.Pad {slot:1,button}}}
+    ]
+    input.save_controls(rows,mut data)
+}
+
+pub fn read_pad(data:[u8],mut config:[i32]) -> bool {
+    let rows = [input.ControlRow {action:0,first:.Key {code:1}};2]
+    if config.len()!=3 || !input.load_controls(data,mut rows) ||
+        rows[0].action!=1 || rows[0].context!=1 || rows[0].second is .Some(_) ||
+        rows[1].action!=2 || rows[1].context!=2 { return false }
+    let .Axis {slot,axis,deadzone,threshold} = rows[0].first else { return false }
+    let .Mouse {button:mouse} = rows[1].first else { return false }
+    let .Some(other) = rows[1].second else { return false }
+    let .Pad {slot:player,button} = other else { return false }
+    if slot!=1 || axis!=0 || player!=1 || mouse!=1 || button==9 { return false }
+    config[0] = deadzone
+    config[1] = threshold
+    config[2] = button
+    true
+}
+
+/// Replay claims alongside raw events so a controller can be replaced mid-session.
+/// Start claims this window until blur, disconnect or reassignment.
+pub fn pad_score(profile:[u8],data:[u8],source:u32) -> i32 {
+    if source<1 || source>2 || data.len()>16400 { return -1 }
+    let config:[i32;3] = [0;3]
+    if !read_pad(profile,mut config) { return -1 }
+    let rows = [input.ControlRow {action:0,first:.Key {code:1}};2]
+    if !input.load_controls(profile,mut rows) { return -1 }
+    let .Some(binding) = input.control_mapping(rows[source.to_u64()-1]) else { return -1 }
+    let .Some(count) = input.recording_count(data) else { return -1 }
+    let bindings = [binding]
+    let action = input.Action {id:source}
+    let .Some(empty) = input.pad_slot(1) else { return -1 }
+    let route = empty
+    for i in 0u32..count {
+        let .Some(item) = input.recorded(data,i) else { return -1 }
+        if item.source!=source { continue }
+        let e = item.event
+        if e.kind is .PadDown && e.a==9 {
+            e = input.assign_pad(mut route,.Some(e.device),e.t_ns)
+        } else if e.kind is .PadDown || e.kind is .PadUp || e.kind is .PadAxis ||
+                  e.kind is .PadRemoved || e.kind is .PadAdded {
+            let .Some(mapped) = input.route_pad(mut route,e) else { continue }
+            e = mapped
+        } else if e.kind is .Blur || e.kind is .Close {
+            route = empty
+        }
+        if !input.map_action(mut action,mut bindings,source,e) { return -1 }
+    }
+    action.presses.to_i32()
+}
+
+test "remap held axes, require a new claim after blur and filter by source" {
+    let bytes = [0u8;104]
+    assert save_pad(mut bytes,4095,16384,0)
+    let data = [0u8;272]
+    assert begin(mut data)
+    let e = input.Event {kind:.PadDown,a:9,device:99,t_ns:1u64}
+    assert input.record(mut data,1,e)==48
+    let axis = input.Event {kind:.PadAxis,a:0,b:18432,device:99,t_ns:1u64}
+    assert input.record(mut data,1,axis)==80
+    e.device = 42
+    assert input.record(mut data,1,e)==112
+    assert input.record(mut data,1,axis)==144
+    axis.device = 42
+    assert input.record(mut data,1,axis)==176
+    assert input.record(mut data,1,input.Event {kind:.Blur,t_ns:1u64})==208
+    assert input.record(mut data,2,e)==240
+    assert input.record(mut data,1,axis)==272
+    assert score(bytes,data,1)==2 && score(bytes,data,2)==0
+}

@@ -21,8 +21,19 @@ Escape closes only the focused panel. Changing bindings starts a new recording.<
 <label>Chord <select></select></label> + <select aria-label="Chord partner"></select></article>
 </main>
 <output aria-live="polite">Loading…</output>
-<button id="apply">Apply &amp; reset</button> <button id="save">Save bindings</button>
+<button id="apply">Apply keys &amp; reset</button> <button id="save">Save bindings</button>
 <button id="log">Save recording</button>
+<details open>
+<summary>Controller and mouse</summary>
+<p>Focus a panel and press Start to assign or replace its controller.
+North scores on left stick X. South requires the primary mouse button and a pad button together.
+After losing focus, press Start again.</p>
+<label>Deadzone <input id="deadzone" type="number" min="0" max="32766" value="4095"></label>
+<label>Signed threshold <input id="threshold" type="number" min="-32767" max="32767" value="16384"></label>
+<label>Button <input id="button" type="number" min="0" max="16" value="0"></label>
+<button id="pad">Apply pad &amp; reset</button>
+<p id="devices" role="status"></p>
+</details>
 <p><label>Load bindings <input id="load" type="file" accept=".bsip"></label></p>
 <p><label>Inspect recording <input id="inspect" type="file" accept=".bsir"></label></p>
 <script type="module">
@@ -33,11 +44,13 @@ for(const field of fields) {
   for(let i=4;i<=29;i++) field.add(new Option(String.fromCharCode(i+61),i));
   field.add(new Option("Space",44));
 }
-const capacity=16400, size=capacity*2+96, base=api.blood_alloc(size,16)>>>0;
+const capacity=16400, size=capacity*2+224, base=api.blood_alloc(size,16)>>>0;
 if(!base) throw Error("Runner allocation failed");
 const bytes=(address,n)=>new Uint8Array(api.memory.buffer,address,n);
-const profile=base, scratch=base+40, keys=base+80, log=base+96, sample=log+capacity;
-let used, full, generation=0;
+const profile=base, scratch=base+104, keys=base+208, log=base+224, sample=log+capacity;
+const controls=["deadzone","threshold","button"].map(id=>document.getElementById(id));
+const devices=document.querySelector("#devices"), ids=new Uint32Array(8);
+let used, full, generation=0, length=40;
 const worlds=[...document.querySelectorAll("canvas")].map((canvas,i)=>({
   canvas,id:i+1,hz:i?60:30,epoch:null,last:0n,frames:0,closed:false,score:0
 }));
@@ -54,23 +67,27 @@ function draw(w){
 function reset(){
   generation++;
   used=api.bs_runner_begin(log,capacity); full=false;
-  api.bs_runner_read(profile,40,keys,3);
-  fields.forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,3)[i]);
+  const mixed=length===104;
+  (mixed?api.bs_runner_controls:api.bs_runner_read)(profile,length,keys,3);
+  devices.textContent=mixed?"Focus a panel and press Start":"Keyboard profile";
+  (mixed?controls:fields).forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,3)[i]);
   for(const w of worlds){w.score=0;draw(w)}
   status.textContent="Bindings active · 0 / 512 events";
 }
-function receive(w,{kind,a,t_ns}){
+function receive(w,{kind,a,b,device,t_ns}){
   if(w.closed) return;
   if(kind===Kind.Resize){draw(w);return}
-  if(![Kind.Down,Kind.Up,Kind.Focus,Kind.Blur,Kind.Close].includes(kind))return;
+  if(![Kind.Down,Kind.Up,Kind.Focus,Kind.Blur,Kind.Close].includes(kind) &&
+     !(length===104 && [Kind.MouseDown,Kind.MouseUp,Kind.PadAxis,Kind.PadDown,
+        Kind.PadUp,Kind.PadAdded,Kind.PadRemoved].includes(kind)))return;
   if(kind===Kind.Focus){w.epoch=t_ns;w.last=0n}
   if(kind===Kind.Blur)w.epoch=null;
   if(kind===Kind.Close || (kind===Kind.Down && a===41)){
     w.closed=true; w.epoch=null; w.detach(); w.canvas.tabIndex=-1;
   }
   if(!full){
-    const next=api.bs_runner_append(log,capacity,w.id,kind,a,t_ns);
-    if(next){used=next;w.score=api.bs_runner_score(profile,40,log,used,w.id)}
+    const next=api.bs_runner_event(log,capacity,w.id,kind,a,b,BigInt(device),t_ns);
+    if(next){used=next;w.score=api.bs_runner_score(profile,length,log,used,w.id)}
     else full=true;
     status.textContent=full?"Recording full · save or reset":((used-16)/32)+" / 512 events";
   }
@@ -82,14 +99,28 @@ for(const w of worlds)w.detach=attach(w.canvas,e=>receive(w,e));
 function frame(ms){
   const now=BigInt(Math.round(ms*1e6));
   for(const w of worlds)if(w.epoch!==null){
+    if(length===104){
+      w.detach.pollPads();
+      const n=w.detach.controllers(ids);
+      const message=n===-3?"Controller access denied":n===-2?"Controller API unavailable":
+        n<0?"Controller query failed":n===0?"No standard controller visible":
+        n+" visible · press Start to assign this panel";
+      if(devices.textContent!==message)devices.textContent=message;
+    }
     const count=api.bs_runner_periods(w.epoch,now,w.hz);
     if(count>w.last){w.frames++;w.last=count;draw(w)}
   }
   if(worlds.some(w=>!w.closed))requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+document.querySelector("#pad").onclick=()=>{
+  const values=controls.map(f=>f.valueAsNumber);
+  if(controls.every(f=>f.checkValidity() && Number.isInteger(f.valueAsNumber)) &&
+     api.bs_runner_pad(profile,104,...values)){length=104;reset()}
+  else status.textContent="Check ranges. Threshold must be nonzero. Buttons 6, 7 and 9 are reserved.";
+};
 document.querySelector("#apply").onclick=()=>{
-  if(api.bs_runner_save(profile,40,...fields.map(f=>Number(f.value))))reset();
+  if(api.bs_runner_save(profile,40,...fields.map(f=>Number(f.value)))){length=40;reset()}
   else status.textContent="Select two different chord keys. Active bindings unchanged.";
 };
 function download(name,p,n){
@@ -97,21 +128,22 @@ function download(name,p,n){
   link.download=name;link.href=URL.createObjectURL(new Blob([bytes(p,n)]));link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
-document.querySelector("#save").onclick=()=>download("bindings.bsip",profile,40);
+document.querySelector("#save").onclick=()=>download("bindings.bsip",profile,length);
 document.querySelector("#log").onclick=()=>download("session.bsir",log,used);
 for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async e=>{
   const ticket=++generation, file=e.target.files[0], loading=id==="load";
   if(!file)return;
-  const result=await readSelected(file,loading?40:capacity);
+  const result=await readSelected(file,loading?104:capacity);
   if(ticket!==generation)return;
-  if(loading && result.status===40){
-    bytes(scratch,40).set(result.bytes);
-    if(api.bs_runner_read(scratch,40,keys,3)){
-      bytes(profile,40).set(bytes(scratch,40));reset();return;
+  if(loading && [40,104].includes(result.status)){
+    const n=result.status;
+    bytes(scratch,n).set(result.bytes);
+    if((n===40?api.bs_runner_read:api.bs_runner_controls)(scratch,n,keys,3)){
+      length=n;bytes(profile,n).set(bytes(scratch,n));reset();return;
     }
   }else if(!loading && result.status>=16){
     bytes(sample,result.status).set(result.bytes);
-    const [a,b]=worlds.map(w=>api.bs_runner_score(profile,40,sample,result.status,w.id));
+    const [a,b]=worlds.map(w=>api.bs_runner_score(profile,length,sample,result.status,w.id));
     if(a>=0 && b>=0){status.textContent="North "+a+" South "+b;return}
   }
   status.textContent="Invalid or oversized file. Session unchanged.";

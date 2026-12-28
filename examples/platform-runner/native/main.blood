@@ -1,6 +1,6 @@
 namespace runner_native
 
-pub enum Error { Invalid,Unavailable,HostFailure }
+pub enum Error { Invalid,Unavailable,HostFailure,ControllersUnsupported,ControllersDenied }
 
 struct View {
     window:Option<platform_native.Handle>
@@ -30,7 +30,11 @@ priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
                         views[i].closing = true
                     } else if e.kind is .Focus || e.kind is .Blur {
                         views[i].focused = e.kind is .Focus
-                    } else if !(e.kind is .Down || e.kind is .Up) { continue }
+                    } else if !(e.kind is .Down || e.kind is .Up) {
+                        if profile.len()!=104 { continue }
+                        let tag = input.tag(e.kind)
+                        if tag!=9 && tag!=10 && (tag<14 || tag>18) { continue }
+                    }
                     if used == log.len() { return used }
                     used = input.record(mut log,i.to_u32()+1,e)
                     if used == 0 { return 0 }
@@ -65,13 +69,18 @@ priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
 }
 
 pub fn main() needs { std.sys.Stdio,std.sys.Clock } fails { std.sys.IoError,Error } {
-    let file = std.sys.Stdio.read_all_bytes(41)?
-    let profile:[u8;40] = [0;40]
+    let file = std.sys.Stdio.read_all_bytes(105)?
+    let profile:[u8;104] = [0;104]
+    let size = 40u64
     let keys:[i32;3] = [0;3]
     if file.view_of().len()==0 {
-        if !runner.save(mut profile,44,13,14) { fail Error.Invalid }
+        if !runner.save(mut profile[0..40],44,13,14) { fail Error.Invalid }
+    } else if file.view_of().len()==104 {
+        size = 104
+        if !runner.read_pad(file.view_of(),mut keys) ||
+            !runner.save_pad(mut profile,keys[0],keys[1],keys[2]) { fail Error.Invalid }
     } else {
-        if !runner.read(file.view_of(),mut keys) || !runner.save(mut profile,keys[0],keys[1],keys[2]) {
+        if !runner.read(file.view_of(),mut keys) || !runner.save(mut profile[0..40],keys[0],keys[1],keys[2]) {
             fail Error.Invalid
         }
     }
@@ -86,7 +95,20 @@ pub fn main() needs { std.sys.Stdio,std.sys.Clock } fails { std.sys.IoError,Erro
         }
         let views = [View {window:.Some(a),timer:platform.frame_slot(30)},
                      View {window:.Some(b),timer:platform.frame_slot(60)}]
-        let used = run(mut views,profile,mut log)
+        if size==104 {
+            let ids = [0u32;8]
+            if views[0].window is .Some(handle) {
+                let devices = platform_native.controllers(handle,mut ids)
+                if !(devices is .Ready) {
+                    stop(mut views[0])
+                    stop(mut views[1])
+                    if devices is .Unsupported { fail Error.ControllersUnsupported }
+                    if devices is .Denied { fail Error.ControllersDenied }
+                    fail Error.HostFailure
+                }
+            }
+        }
+        let used = run(mut views,profile[0..size],mut log)
         stop(mut views[0])
         stop(mut views[1])
         if used == 0 { fail Error.HostFailure }
