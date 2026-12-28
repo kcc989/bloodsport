@@ -5,6 +5,7 @@ pub struct Session {
     priv catalog: assets.Catalog
     priv handles: [assets.Handle;2]
     priv sizes: [u64;2]
+    priv confirmed:[bool;2] = [false;2]
 }
 
 pub fn open(manifest:[u8]) -> Session fails { bloodshot.Error, assets.CatalogError } {
@@ -20,33 +21,62 @@ pub fn Session.size(s:Session, slot:u64) -> u64 {
     s.sizes[slot]
 }
 
-pub fn Session.chunk(mut s:Session, slot:u64, bytes:[u8]) -> bool {
-    if slot > 1 { return false }
-    if s.catalog.request(s.handles[slot]) is .Some(range) {
-        return s.catalog.supply(range,bytes)
+/// Compare the exact manifest bytes with a separately supplied lowercase digest.
+pub fn matches_manifest(manifest:[u8], expected:[u8]) -> bool {
+    if expected.len()!=64 || manifest.len()>4096 { return false }
+    let digest = std.enc.hex_32(std.crypto.sha256(manifest))
+    for i in 0..64 {
+        if expected[i]!=digest.byte(i) { return false }
     }
-    false
+    true
 }
 
-/// Only transport EOF permits advancing to the next file.
-pub fn Session.end(mut s:Session, slot:u64, state:platform.Transfer) -> i32 {
-    if slot > 1 { return -1 }
-    let h = s.handles[slot]
-    if state is .Cancelled {
-        let cancelled = s.catalog.cancel(h)
-        return -8
+/// Capture before dispatch. A zero limit means wait for EOF after the last byte.
+pub fn Session.next(s:Session,slot:u64) -> Option<assets.Request> {
+    if slot>1 || s.confirmed[slot] { return .None }
+    let handle = s.handles[slot]
+    if s.catalog.request(handle) is .Some(q) { return .Some(q) }
+    let state = s.catalog.status(handle)
+    if state!=.Ready && state!=.Corrupt { return .None }
+    .Some(assets.Request {handle,offset:s.sizes[slot],limit:0})
+}
+
+pub fn Session.chunk(mut s:Session, q:assets.Request, bytes:[u8]) -> bool {
+    s.catalog.supply(q,bytes)
+}
+
+/// A hash match alone never confirms the transport. Reject late completions,
+/// including an old EOF issued at a different offset of the same generation.
+pub fn Session.end(mut s:Session, q:assets.Request, state:platform.Transfer) -> i32 {
+    let h = q.handle
+    let .Some(now) = s.next(h.slot) else { return -15 }
+    if now.handle.generation!=h.generation || now.offset!=q.offset || now.limit!=q.limit {
+        return -15
     }
-    if s.catalog.request(h) is .Some(range) {
-        let missing = s.catalog.missing(range)
+    if state is .Pending || state is .Chunk { return -1 }
+    let status = s.catalog.status(h)
+    if state is .Complete && status==.Ready {
+        s.confirmed[h.slot] = true
+        return 1
     }
+    assert s.catalog.release(h)
+    if state is .Cancelled { return -8 }
     if state is .TooLarge { return -9 }
+    if state is .Rejected(platform.FileError.Changed) { return -13 }
     if !(state is .Complete) { return -1 }
-    if s.catalog.status(h) == .Corrupt { return -10 }
-    if s.catalog.status(h) == .Ready { return 1 }
+    if status==.Corrupt { return -10 }
     -3
 }
 
+pub fn Session.retry(mut s:Session,slot:u64) -> bool {
+    if slot>1 || s.catalog.status(s.handles[slot])!=.Stale { return false }
+    let handle = try { s.catalog.load(slot)? } catch { _ => return false }
+    s.handles[slot] = handle
+    true
+}
+
 pub fn Session.skin(s:Session) -> bloodshot.SkinAsset fails { assets.CatalogError, bloodshot.Error } {
+    if !s.confirmed[0] || !s.confirmed[1] { fail assets.CatalogError.NotReady }
     s.catalog.skin(s.handles[0],s.handles[1])?
 }
 
@@ -62,8 +92,39 @@ pub fn Session.decode(s:Session, mut out:[u32]) -> i32 {
 
 pub fn Session.close(move s:Session) {
     for h in s.handles {
-        let cancelled = s.catalog.cancel(h)
-        assert s.catalog.release(h)
+        if s.catalog.status(h)!=.Stale { assert s.catalog.release(h) }
     }
     assert s.catalog.reserved() == 0
+}
+
+test "terminal transport failure invalidates ready data and stale completions cannot finish a retry" {
+    let hash = std.enc.hex_32(std.crypto.sha256(b"abc"))
+    let c = assets.catalog([assets.Resource {bytes:3,sha256:hash.clone()},
+        assets.Resource {bytes:3,sha256:hash.clone()}],6,3)?
+    let a = c.load(0)?
+    let b = c.load(1)?
+    let s = Session {catalog:move c,handles:[a,b],sizes:[3u64,3u64]}
+    let .Some(first) = s.next(0) else { assert false; return }
+    let .Some(second) = s.next(1) else { assert false; return }
+    assert s.chunk(first,b"abc") && s.chunk(second,b"abc")
+    let blocked = try { let _ = s.skin()?; false } catch { assets.CatalogError.NotReady => true, _ => false }
+    assert blocked && s.end(first,.Complete)== -15
+    let .Some(last) = s.next(0) else { assert false; return }
+    assert last.limit==0 && s.end(last,.Cancelled)== -8 && s.catalog.reserved()==3
+    assert s.retry(0) && !s.retry(0)
+    assert !s.chunk(first,b"abc") && s.end(first,.Cancelled)== -15
+    let .Some(fresh) = s.next(0) else { assert false; return }
+    assert s.chunk(fresh,b"abc") && s.end(last,.Complete)== -15
+    let .Some(eof) = s.next(0) else { assert false; return }
+    assert s.end(eof,.Complete)==1 && s.end(eof,.Complete)== -15
+    let .Some(tail) = s.next(1) else { assert false; return }
+    assert s.end(tail,.Rejected {reason:.Changed})== -13 && s.catalog.reserved()==3
+    assert s.retry(1)
+    let .Some(short) = s.next(1) else { assert false; return }
+    assert s.end(short,.Complete)== -3 && s.retry(1)
+    let .Some(bad) = s.next(1) else { assert false; return }
+    assert s.chunk(bad,b"abd")
+    let .Some(done) = s.next(1) else { assert false; return }
+    assert s.end(done,.Complete)== -10 && s.catalog.reserved()==3
+    s.close()
 }

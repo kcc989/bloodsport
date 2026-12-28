@@ -23,7 +23,7 @@ examples/platform-cooked/run.sh web
 ```
 
 The native restart command cancels after the first mesh chunk, closes the
-request and releases the catalog before starting again. The browser command
+request and reloads that slot under a fresh catalog generation. The browser command
 serves only executable code and the page on http://127.0.0.1:8080/ (override
 PORT if needed). Select manifest.json, mesh.bmas and clip.bmas together and
 click Load. Use Cancel during a read or Restart after it finishes. Small
@@ -37,13 +37,55 @@ The native adapter uses fixed relative keys below the selected directory
 and refuses symlinked files. The browser receives explicit File grants and
 never fetches asset URLs, uploads the inputs or uses paths from metadata.
 
+## Pin a build
+
+The selected manifest already supplies the expected SHA-256 and byte length
+of each payload. To establish which manifest you intended to load, obtain
+the SHA-256 of its **exact bytes** from a trusted build. Save that digest
+separately. A hash calculated from a replacement at load time cannot identify
+the original. For a local demonstration after cooking, run
+
+```sh
+pin=$(sha256sum "$demo/cooked/manifest.json" | cut -d' ' -f1)
+examples/platform-cooked/run.sh pinned "$demo/cooked" "$pin"
+```
+
+Paste the 64 lowercase hex digits in the browser's optional digest field
+before Load. Use `run.sh window DIR SHA256` to pin every native window
+reload. A mismatch stops the load before any mesh or clip read. Even a
+whitespace change matters. Leave the field empty or use the original
+`native` or `window DIR` mode to trust the selected manifest itself.
+The pin covers manifest bytes and the payloads referenced by its hashes.
+It does not identify a publisher or validate a separate source scene.
+
+Capture `session.next(slot)` before dispatch. Pass the returned catalog
+request back with the bytes. After the expected length, the next request
+has a zero limit. Wait for transport EOF and pass that request to
+`session.end`. Until both EOFs succeed the session refuses decoding.
+Cancellation or transport failure discards the affected reservation even
+when all expected bytes already passed the hash check. Retry only after
+closing the old transport. `session.retry(slot)` increments the generation
+inside the same catalog. Requests never cross session boundaries.
+
+| Result | Meaning and recovery |
+| --- | --- |
+| 1 | Verified EOF. Both slots must succeed before decoding. |
+| −1, −2 | Read or request failed, or the manifest or budget was rejected. Check the source and limits. |
+| −3, −9 | Payload ended early or exceeded the declared length. Select a complete matching pair. |
+| −8 | Cancelled. Native restart retries once. Browser Restart creates a fresh session. |
+| −10 | Payload hash mismatch. Discard staged bytes and obtain the expected payload. |
+| −11, −12 | Decode failure or preview limits exceeded. Check the cooked format and scene size. |
+| −13 | POSIX payload changed during transfer. Retry from a stable source. |
+| −14 | Manifest digest mismatch. Check the build and selection. Malformed pin syntax is rejected before loading by the UI or shell. |
+| −15 | Stale terminal request. Ignore it without mutating the active load. A stale chunk returns false. |
+
 ## How the adapters work
 
 - [Shared Blood code](session/session.blood) reads a manifest of up to 4096
   bytes. It reserves at most 16 MiB of raw payload in the catalog, supplies
   sequential ranges of up to 64 KiB and waits for transport EOF before
   decoding. The budget excludes scratch buffers and decoded data. Each
-  attempt uses a fresh catalog. Every opened session releases both handles.
+  session owns a catalog. Every opened session releases both handles.
 - [Native](native/main.blood) grants AssetFiles, reads the small manifest
   synchronously, then polls one [worker request](../platform-only/README.md#asynchronous-byte-transport)
   at a time. The CLI sleeps briefly on Pending. A frame-based caller can
@@ -65,7 +107,16 @@ Chromium (set CHROMIUM if outside /usr/bin/chromium). It builds a separate
 workspace, checks and tests Blood, cooks the generated fixture offline and
 runs both clients. The browser test cancels after 65,536 bytes, restarts and
 checks the request log. Both clients reject a truncated, oversized and
-same-length corrupted clip. The mutations use a disposable copy.
+same-length corrupted clip with the original timestamp. Each variant is
+prepared separately and made read-only before selection. A valid manifest
+with an added space passes unpinned loading and fails against the original
+pin. Metadata alone cannot establish content identity.
+
+Use `examples/platform-cooked/run.sh installed-check` to run the same tests
+against a locally packed, installed and audited SDK. The script selects
+assets, animation, indexed graphics and platform_web with their dependencies.
+The archive excludes platform-native, so this check stages that SDL adapter
+from the checkout. The offline fixture generator also runs from the checkout.
 
 The Linux x86-64 run with Chromium 156 used 574,784 mesh bytes and 497,468
 clip bytes. Browser and native results matched. This is a correctness check.

@@ -1,5 +1,6 @@
 """Only run inside a dedicated 1024x768 Xvfb. Uses XTest on this display."""
 import ctypes as c
+from hashlib import sha256
 import os
 import json
 from pathlib import Path
@@ -70,7 +71,8 @@ def motion():
 
 
 ready = "Ready | R reload | P pause | 1-4 seek | Space replay | Esc close"
-proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="cooked",
+pin = sha256(Path("cooked/manifest.json").read_bytes()).hexdigest()
+proc = subprocess.Popen([str(Path.cwd() / "viewer"),pin], cwd="cooked",
                         stdout=subprocess.PIPE, text=True,
                         env={**os.environ, "SDL_VIDEODRIVER": "x11"})
 try:

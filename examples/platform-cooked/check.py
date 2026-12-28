@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 import os
+from hashlib import sha256
 import json
 import shutil
 import tempfile
@@ -17,12 +18,16 @@ scratch = tempfile.TemporaryDirectory()
 assets = Path(scratch.name)
 for name in ("manifest.json", "mesh.bmas", "clip.bmas"):
     shutil.copyfile(source / name, assets / name)
+    (assets / name).chmod(0o444)
 expected = "10280 vertices · 17 joints · 18 tracks"
 files = [assets / name for name in ("manifest.json", "mesh.bmas", "clip.bmas")]
 
 
-def native(restart=False, error=None):
-    run = subprocess.run([work / "reader"], cwd=assets, input="restart" if restart else "",
+digest = sha256(files[0].read_bytes()).hexdigest()
+
+
+def native(restart=False, error=None, pin="", directory=assets):
+    run = subprocess.run([work / "reader"], cwd=directory, input="restart" if restart else pin,
                          capture_output=True, text=True, timeout=15)
     if error:
         assert run.returncode and run.stdout.strip() == f"Load failed ({error})", run
@@ -34,6 +39,9 @@ def native(restart=False, error=None):
 
 native()
 native(restart=True)
+native(pin=digest)
+native(pin="0"*64, error=-14)
+native(pin="malformed", error=-14)
 handler = partial(SimpleHTTPRequestHandler, directory=str(work / "public"))
 with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() as p:
     Thread(target=http.serve_forever, daemon=True).start()
@@ -53,9 +61,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
     page.goto(origin)
     field = page.locator("#files")
 
-    def select():
+    def select(paths=files):
         field.set_input_files([])
-        field.set_input_files(files)
+        field.set_input_files(paths)
         page.get_by_text("Ready", exact=True).wait_for()
 
     def expect(message):
@@ -63,6 +71,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         print("Chromium", browser.version, message)
 
     select()
+    pin = page.locator("#pin")
+    for invalid, message in [("bad","Invalid manifest digest"), ("0"*64,"Manifest mismatch")]:
+        pin.fill(invalid)
+        page.locator("#load").click()
+        expect(message)
+        assert page.locator("progress").evaluate("p=>p.value===0")
+    pin.fill(digest)
     # React to the first progress update in the same task. No mock reader.
     page.evaluate("""() => {
         const progress = document.querySelector("progress");
@@ -155,17 +170,34 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
     unavailable.get_by_text("This example needs WebAssembly JS Promise Integration.", exact=True).wait_for(timeout=4000)
     assert unavailable.locator("#files").is_disabled()
     unavailable.close()
-    clip = files[2]
-    data = clip.read_bytes()
-    for content, code, message in [(data[:-1], -3, "Incomplete file"),
-                                   (data + b"x", -9, "File exceeds declared size"),
-                                   (bytes([data[0] ^ 1])+data[1:], -10, "Content mismatch")]:
-        clip.write_bytes(content)
-        native(error=code)
-        select()
+    data = files[2].read_bytes()
+    manifest = files[0].read_bytes()
+    variants = [
+        (0, manifest + b" ", -14, "Manifest mismatch"),
+        (2, data[:-1], -3, "Incomplete file"),
+        (2, data + b"x", -9, "File exceeds declared size"),
+        (2, bytes([data[0] ^ 1])+data[1:], -10, "Content mismatch"),
+    ]
+    for i, (index,content,code,message) in enumerate(variants):
+        directory = assets / str(i)
+        directory.mkdir()
+        paths = [directory / f.name for f in files]
+        for j,path in enumerate(paths):
+            path.write_bytes(content if j==index else files[j].read_bytes())
+            stat = files[j].stat()
+            os.utime(path,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+            path.chmod(0o444)
+        if code == -10:
+            assert paths[index].stat().st_mtime_ns == files[index].stat().st_mtime_ns
+            assert paths[index].stat().st_size == files[index].stat().st_size
+        if code == -14:
+            native(directory=directory)  # Valid JSON and payload hashes, different manifest bytes.
+        native(error=code,pin=digest,directory=directory)
+        select(paths)
         page.locator("#load").click()
         expect(message)
-    clip.write_bytes(data)
+        if code == -14:
+            assert page.locator("progress").evaluate("p=>p.value===0")
     select()
     page.locator("#load").click()
     expect(expected)
