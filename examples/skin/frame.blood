@@ -14,7 +14,8 @@ priv fn pack_frame(asset: bloodshot.SkinAsset, runs: [animation.SkinRun],
                 fail animation.SkinError.Geometry
             }
             let a = animation.surface_normal(map,asset.mesh.normals[i])?
-            tangents[i] = animation.surface_tangent(map,a,asset.tangents[i])?
+            // The indexed shader consumes position, normal and UV only.
+            if tangents.len > 0 { tangents[i] = animation.surface_tangent(map,a,asset.tangents[i])? }
             let uv = asset.mesh.uvs[i]
             vertices[i] = gfx.Vertex { position: [p.x,p.y,p.z], normal: [a.x,a.y,a.z], uv: [uv.u,1.0-uv.v] }
         }

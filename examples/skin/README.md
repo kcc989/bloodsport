@@ -34,8 +34,7 @@ seconds.
 [fixture.py](fixture.py) generates all geometry, weights and motion from
 scratch. The 17 joints are stored in reverse hierarchy order, with inverse
 binds, two influences per vertex, rotation and translation tracks. Each
-instance has 10,280 vertices and 20,480 indexed triangles. Tangents are
-computed and checked in Blood. The graphics vertex layout consumes positions,
+instance has 10,280 vertices and 20,480 indexed triangles. Only the full frame profile computes tangents. The graphics vertex layout consumes positions,
 normals and UVs. The texture is an application-generated stripe pattern.
 
 Blood 0.0.25 default native build, Clang/LLD 19.1.7 on a Linux Xeon Platinum
@@ -44,17 +43,16 @@ the following mean wall times.
 
 | Instances | Vertices per frame | ms per frame |
 | ---: | ---: | ---: |
-| 1 | 10,280 | 0.282 |
-| 10 | 102,800 | 2.637 |
-| 50 | 514,000 | 12.952 |
+| 1 | 10,280 | 0.141 |
+| 10 | 102,800 | 1.134 |
+| 50 | 514,000 | 6.030 |
 
 One GLB decode and scratch allocation per batch are amortized across those
 60 timestamps. Instances share immutable asset data and retain separate
-vertex slices. Timings include sampling, positions, normals, tangents,
+vertex slices. Timings include sampling, positions, normals,
 packing and index validation. This excludes upload and rendering. This is a CPU throughput test. The browser reloads the
 asset and replaces its immutable upload on each committed slider change.
-No physical GPU, GPU skinning, native display or continuous frame rate was
-tested.
+The separate compute check below uses software WebGPU.
 
 ## Provenance
 
@@ -68,36 +66,28 @@ src/sim/rigid/math.blood. No external art or motion data is used.
 
 ## CPU frame profile
 
-Run `examples/skin/profile.sh` to compare the original separate operations
-with the prepared path in the same native binary. It generates the same
-fixture, checks every position, normal and tangent at four timestamps within
-1e-5, then runs 12 warmups and records 200 frames per case. The time source is
-Blood's monotonic clock. Results use nearest ranks, include timing overhead
-and exclude GLB decoding, scratch setup, GPU work, simulation and presentation.
-The harness checks zero Blood heap allocations during both loops and compares
-checksums. Raw samples go to `target/skin/times.csv`.
+Run `examples/skin/profile.sh` for three independent native processes.
+Each checks positions, normals and full-path tangents at four timestamps
+within 1e-5. Each case has 12 warmups and 200 measured frames per process.
+The table pools 600 frames per cell using nearest ranks in milliseconds
+(p50 / p95 / p99). Blood's monotonic clock includes timing overhead.
+The loops check zero Blood heap allocations and matching checksums.
+GLB decoding, setup, GPU work, simulation and presentation are excluded.
+Raw samples go to `target/skin/times.csv`.
 
-| Instances | Reference p50 / p95 / p99 (ms) | Prepared p50 / p95 / p99 (ms) |
-| ---: | ---: | ---: |
-| 1 | 0.521 / 0.715 / 1.002 | 0.322 / 0.918 / 2.639 |
-| 10 | 5.280 / 7.530 / 8.287 | 2.700 / 3.249 / 4.257 |
-| 50 | 26.675 / 30.192 / 42.863 | 13.761 / 15.418 / 32.696 |
+| Instances | Separate operations | Prepared with tangents | Indexed draw without tangents |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.515 / 1.739 / 2.923 | 0.267 / 0.517 / 1.891 | 0.115 / 0.253 / 0.717 |
+| 10 | 5.488 / 7.956 / 13.791 | 2.796 / 3.615 / 5.893 | 1.261 / 2.031 / 3.427 |
+| 50 | 28.036 / 33.865 / 51.025 | 14.597 / 21.218 / 33.453 | 6.336 / 7.743 / 10.946 |
 
-[Stage timings](evidence/profile.txt) from one run on the machine above.
-The original 50-instance median spent 18.61 ms on shading frames. The
-prepared path computes a shared affine and normal transform for each of
-257 consecutive runs of identical influences. It samples an instance-major
-palette batch, writes directly to the vertex output, keeps tangent scratch
-and validates immutable topology once. The old position and normal scratch
-vectors occupied 246,720 bytes together. The new run list and per-instance
-palettes have their own setup and storage cost. Mesh order matters. A mesh
-with different weights on every vertex has no run reuse.
-
-Timing tails vary on the shared guest. The single-instance p95 and p99
-regressed in this run, and 50 instances still exceed 16.67 ms at p99. The
-graphics host can consume `animation.sample_palettes` using the existing
-[palette contract](../animation/README.md#pose-and-draw-contract). No shader
-or instancing backend is added here.
+[Stage and trial timings](evidence/profile.txt) show the separate shading
+frame pass took 19.45 ms at the 50-instance median. Both prepared paths
+share one transform per consecutive group of equal weights (257 groups
+on this fixture). The draw path skips tangent computation and storage.
+Individual draw p99s at 50 instances were 18.03, 8.05 and 9.17 ms on the
+shared guest. One exceeded 16.67 ms even before rendering. Arbitrary
+meshes may have one group per vertex.
 
 ### Two-skin attachment check
 
