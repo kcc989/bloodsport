@@ -116,3 +116,46 @@ test "recycled supports must fade before acquiring and root travel is bounded" {
     assert limited_drop(0.25,2.0,0.5,1.0,1.0)? == 0.5
     assert limited_drop(0.5,0.0,0.5,1.0,0.25)? == 0.25
 }
+
+@derive(Copy)
+pub struct DropRequest {
+    pub distance:f32
+    pub weight:f32
+    pub priority:u32
+}
+
+/// Resolve incompatible visual root requests. Higher priority wins.
+/// At the top active priority take the weighted mean, attenuating total
+/// influence below one. Pass this target to limited_drop for rate limits.
+@budget(max_heap_allocs: 0)
+pub fn requested_drop(requests:[DropRequest]) -> f32 fails { SkinError } {
+    let level = 0u32
+    let sum = 0.0f32
+    let influence = 0.0f32
+    for r in requests {
+        if !(r.distance >= 0.0 && std.f32.is_finite(r.distance) && r.weight >= 0.0 && r.weight <= 1.0) {
+            fail SkinError.Influence
+        }
+        if r.weight == 0.0 || r.priority < level { continue }
+        if r.priority > level {
+            level = r.priority
+            sum = 0.0
+            influence = 0.0
+        }
+        sum += r.distance*r.weight
+        influence += r.weight
+    }
+    if !std.f32.is_finite(sum) { fail SkinError.Geometry }
+    sum/std.f32.max(1.0,influence)
+}
+
+test "priority overrides distance and ties mix by influence" {
+    let a = DropRequest { distance:0.125,weight:0.75,priority:2 }
+    let b = DropRequest { distance:0.625,weight:0.25,priority:2 }
+    let c = DropRequest { distance:2.0,weight:1.0,priority:1 }
+    let d = DropRequest { distance:3.0,weight:0.0,priority:3 }
+    assert requested_drop([a,b,c,d])? == 0.25
+    assert requested_drop([d,c,b,a])? == 0.25
+    assert requested_drop([c,b])? == 0.15625
+    assert requested_drop([])? == 0.0
+}

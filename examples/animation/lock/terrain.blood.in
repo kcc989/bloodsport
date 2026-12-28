@@ -5,7 +5,7 @@ priv fn probe(w:physics.World, point:bloodshot.V3) -> Option<physics.Hit> needs 
         physics.Vector { y:-1.0 },1.2,physics.Filter { sensors:false })
 }
 
-priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool, runs:[animation.SkinRun],
+priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool, split:bool, runs:[animation.SkinRun],
     mut trace:[f32], mut vertices:[gfx.Vertex]) needs { physics.Solver }
     fails { std.NotFound,animation.SkinError,bloodshot.RigError } {
     let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
@@ -26,6 +26,24 @@ priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool
     let fades = [animation.ContactFade {};2]
     let supports = [animation.SupportFade {};2]
     let correction = 0.0f32
+    let second = deck
+    let across = hip == 2
+    if split {
+        assert w.remove(deck)
+        animation.sample_skin(rig,0.0,mut world,mut palette)?
+        let a = world[hip+3].origin
+        let b = world[hip+7].origin
+        let width = if across { (a.x-b.x).abs()*0.4 } else { (a.z-b.z).abs()*0.4 }
+        let half = if across { physics.Vector { x:width,y:0.2,z:2.0 } }
+            else { physics.Vector { x:2.0,y:0.2,z:width } }
+        deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:a.x,y:-0.17,z:a.z },
+            shape:.Box { half:half.clone() } }).get()?
+        second = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:b.x,y:-0.31,z:b.z },
+            shape:.Box { half } }).get()?
+        let axis = if across { physics.Vector { z:1.0 } } else { physics.Vector { x:1.0 } }
+        assert w.set_velocity(deck,physics.Vector { x:axis.x*0.2,z:axis.z*0.2 })
+        assert w.set_velocity(second,physics.Vector { x:axis.x*(-0.3),z:axis.z*(-0.3) })
+    }
     let n = rig.mesh.positions.len()
     let elevation = 0.0f32
     for i in 0u64..20u64 {
@@ -35,7 +53,7 @@ priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool
                 shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?
             assert w.set_velocity(deck,physics.Vector { x:-0.22,z:-0.25 })
         }
-        let token = if transfer && i >= 7 { 2u64 } else { 1u64 }
+        let other:Option<physics.BodyState> = if split { w.capture(second) } else { .None }
         let previous = w.capture(deck)
         assert w.step(dt,1)
         let before = std.perf.heap_allocs()
@@ -43,11 +61,12 @@ priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool
         animation.pose_skin(rig,pose,mut world,mut palette)?
         if i == 0 { elevation = 0.07-world[hip+3].origin.y }
         let shift = bloodshot.v3(i.to_f32()*0.003,elevation,0.0)
-        let display = i == (if transfer { 14u64 } else { 10u64 }) && vertices.len >= 2*n
+        let display = i == (if transfer || split { 14u64 } else { 10u64 }) && vertices.len >= 2*n
         if display { pack(rig,runs,palette,shift,mut vertices[0..n])? }
         let row = i*10
         for k in 0..10 { trace[row+k] = 0.0 }
         let drop = 0.0f32
+        let requests = [animation.DropRequest { distance:0.0,weight:0.0,priority:0 };2]
         for j in 0u64..2u64 {
             let c = hip+3+j*4
             if i == 0 {
@@ -55,22 +74,26 @@ priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool
                 offsets[j] = bloodshot.local_delta(world[c],up.mul(-0.06)).get()?
             }
             let raw = world[c].point(offsets[j]).add(shift)
+            let right = split && j == 1
+            let support = if right { second } else { deck }
+            let earlier = if right { other.clone() } else { previous.clone() }
+            let token = if right || (transfer && i >= 7) { 2u64 } else { 1u64 }
             let point = raw
             let carried = false
             if supports[j].owner is .Some(owner) {
                 point = anchors[j]
-                if owner == token && previous is .Some(state) {
-                    let d = w.point_delta(deck,state.clone(),physics.Vector { x:point.x,y:point.y,z:point.z }).get()?
+                if owner == token && earlier is .Some(state) {
+                    let d = w.point_delta(support,state.clone(),physics.Vector { x:point.x,y:point.y,z:point.z }).get()?
                     point = point.add(bloodshot.v3(d.x,d.y,d.z))
                     carried = true
                 }
             }
-            let signal = if transfer { i < 16 } else { i >= j*4 && i < 12+j*4 }
+            let signal = if transfer || split { i < 16 } else { i >= j*4 && i < 12+j*4 }
             let candidate:Option<u64> = .None
             let normal = up
             let height = 0.0f32
             if probe(w,point) is .Some(hit) {
-                if hit.body == deck && hit.normal.y > 0.7 {
+                if hit.body == support && hit.normal.y > 0.7 {
                     candidate = .Some(token)
                     normal = bloodshot.v3(hit.normal.x,hit.normal.y,hit.normal.z)
                     height = 0.6-hit.distance
@@ -89,11 +112,22 @@ priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool
                 let length = knee.sub(root).length()+world[c].origin.sub(knee).length()
                 let goal = point.add(normals[j].mul(0.06))
                 let need = animation.reach_drop(root.add(shift),goal,up,length-0.003)?
+                if split {
+                    let lead = if i < 8 { 0u64 } else { 1u64 }
+                    let priority = if j == lead { 2u32 } else { 1u32 }
+                    requests[j] = animation.DropRequest { distance:need,weight:fades[j].weight,priority }
+                    if i > 0 {
+                        let travel = if across { point.z-trace[row-5+j*2] } else { point.x-trace[row-6+j*2] }
+                        let rate = if j == 0 { 0.2f32 } else { -0.3f32 }
+                        assert carried && (travel-rate*dt).abs() < 0.00001
+                    }
+                }
                 drop = std.f32.max(drop,need*fades[j].weight)
                 if fades[j].weight == 1.0 { trace[row] = std.f32.max(trace[row],raw.sub(point).length()) }
             }
         }
-        correction = if transfer { animation.limited_drop(correction,drop,0.04,0.6,dt)? }
+        if split { drop = animation.requested_drop(requests)? }
+        correction = if transfer || split { animation.limited_drop(correction,drop,0.04,0.6,dt)? }
             else { std.f32.min(0.3,drop) }
         trace[row+3] = correction
         shift.y -= trace[row+3]

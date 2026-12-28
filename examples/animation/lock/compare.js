@@ -7,10 +7,10 @@ async function load(path, env={}) {
 }
 
 export async function compare(name,n,index) {
-  const transfer = index >= 4, terrain = index >= 2, size = terrain ? 240 : 200, bytes = size*4;
+  const split = index >= 6, transfer = index >= 4, terrain = index >= 2, size = terrain ? 240 : 200, bytes = size*4;
   const app = await load("lock.wasm",await load("solver.wasm"));
   const data = new Uint8Array(await (await fetch(name+".glb")).arrayBuffer());
-  const expected = await (await fetch(name+(transfer ? "-transfer.ref" : terrain ? "-terrain.ref" : ".ref"))).arrayBuffer();
+  const expected = await (await fetch(name+(split ? "-split.ref" : transfer ? "-transfer.ref" : terrain ? "-terrain.ref" : ".ref"))).arrayBuffer();
   const owned = [];
   function alloc(size) {
     const ptr = app.blood_alloc(size,16) >>> 0;
@@ -66,11 +66,11 @@ export async function compare(name,n,index) {
     }
   }
   if (terrain) {
-    document.querySelector("header span").textContent = transfer ? "Support change · Frame 15 of 20 · Peak error at full weight" : "Rotating slope · Frame 11 of 20 · Peak error during full contact";
+    document.querySelector("header span").textContent = split ? "Split decks · Frame 15 of 20 · Peak error at full weight" : transfer ? "Support change · Frame 15 of 20 · Peak error at full weight" : "Rotating slope · Frame 11 of 20 · Peak error during full contact";
     document.querySelector("section").firstChild.textContent = "Sampled pose ";
     document.querySelectorAll("section")[1].firstChild.textContent = "Root adjustment and two-foot IK ";
     for (let j=0;j<2;j++) {
-      const expectedWeights = transfer ?
+      const expectedWeights = split ? [.15625,.5,.84375,...Array(13).fill(1),.84375,.5,.15625,0] : transfer ?
         [.15625,.5,.84375,1,1,.84375,.5,.15625,0,.15625,.5,.84375,1,1,1,1,.84375,.5,.15625,0] : [0.15625,0.5,0.84375,...Array(9).fill(1),0.84375,0.5,0.15625];
       for (let k=0;k<20;k++) {
         if (results[10*k+8+j] !== (expectedWeights[transfer?k:k-j*4] ?? 0)) throw Error("fade mismatch");
@@ -84,7 +84,7 @@ export async function compare(name,n,index) {
     for (let k=0;k<20;k++) {
       const drop = results[10*k+3];
       if (Math.abs(drop-(k?results[10*k-7]:0)) > 0.010001) throw Error("root jump");
-      const label = k===5?"lost":k===7?"new":k===9?"lock":k===16?"off":k;
+      const label = split ? (k===0?"A":k===8?"B":k===16?"off":k) : k===5?"lost":k===7?"new":k===9?"lock":k===16?"off":k;
       chart.innerHTML += '<div style="flex:1;text-align:center;color:#98b6c3;font-size:13px">'+
         '<div style="display:flex;align-items:end;justify-content:center;gap:3px;height:54px;border-bottom:1px solid #456">'+
         '<div style="background:#54dbba;width:10px;height:'+50*results[k*10+8]+'px"></div>'+
