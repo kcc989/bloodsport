@@ -93,8 +93,15 @@ def record(path, timing=False, live=False):
             key(ord("k"))
             key(ord("j"),(1,))
             wait("Live · 1/0")
-            key(0x20)
+            key(0x20,(1,))
             wait("Suspended · 1/1 · Beat 0")
+            # A held Space can emit repeated keydown events on X11.
+            until=time.monotonic()+1.25
+            while time.monotonic()<until:
+                tree=sp.check_output(["xwininfo","-root","-tree"],text=True,timeout=2)
+                assert "Pulse · Suspended" in tree,tree
+                time.sleep(.04)
+            key(0x20,(0,))
             key(ord("j"),(0,))
             x.XResizeWindow(display,window,390,620)
             focus(1)

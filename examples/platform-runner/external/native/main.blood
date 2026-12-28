@@ -19,6 +19,7 @@ priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
     let used = pulse.begin(mut log)
     let active = false
     let paused = false
+    let toggle = input.Button { code:44 }
     let owner = [0u64;2]
     let start = 0u64
     let last = 0u64
@@ -28,7 +29,9 @@ priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
         while platform_native.poll(handle) is .Some(e) {
             if e.kind is .Close || (e.kind is .Down && e.a==41) { return used }
             let tag = input.tag(e.kind).to_i32()
-            if e.kind is .Down && e.a==44 {
+            input.reset_edges(mut toggle)
+            input.sample(mut toggle,e)
+            if toggle.presses!=0 {
                 paused = !paused
                 tag = if paused { 4 } else { 5 }
             } else if paused { continue }
