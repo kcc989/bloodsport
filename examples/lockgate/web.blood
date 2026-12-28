@@ -46,10 +46,10 @@ pub extern service Player {
 
 priv fn start_audio() -> u64 { 1 }
 priv fn stop_audio(sink:u64) {}
-priv fn prepare(sink:u64,tick:u64,mut control:[f32]) -> bool needs { Player } {
+priv fn prepare(sink:u64,blocks:u32,tick:u64,mut control:[f32]) -> bool needs { Player } {
     Player.prepare(tick.to_u32(),mut control)==1
 }
-priv fn submit(sink:u64,tick:u64,block:[f32]) -> bool needs { Player } {
+priv fn submit(sink:u64,blocks:u32,tick:u64,block:[f32]) -> bool needs { Player } {
     Player.submit(tick.to_u32(),block)==1
 }
 priv fn drain(sink:u64) -> bool { true }

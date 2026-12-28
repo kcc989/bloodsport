@@ -113,7 +113,14 @@ export async function openStream(context, capacity, destination = context.destin
   });
   const waiting = [];
   let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
-  let resetting = null;
+  let resetting = null, wake = null, final = false;
+  function settle(ok) {
+    if (!wake) return;
+    const {timer, resolve} = wake;
+    wake = null;
+    clearTimeout(timer);
+    resolve(ok);
+  }
   function active() { return state === "ready" || state === "started"; }
   function usable() {
     if (context.state === "closed") finish("closed");
@@ -123,6 +130,7 @@ export async function openStream(context, capacity, destination = context.destin
   function finish(reason) {
     if (!active() && !resetting) return false;
     state = reason;
+    settle(false);
     context.removeEventListener("statechange", onState);
     node.port.onmessage = node.onprocessorerror = null;
     node.port.postMessage(null);
@@ -142,6 +150,7 @@ export async function openStream(context, capacity, destination = context.destin
     if (data === "reset") {
       discarded += pending;
       pending = 0;
+      final = false;
       state = "ready";
       resetting(true);
       resetting = null;
@@ -151,6 +160,7 @@ export async function openStream(context, capacity, destination = context.destin
     pending -= frames;
     consumed += frames;
     underruns += missed;
+    if (wake && pending <= wake.limit) settle(true);
   };
   node.onprocessorerror = () => finish("failed");
   context.addEventListener("statechange", onState);
@@ -160,6 +170,7 @@ export async function openStream(context, capacity, destination = context.destin
     reset() {
       if (!usable()) return Promise.resolve(false);
       state = "resetting";
+      settle(false);
       return new Promise(resolve => {
         resetting = resolve;
         node.port.postMessage("reset");
@@ -182,12 +193,25 @@ export async function openStream(context, capacity, destination = context.destin
       usable();
       return { state, consumed, underruns, discarded, pending, available: active() ? capacity - pending : 0 };
     },
-    push(samples) {
-      if (!usable() || !(samples instanceof Float32Array) || !samples.length ||
+    // One producer, one outstanding wait. No polling or per-quantum promises.
+    waitForRoom(target, block, timeoutMs) {
+      if (!usable() || wake || final || !Number.isSafeInteger(target) ||
+          !Number.isSafeInteger(block) || block < 1 || block > target || target > capacity ||
+          !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)
+        return Promise.resolve(false);
+      const limit = target - block;
+      if (pending <= limit) return Promise.resolve(true);
+      return new Promise(resolve => {
+        wake = {limit, resolve, timer: setTimeout(() => settle(false), timeoutMs)};
+      });
+    },
+    push(samples, last = false) {
+      if (!usable() || final || typeof last !== "boolean" || !(samples instanceof Float32Array) || !samples.length ||
           samples.length % 2 || samples.length / 2 > capacity - pending) return false;
       const copy = new Float32Array(samples);
       for (const value of copy) if (!(Math.abs(value) <= 1)) return false;
-      node.port.postMessage(copy, [copy.buffer]);
+      node.port.postMessage(last ? {last: copy} : copy, [copy.buffer]);
+      final = last;
       pending += samples.length / 2;
       return true;
     },

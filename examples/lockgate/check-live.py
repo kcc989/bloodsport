@@ -28,18 +28,24 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page.wait_for_function("live.last?.closed",timeout=45000)
     result=page.evaluate("({...live.last,...errors})")
     print(result,flush=True)
-    assert result["blocks"]==1000 and result["peak"]==7680 and result["consumed"]==960000
+    assert result["blocks"]==1000 and 3840<=result["peak"]<=7680 and result["consumed"]==960000
     assert result["warmBytes"]==result["endBytes"] and result["pending"]==0
     assert result["trace"]<1e-4 and result["pcm"]<1e-5 and result["metrics"][6:8]==[4,4]
     page.evaluate("""()=>{
         window.contacts=0;window.furthest=0;
         live.observe((tick,pcm,pose)=>{
+          if(tick===50){
+            // Inject producer starvation while the actual worklet continues.
+            const until=performance.now()+250;
+            while(performance.now()<until){}
+          }
           for(let i=0;i<20;i+=5){
             contacts+=pose[i+4];
             furthest=Math.max(furthest,pose[i]);
           }
         });
     }""")
+    page.select_option("#depth","2")
     page.click("#start")
     page.wait_for_function("live.last.ticks>6")
     page.locator("#ear").press("End")
@@ -52,6 +58,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page.wait_for_function("live.last.closed")
     result=page.evaluate("live.last")
     print(result)
+    assert result["underruns"]>0 and 2<result["maxTarget"]<=8 and result["peak"]<=7680
     assert result["stopped"] and result["opens"]<100 and result["ticks"]<1000
     assert page.evaluate("contacts===0 && furthest>11")
     assert not errors,errors

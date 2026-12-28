@@ -39,7 +39,8 @@ export interface Stream {
   sync(): Promise<boolean>;
   stats(): QueueStats;
   refill(target: number, block: number): number | "resetting" | "invalid" | "failed" | "closed";
-  push(samples: Float32Array): boolean;
+  waitForRoom(target: number, block: number, timeoutMs: number): Promise<boolean>;
+  push(samples: Float32Array, last?: boolean): boolean;
   start(at: number): boolean;
   close(): boolean;
 }
