@@ -40,7 +40,7 @@ PACKAGE_ADAPTERS = {
     "platform_native": ["backends/platform-native/" + name for name in
                         ("window.c", "window.h", "files.c", "files.h", "files_windows.h",
                          "windows_path.h", "project_read.h", "replace_posix.h",
-                         "adapter.h", "surface.h", "BLOODSHOT-LICENSE")],
+                         "BLOODSHOT-LICENSE")],
     "audio_sdl": ["backends/audio-sdl/queue.c", "backends/audio-sdl/reuse.json"],
     "platform_web": ["backends/platform-web/host.js"],
 }

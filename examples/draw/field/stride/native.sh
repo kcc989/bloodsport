@@ -2,11 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 root=$PWD
-wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
+WGPU_HOME=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
+export WGPU_HOME
+demo=$root/examples/draw/field
+export PATH="$root/.tools/blood:$PATH"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/field" "$stage/stride"
+cp "$demo"/*.blood "$stage/field/"
+rm "$stage/field/exports.blood"
+# A Blood program cannot call an exported function.
+sed '/^@export/d' "$demo/stride/main.blood" > "$stage/stride/plan.blood"
+sed 's/^namespace field$/namespace stride/' "$demo/native/kit.blood" > "$stage/stride/kit.blood"
+cp "$demo"/stride/native/*.blood "$stage/stride/"
+bash backends/gfx-native/build.sh target/stride/native stride.main \
+  packages/{gfx,animation,assets} backends/bloodshot-core "$stage"/{field,stride}
 cd target/stride
-export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-clang -std=c23 -O2 -Wall --embed-dir=web -I. -I"$wgpu/include" \
-  -I"$root/vendor/bloodshot/src/linux" -I"$root/backends/gfx-wgpu" \
-  "$root/examples/draw/field/stride/native.c" -L. -lstride -L"$wgpu/lib" -lwgpu_native -o stride
-./stride
-./stride --gpu
+./native cpu web
+./native gpu web

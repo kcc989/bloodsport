@@ -9,7 +9,6 @@ case "$mode" in
 esac
 if [[ $mode == window || $mode == render-check ]]; then
     export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}")
-    export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 if [[ ( $mode == pinned || $mode == resume || ( $mode == window && $# -ge 3 ) ) && ! ${3:-} =~ ^[0-9a-f]{64}$ ]]; then
     echo "Expected 64 lowercase hex digits for manifest SHA-256" >&2
@@ -25,7 +24,7 @@ trap 'rm -rf "$work"' EXIT
 sdk=$root
 if [[ $mode == installed-check || $mode == render-check ]]; then
     sdk=$work/sdk
-    selection=(--package assets --package platform_native --package platform_web --package gfx --gfx-adapter indexed --package animation)
+    selection=(--package assets --package platform_native --package platform_web --package gfx --gfx-adapter indexed --gfx-adapter window --package animation)
     python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
     python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$sdk" "${selection[@]}"
     python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$sdk" "${selection[@]}"
@@ -39,10 +38,16 @@ sed "/common:Link/d" "$root/examples/platform-cooked/web/package.blood" >web/pac
 "$BLOOD" check
 if [[ $mode == *check ]]; then "$BLOOD" test; fi
 if [[ $mode == window || $mode == render-check ]]; then
-    "$BLOOD" build stream_web --emit staticlib --emit-header preview.h -o libpreview.a
-    "$root/examples/platform-cooked/native/link.sh" "$sdk"
+    cp -R "$root/examples/platform-cooked/window" viewer-package
+    for name in batch preview; do
+        # A Blood program cannot call an exported function.
+        sed '/^@export/d;s/^namespace stream_web$/namespace viewer/;s/^priv fn prepare/fn prepare/' "web/$name.blood" >"viewer-package/$name.blood"
+    done
+    cp "$sdk/backends/gfx-web/list.wgsl" .
+    bash "$sdk/backends/gfx-native/build.sh" viewer viewer.main "$sdk"/packages/{assets,platform,input,gfx,animation} \
+        "$sdk"/backends/{bloodshot-core,platform-native,gfx-window} session viewer-package
     if [[ $mode == window ]]; then
-        (cd "$directory"; "$work/viewer" ${3:+"$3"})
+        (cd "$directory"; "$work/viewer" "$work/list.wgsl" ${3:+"$3"})
         exit
     fi
 fi

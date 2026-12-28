@@ -1,0 +1,155 @@
+namespace launch
+
+/// A window with its own world and device.
+linear struct Scene {
+    window: platform_native.Handle
+    screen: gfx_window.Screen
+    pass: gfx_native.TrianglePass
+    name: str
+    /// The solver's IDs, for scene.blood.
+    ids: [u32; 2]
+    held: u32 = 0
+    /// Time that no step has used yet, in 60ths of a nanosecond.
+    debt: u64 = 0
+    previous: u64
+    ticks: u64 = 0
+    is_active: bool
+    is_dirty: bool = true
+    /// Whether a frame was shown since the device was made.
+    is_shown: bool = false
+    wants_jump: bool = false
+    wants_rebuild: bool = false
+    is_closing: bool = false
+}
+
+fn open_screen(window: platform_native.Handle) -> gfx_window.Screen needs { Windowed } fails { Failed } {
+    match move try { gfx_window.Screen.open(window)? } {
+        .Ok(screen) => {
+            let info = screen.gpu.adapter.get_info()
+            say("Adapter ${info.name}${if info.device_type is .Cpu { " (CPU)" } else { "" }}")
+            move screen
+        }
+        .Err(e) => fail Failed { what: e.text() }
+    }
+}
+
+fn Scene.open(name: str, shader: str, is_small: bool) -> Scene needs { Windowed } fails { Failed } {
+    let size = if is_small { platform.Window { width: 400, height: 300 } } else { platform.Window { width: 640, height: 400 } }
+    let .Some(window) = platform_native.open(size) else { fail Failed { what: "no window" } }
+    let screen = match move try { open_screen(window)? } {
+        .Ok(s) => move s
+        .Err(e) => {
+            platform_native.close(move window)
+            fail e
+        }
+    }
+    let ids = [0u32; 2]
+    if open(mut ids) != 1 {
+        screen.close()
+        platform_native.close(move window)
+        fail Failed { what: "the world did not open" }
+    }
+    let pass = gfx_native.TrianglePass.open(screen.gpu.device, screen.format(), shader)
+    let is_active = if platform_native.metrics(window) is .Some(m) { m.focused } else { false }
+    Scene { window: move window, screen: move screen, pass, name: name.clone(), ids, previous: std.perf.now_ns(), is_active }
+}
+
+/// False if the solver refused to close its world.
+fn Scene.close(move s: Scene) -> bool needs { Windowed } {
+    let Scene { window, screen, pass, ids, .. } = move s
+    let is_closed = close(mut ids) == 1
+    pass.close(screen.gpu.device)
+    screen.close()
+    platform_native.close(move window)
+    is_closed
+}
+
+/// Makes the device again. The world, the input and the clock stay.
+fn Scene.rebuild(mut s: Scene, shader: str) needs { Windowed } fails { Failed } {
+    let old = std.mem.replace(mut s.screen, open_screen(s.window)?)
+    s.pass.close(old.gpu.device)
+    old.close()
+    s.pass = gfx_native.TrianglePass.open(s.screen.gpu.device, s.screen.format(), shader)
+    s.previous = std.perf.now_ns()
+    s.wants_rebuild = false
+    s.is_shown = false
+    say("${s.name} | rebuilt renderer at tick ${s.ticks}")
+}
+
+fn Scene.handle(mut s: Scene, e: input.Event) {
+    if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) { s.is_closing = true }
+    if e.kind is .Blur | .Focus {
+        s.is_active = e.kind is .Focus
+        s.is_dirty = true
+        s.debt = 0
+        s.previous = std.perf.now_ns()
+        s.wants_jump = false
+    }
+    if e.kind is .Resize { s.is_dirty = true }
+    if e.kind is .Down && e.a == input.KEY_R {
+        s.wants_rebuild = true
+        s.is_dirty = true
+    }
+    let button = input.Button { code: input.KEY_SPACE, held: s.held == 1 }
+    input.sample(mut button, e)
+    s.held = if button.held { 1 } else { 0 }
+    // The primary mouse button, a touch, or button A of a controller.
+    if button.presses > 0 || (e.kind is .MouseDown && e.a == 1) || e.kind is .TouchDown || (e.kind is .PadDown && e.a == 0) { s.wants_jump = true }
+}
+
+/// Runs the steps that are due, and draws.
+fn Scene.update(mut s: Scene, shader: str) needs { Windowed } fails { Failed } {
+    let size = gfx_window.visible_size(s.window)
+    let now = std.perf.now_ns()
+    s.debt = if s.is_active && size is .Some { s.debt + (now - s.previous) * 60 } else { 0 }
+    s.previous = now
+    let jumps = s.is_active && s.wants_jump
+    s.wants_jump = false
+    let .Some(visible) = size else { return }
+    if !s.is_active && !s.is_dirty && s.is_shown { return }
+    if s.wants_rebuild { s.rebuild(shader)? }
+    let steps = std.num.min(s.debt / 1000000000, 8)
+    s.debt = s.debt % 1000000000
+    let (width, height) = (visible.pixel_width.to_u32(), visible.pixel_height.to_u32())
+    let output = [gfx.Triangle.from_words([0; 16])]
+    if frame(s.ids, mut output, width, height, steps.to_u32(), if jumps { 1 } else { 0 }) != 1 { fail Failed { what: "the scene refused the frame" } }
+    s.ticks += steps
+    s.is_shown = match s.draw(output[0], width, height) {
+        .Shown => true
+        .Retry => false
+        .Stopped => fail Failed { what: "the window gave no frame" }
+        .Lost => {
+            s.rebuild(shader)?
+            if !(s.draw(output[0], width, height) is .Shown) { fail Failed { what: "the surface was lost again" } }
+            true
+        }
+    }
+    if !s.is_shown {
+        s.is_dirty = true
+        return
+    }
+    if s.is_dirty {
+        let title = "${s.name} | ${if s.is_active { "Space to jump" } else { "Paused" }} | ${width}x$height"
+        let _ = platform_native.set_title(s.window, title)
+        say("$title | tick ${s.ticks}")
+        s.is_dirty = false
+    }
+}
+
+@derive(Copy) priv enum Drawn { Shown, Retry, Lost, Stopped }
+
+fn Scene.draw(mut s: Scene, triangle: gfx.Triangle, width: u32, height: u32) -> Drawn needs { Windowed } {
+    match move try { s.screen.next(width, height)? } {
+        .Ok(texture) => {
+            let d: view bgpu.Device = s.screen.gpu.device
+            let encoder = d.create_command_encoder()
+            s.pass.encode(d, mut encoder, d.create_view(texture.texture()), triangle)
+            let _ = d.submit([encoder.finish()])
+            s.screen.show(move texture)
+            .Shown
+        }
+        .Err(.Timeout | .Occluded | .Outdated) => .Retry
+        .Err(.Lost) => .Lost
+        .Err(.Validation) => .Stopped
+    }
+}

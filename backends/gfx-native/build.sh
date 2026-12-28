@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Build a native Blood program with this package and bgpu.
-# Usage: build.sh OUTPUT ENTRY PACKAGE_FOLDER...
+# Usage: build.sh [--ir TARGET] OUTPUT ENTRY PACKAGE_FOLDER...
+# With --ir, OUTPUT is a folder of LLVM IR for another system, such as windows-x64.
 # It keeps its build workspace at OUTPUT-stage, so that Blood compiles only what changed.
 set -euo pipefail
+emit=()
+if [[ $1 == --ir ]]; then
+  emit=(--target "$2" --emit ir)
+  shift 2
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
 blood=$(realpath "$(command -v "${BLOOD:-blood}")")
@@ -25,4 +31,4 @@ if [[ $(uname -s) == Darwin && -d $stage/packages/platform-native && -z ${BLOOD_
   export BLOOD_CC=$stage/clang
 fi
 cd "$stage"
-"$blood" build "$entry" -o "$output" >&2
+"$blood" build "$entry" ${emit[@]+"${emit[@]}"} -o "$output" >&2

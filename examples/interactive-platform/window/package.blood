@@ -1,0 +1,18 @@
+/// The scene in one or two windows, as a native program. native.sh stages it with scene.blood.
+Package {
+    name: "launch"
+    entry: "launch.main"
+    deps: [
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}
