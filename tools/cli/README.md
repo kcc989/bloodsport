@@ -62,6 +62,8 @@ they may contain file paths, probe results or error text.
 | `invalid_json` | Look at the line and column. A malformed run input also includes its path and a syntax check. |
 | `scenario_failed` | Inspect the stream, assertion rule and tick. Run the named case again after repair. |
 | `invariant_failed` | Read the first failing seed and report. For a saved candidate case, replay before edits and recheck after repair. A successful reproduction still exits 1. A failed reference gets no invented replay case. |
+| `replay_diverged` | Inspect `details.tick` and `streams` when present. Review the recovery argv for a checkpoint replay, a diagnosis using saved inputs, or [audit replay and recheck](AUDIT.md#locate-a-changed-public-failure). |
+| `invalid_schema`, `stale_schema` | Check the declared stream types, snapshot and invariant registration against the recording. |
 | `stale_artifact` | For source-kit physics `rewind` and native `seek`, rebuild into a fresh folder and update `--build`. The receipt checks the kit, target and application/solver bytes. It cannot authenticate a build or detect source edits since compilation. |
 
 Success uses `ok`. Other errors may return `invalid_request`,

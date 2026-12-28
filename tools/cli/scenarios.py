@@ -32,13 +32,15 @@ TYPES = {"integer": (int,), "number": (int, float), "boolean": (bool,),
 
 
 def validate_schema(schema):
-    if not isinstance(schema["id"], str) or not schema["id"] or not schema["streams"]:
+    if (type(schema) is not dict or not isinstance(schema.get("id"), str)
+            or not schema["id"] or not schema.get("streams")):
         raise ValueError("expected a named trace schema with registered streams")
     if type(schema["streams"]) is not dict:
         raise ValueError("expected a stream map")
     for name, rule in schema["streams"].items():
-        if (not name or rule["kind"] not in ("counter", "event", "span")
-                or rule["type"] not in TYPES or type(rule.get("per_tick", False)) is not bool
+        if (not name or type(rule) is not dict or rule.get("kind") not in ("counter", "event", "span")
+                or type(rule.get("type")) is not str or rule["type"] not in TYPES
+                or type(rule.get("per_tick", False)) is not bool
                 or rule["kind"] == "counter" and rule["type"] != "integer"
                 or rule["kind"] == "span" and rule["type"] != "object"):
             raise ValueError(f"invalid registration for stream {name}")

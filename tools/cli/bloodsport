@@ -529,7 +529,7 @@ def dispatch(args, parser):
             schema = trace["trace_schema"]
             scenarios.validate_schema(schema)
         if config and trace.get("trace_schema") != schema:
-            raise ValueError("trace schema differs from project registration")
+            raise diagnostics.failure("stale_schema", "trace schema differs from project registration")
         if config:
             scenarios.validate_count(config, trace["inputs"])
             if adapters.canonical(trace.get("indexed_frame")) != adapters.canonical(config.get("indexed_frame")):
@@ -540,12 +540,19 @@ def dispatch(args, parser):
         result = launch(directory, app, trace["inputs"], args.adapter, start,
                         ticks[start - 1] if start else None, cwd=cwd, schema=schema)
         if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
-            raise ValueError("initial state hash mismatch")
+            raise diagnostics.failure("replay_diverged", "initial state hash mismatch",
+                                      component="initial", tick=None, streams=[])
         fields = ("sample",) if legacy else ("snapshot", "streams")
         for i, (expected, actual) in enumerate(zip(ticks[start:], result["ticks"], strict=True), start):
             for key in ("tick", "input_hash", "state_hash", *fields):
                 if adapters.canonical(expected[key]) != adapters.canonical(actual[key]):
-                    raise ValueError(f"{key} mismatch at tick {i}")
+                    names = []
+                    if schema and not legacy:
+                        left, right = [diagnose.project(row, schema["streams"]) for row in (expected, actual)]
+                        names = [name for name in left
+                                 if adapters.canonical(left[name]) != adapters.canonical(right[name])]
+                    raise diagnostics.failure("replay_diverged", f"{key} mismatch at tick {i}",
+                                              tick=i, component=key, streams=names)
         print(f"verified {len(result['ticks'])} ticks starting at {start}")
 
 
