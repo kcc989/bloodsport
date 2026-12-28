@@ -1,18 +1,17 @@
 {
   "build": {
-    "revision": "6c9bcb983ba3eda47bc6859b0123623b447a8b47",
-    "archive": "ffc464730e318b68c5d20ea88beba843fb277af952a6775893bd0363e91c62f0",
+    "revision": "52de7119958f32a29b1c62193a088e41efc738ff",
+    "archive": "4a0ad1508f08fc71d13f21691df55a229e6ff283b10dd4f7f6da6fcfd0b58dd6",
     "sha256": {
-      "app.wasm": "5d2f9dff98c149e8d4dc46db39d595369ad0b87f7339800df492570d7edf22b5",
-      "bench.js": "6ce545fd0b613c1ef13f521f7c4322290cdc2ccc7a45521dbb1742424df2aaba",
+      "app.wasm": "d24bd4f224f41ed7df75f4b4f75d29294013ccc4c7b00f3ed980943524dd7060",
+      "bench.js": "0bef334ae31f99e6b7f2ecfefe355b3d3ab1c51fab80513706a0881408100207",
       "index.html": "a722feafc4ef889d26d272b28c8cddf733372214d436f4d7d5191b95bc54ea11",
       "knight.glb": "909b59f3da283192345a3d1662ced4fd1e5586b4eb36401486622c57baf2c45c",
       "knight.rgba": "9c027087fbc4645cd7029a5162c26ba564692921479ed284dfc6cf1250a5a888",
-      "lit.js": "e8548970e15cea2650e6a0903d09bbd92c63eb9c7cd544146bf05841ca382d22",
-      "lit.wgsl": "b300fae7fdd90d7cd3ffa744304b9425fbb0c1efbd07f457f2b918184ee4f137",
+      "lit.js": "797eb0faa6cfaf6033b083f2ea80f316570267a7a6c2bba3e9542a02ffff9ebd",
+      "lit.wgsl": "5bf490a2ee7e3a5b65347ffc7439bbfdf24f9a228512dbf4fbdc754f7b70f3bc",
       "profiles.json": "41250668e8a1eb40e030b1f75308f045e87a5c82b06e40f507cbccc9b3e54836",
-      "solver.mjs": "f2b6f0d8762b8c31653a069a7cd3eeceb32ee25ef0b6d7064ff0f9fa28b4b023",
-      "solver.wasm": "0b279b79736e0f21a083da50e597247dc8cdfc7067acbcbf922a30f144b538ff"
+      "world.mjs": "49e728d0d970d2f7f3f4c4c254df9a950389529412551133d235c82dc911fae0"
     }
   },
   "adapter": {
@@ -22,12 +21,12 @@
     "gpuName": "",
     "isFallbackAdapter": true
   },
-  "browser": "156.0.8078.79",
-  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "browser": "159.0.8154.112",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
   "quality": "reference",
   "count": 60,
   "warmup": 12,
-  "state_sha256": "92ea4d97e85133a647a4b767bee0cfd89518e0c460b271aa6d5e76940ae34e76",
+  "state_sha256": "c384fefdb279dd053eb73e2f86c906b54182342701672909cb83af6d21ed9a11",
   "bodies": 200,
   "vertices": 3716,
   "triangles": 4148,
@@ -35,19 +34,19 @@
   "all": {
     "summary": {
       "skin_ms": {
-        "p50": 122.77486,
-        "p95": 168.4508,
-        "max": 210.42672
+        "p50": 64.67575,
+        "p95": 79.67439,
+        "max": 84.99013
       },
       "shadow_ms": {
-        "p50": 121.36595,
-        "p95": 240.38201,
-        "max": 432.37686
+        "p50": 122.63396,
+        "p95": 136.28715,
+        "max": 146.33759
       },
       "color_ms": {
-        "p50": 772.63304,
-        "p95": 1096.86304,
-        "max": 1201.64347
+        "p50": 405.46051,
+        "p95": 466.92956,
+        "max": 482.20717
       },
       "buffers": {
         "p50": 0,
@@ -75,64 +74,54 @@
         "max": 200
       },
       "selection_ms": {
-        "p50": 0.01,
-        "p95": 0.025,
-        "max": 0.04
+        "p50": 0.005,
+        "p95": 0.005,
+        "max": 0.01
       },
       "palette_ms": {
-        "p50": 0.21,
-        "p95": 0.63,
-        "max": 6.31
+        "p50": 0.115,
+        "p95": 0.16,
+        "max": 0.18
       },
       "step_ms": {
-        "p50": 0.985,
-        "p95": 1.955,
-        "max": 2.985
+        "p50": 0.47,
+        "p95": 0.705,
+        "max": 0.795
       },
       "read_ms": {
-        "p50": 0.07,
-        "p95": 0.21,
-        "max": 0.275
+        "p50": 0.295,
+        "p95": 0.49,
+        "max": 1.095
       },
       "physics_ms": {
-        "p50": 1.06,
-        "p95": 2.04,
-        "max": 3.06
+        "p50": 0.78,
+        "p95": 1.105,
+        "max": 1.57
       },
       "pose_ms": {
-        "p50": 0.22,
-        "p95": 0.645,
-        "max": 6.32
+        "p50": 0.12,
+        "p95": 0.17,
+        "max": 0.185
       },
       "simulation_ms": {
-        "p50": 1.275,
-        "p95": 2.685,
-        "max": 7.865
+        "p50": 0.9,
+        "p95": 1.255,
+        "max": 1.72
       },
       "encode_submit_ms": {
-        "p50": 0.64,
-        "p95": 1.395,
-        "max": 2.215
+        "p50": 0.425,
+        "p95": 0.525,
+        "max": 0.55
       },
       "synchronized_ms": {
-        "p50": 1083.775,
-        "p95": 1638.41,
-        "max": 1756.94
-      },
-      "solver_calls": {
-        "p50": 202,
-        "p95": 202,
-        "max": 202
+        "p50": 627.775,
+        "p95": 689.38,
+        "max": 715.98
       },
       "blood_allocs": {
         "p50": 0,
         "p95": 0,
         "max": 0
-      },
-      "rust_requests": {
-        "p50": 14,
-        "p95": 40,
-        "max": 68
       },
       "wasm_growth": {
         "p50": 0,
@@ -142,7 +131,6 @@
     },
     "totals": {
       "blood_allocs": 0,
-      "rust_requests": 1016,
       "buffers": 0,
       "textures": 0,
       "bytes": 23626560,
@@ -151,24 +139,28 @@
     "changed_pixels": {
       "start.png": 0,
       "end.png": 0
-    }
+    },
+    "inputs_sha256": [
+      "bfcf39ca2cf5accf57e54e680133ecaacf856980da11930cbf4b6d8ee30538a5",
+      "25317a027e6a7ee6c36d4d05f6b635e4b5eb5c9cafbe119597251ff6445ec01c"
+    ]
   },
   "compact": {
     "summary": {
       "skin_ms": {
-        "p50": 32.61595,
-        "p95": 61.91112,
-        "max": 103.97758
+        "p50": 18.39096,
+        "p95": 23.93186,
+        "max": 24.52154
       },
       "shadow_ms": {
-        "p50": 50.8959,
-        "p95": 105.7454,
-        "max": 160.14154
+        "p50": 56.3584,
+        "p95": 61.19265,
+        "max": 64.38274
       },
       "color_ms": {
-        "p50": 648.41795,
-        "p95": 768.22884,
-        "max": 1033.21277
+        "p50": 333.18302,
+        "p95": 378.6981,
+        "max": 408.76414
       },
       "buffers": {
         "p50": 0,
@@ -197,63 +189,53 @@
       },
       "selection_ms": {
         "p50": 0.01,
-        "p95": 0.03,
-        "max": 0.22
+        "p95": 0.01,
+        "max": 0.015
       },
       "palette_ms": {
-        "p50": 0.075,
-        "p95": 0.2,
-        "max": 0.445
+        "p50": 0.04,
+        "p95": 0.065,
+        "max": 0.12
       },
       "step_ms": {
-        "p50": 1.01,
-        "p95": 3.41,
-        "max": 6.615
+        "p50": 0.43,
+        "p95": 0.665,
+        "max": 3.985
       },
       "read_ms": {
-        "p50": 0.06,
-        "p95": 0.235,
-        "max": 0.5
+        "p50": 0.31,
+        "p95": 0.44,
+        "max": 1.27
       },
       "physics_ms": {
-        "p50": 1.07,
-        "p95": 3.48,
-        "max": 7.115
+        "p50": 0.755,
+        "p95": 1.155,
+        "max": 4.32
       },
       "pose_ms": {
-        "p50": 0.09,
-        "p95": 0.22,
-        "max": 0.48
+        "p50": 0.045,
+        "p95": 0.07,
+        "max": 0.135
       },
       "simulation_ms": {
-        "p50": 1.145,
-        "p95": 3.565,
-        "max": 7.595
+        "p50": 0.805,
+        "p95": 1.205,
+        "max": 4.37
       },
       "encode_submit_ms": {
-        "p50": 0.485,
-        "p95": 1.025,
-        "max": 3.735
+        "p50": 0.3,
+        "p95": 0.43,
+        "max": 0.505
       },
       "synchronized_ms": {
-        "p50": 812.84,
-        "p95": 968.27,
-        "max": 1330.48
-      },
-      "solver_calls": {
-        "p50": 202,
-        "p95": 202,
-        "max": 202
+        "p50": 435.985,
+        "p95": 486.86,
+        "max": 519.92
       },
       "blood_allocs": {
         "p50": 0,
         "p95": 0,
         "max": 0
-      },
-      "rust_requests": {
-        "p50": 14,
-        "p95": 40,
-        "max": 68
       },
       "wasm_growth": {
         "p50": 0,
@@ -263,7 +245,6 @@
     },
     "totals": {
       "blood_allocs": 0,
-      "rust_requests": 1016,
       "buffers": 0,
       "textures": 0,
       "bytes": 5914560,
@@ -272,24 +253,28 @@
     "changed_pixels": {
       "start.png": 0,
       "end.png": 0
-    }
+    },
+    "inputs_sha256": [
+      "bfcf39ca2cf5accf57e54e680133ecaacf856980da11930cbf4b6d8ee30538a5",
+      "25317a027e6a7ee6c36d4d05f6b635e4b5eb5c9cafbe119597251ff6445ec01c"
+    ]
   },
   "tiered": {
     "summary": {
       "skin_ms": {
-        "p50": 33.59481,
-        "p95": 55.10589,
-        "max": 128.17679
+        "p50": 18.80856,
+        "p95": 23.94442,
+        "max": 27.24227
       },
       "shadow_ms": {
-        "p50": 53.74394,
-        "p95": 104.52832,
-        "max": 142.70972
+        "p50": 57.40082,
+        "p95": 62.09693,
+        "max": 68.74803
       },
       "color_ms": {
-        "p50": 652.61295,
-        "p95": 871.61479,
-        "max": 1263.64631
+        "p50": 343.44188,
+        "p95": 405.26281,
+        "max": 464.25962
       },
       "buffers": {
         "p50": 0,
@@ -317,64 +302,54 @@
         "max": 50
       },
       "selection_ms": {
-        "p50": 0.015,
-        "p95": 0.04,
-        "max": 0.135
+        "p50": 0.01,
+        "p95": 0.015,
+        "max": 0.04
       },
       "palette_ms": {
-        "p50": 0.09,
-        "p95": 0.295,
-        "max": 3.855
+        "p50": 0.05,
+        "p95": 0.08,
+        "max": 0.095
       },
       "step_ms": {
-        "p50": 0.975,
-        "p95": 2.955,
-        "max": 15.81
+        "p50": 0.46,
+        "p95": 0.72,
+        "max": 1.43
       },
       "read_ms": {
-        "p50": 0.06,
-        "p95": 0.145,
-        "max": 1.825
+        "p50": 0.3,
+        "p95": 0.405,
+        "max": 0.795
       },
       "physics_ms": {
-        "p50": 1.06,
-        "p95": 3.01,
-        "max": 15.89
+        "p50": 0.77,
+        "p95": 1.145,
+        "max": 1.75
       },
       "pose_ms": {
-        "p50": 0.11,
-        "p95": 0.32,
-        "max": 3.87
+        "p50": 0.055,
+        "p95": 0.09,
+        "max": 0.105
       },
       "simulation_ms": {
-        "p50": 1.28,
-        "p95": 4.85,
-        "max": 16.03
+        "p50": 0.83,
+        "p95": 1.21,
+        "max": 1.8
       },
       "encode_submit_ms": {
-        "p50": 0.46,
-        "p95": 1.7,
-        "max": 2.995
+        "p50": 0.295,
+        "p95": 0.4,
+        "max": 0.515
       },
       "synchronized_ms": {
-        "p50": 816.575,
-        "p95": 1087.545,
-        "max": 1581.205
-      },
-      "solver_calls": {
-        "p50": 202,
-        "p95": 202,
-        "max": 202
+        "p50": 449.955,
+        "p95": 498.735,
+        "max": 571.57
       },
       "blood_allocs": {
         "p50": 0,
         "p95": 0,
         "max": 0
-      },
-      "rust_requests": {
-        "p50": 14,
-        "p95": 40,
-        "max": 68
       },
       "wasm_growth": {
         "p50": 0,
@@ -384,15 +359,18 @@
     },
     "totals": {
       "blood_allocs": 0,
-      "rust_requests": 1016,
       "buffers": 0,
       "textures": 0,
       "bytes": 5914560,
       "wasm_growth": 0
     },
     "changed_pixels": {
-      "start.png": 27113,
-      "end.png": 27156
-    }
+      "start.png": 27014,
+      "end.png": 26995
+    },
+    "inputs_sha256": [
+      "28eb9de99e084d07e4d3f9f5e2784dcc850e2cf243f83546342ff8ca489879a9",
+      "2985b64cfbf1aa0772d6c6488c6c0b04e86b6252582838666b4e08b7d29d6374"
+    ]
   }
 }

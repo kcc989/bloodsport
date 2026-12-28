@@ -1,0 +1,206 @@
+{
+  "build": {
+    "revision": "52de7119958f32a29b1c62193a088e41efc738ff",
+    "archive": "4a0ad1508f08fc71d13f21691df55a229e6ff283b10dd4f7f6da6fcfd0b58dd6",
+    "sha256": {
+      "app.wasm": "d24bd4f224f41ed7df75f4b4f75d29294013ccc4c7b00f3ed980943524dd7060",
+      "bench.js": "0bef334ae31f99e6b7f2ecfefe355b3d3ab1c51fab80513706a0881408100207",
+      "index.html": "a722feafc4ef889d26d272b28c8cddf733372214d436f4d7d5191b95bc54ea11",
+      "knight.glb": "909b59f3da283192345a3d1662ced4fd1e5586b4eb36401486622c57baf2c45c",
+      "knight.rgba": "9c027087fbc4645cd7029a5162c26ba564692921479ed284dfc6cf1250a5a888",
+      "lit.js": "797eb0faa6cfaf6033b083f2ea80f316570267a7a6c2bba3e9542a02ffff9ebd",
+      "lit.wgsl": "5bf490a2ee7e3a5b65347ffc7439bbfdf24f9a228512dbf4fbdc754f7b70f3bc",
+      "profiles.json": "41250668e8a1eb40e030b1f75308f045e87a5c82b06e40f507cbccc9b3e54836",
+      "world.mjs": "49e728d0d970d2f7f3f4c4c254df9a950389529412551133d235c82dc911fae0"
+    }
+  },
+  "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "gpuName": "",
+    "isFallbackAdapter": true
+  },
+  "browser": "159.0.8154.112",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "quality": "reference",
+  "count": 60,
+  "warmup": 12,
+  "changed_pixels": 263995,
+  "state_sha256": "028e26d2d9a3a3709ca8e66aef5260b9c8edc01e7969616247693e7da4fe4c9e",
+  "inputs_sha256": [
+    "79611c80982307a47d9c0b13f2e4f136223cf4e0dcf7b6feb93b6de2f7a11872",
+    "a785d4619b5e45fc405912420fecc697a25e51459821b0808721801541e859c4"
+  ],
+  "state_bytes": 83446,
+  "pixels_from_scalar": {
+    "bulk": {
+      "start.png": 0,
+      "end.png": 0
+    }
+  },
+  "scalar": {
+    "skin_ms": {
+      "p50": 19.02714,
+      "p95": 22.03849,
+      "max": 25.18928
+    },
+    "shadow_ms": {
+      "p50": 57.15505,
+      "p95": 64.98913,
+      "max": 68.84686
+    },
+    "color_ms": {
+      "p50": 342.6318,
+      "p95": 381.99757,
+      "max": 408.27373
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.265,
+      "p95": 0.41,
+      "max": 3.12
+    },
+    "read_ms": {
+      "p50": 0.115,
+      "p95": 0.17,
+      "max": 0.25
+    },
+    "physics_ms": {
+      "p50": 0.385,
+      "p95": 0.575,
+      "max": 3.275
+    },
+    "pose_ms": {
+      "p50": 0.06,
+      "p95": 0.105,
+      "max": 0.13
+    },
+    "simulation_ms": {
+      "p50": 0.455,
+      "p95": 0.655,
+      "max": 3.34
+    },
+    "encode_submit_ms": {
+      "p50": 0.29,
+      "p95": 0.36,
+      "max": 0.395
+    },
+    "synchronized_ms": {
+      "p50": 446.25,
+      "p95": 501.435,
+      "max": 512.285
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  },
+  "bulk": {
+    "skin_ms": {
+      "p50": 19.34661,
+      "p95": 25.13708,
+      "max": 40.70885
+    },
+    "shadow_ms": {
+      "p50": 57.10161,
+      "p95": 64.91674,
+      "max": 67.87093
+    },
+    "color_ms": {
+      "p50": 342.48533,
+      "p95": 399.16906,
+      "max": 429.44809
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.275,
+      "p95": 2.145,
+      "max": 3.74
+    },
+    "read_ms": {
+      "p50": 0.095,
+      "p95": 0.175,
+      "max": 0.975
+    },
+    "physics_ms": {
+      "p50": 0.38,
+      "p95": 2.24,
+      "max": 3.84
+    },
+    "pose_ms": {
+      "p50": 0.06,
+      "p95": 0.11,
+      "max": 0.175
+    },
+    "simulation_ms": {
+      "p50": 0.44,
+      "p95": 2.295,
+      "max": 3.915
+    },
+    "encode_submit_ms": {
+      "p50": 0.31,
+      "p95": 0.97,
+      "max": 3.29
+    },
+    "synchronized_ms": {
+      "p50": 448.54,
+      "p95": 515.43,
+      "max": 530.555
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  }
+}

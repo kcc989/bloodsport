@@ -1,12 +1,12 @@
 {
-  "revision": "6c9bcb983ba3eda47bc6859b0123623b447a8b47",
-  "app": "5d2f9dff98c149e8d4dc46db39d595369ad0b87f7339800df492570d7edf22b5",
-  "node": "v24.22.3",
+  "revision": "52de7119958f32a29b1c62193a088e41efc738ff",
+  "app": "d24bd4f224f41ed7df75f4b4f75d29294013ccc4c7b00f3ed980943524dd7060",
+  "node": "v22.24.0",
   "steps": 96,
   "matching_palettes": 4800,
   "changed_far_poses": 1440,
   "vertices": 178368,
-  "peak": 0.013657007018544153,
-  "rms": 0.0014678730456958839,
-  "radius": 0.4973741785215089
+  "peak": 0.013657003556694386,
+  "rms": 0.0014678734212217066,
+  "radius": 0.4973741774353555
 }
