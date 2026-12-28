@@ -653,13 +653,37 @@ against scalar reads during replay.
 ### Command packets
 
 `commands(operation, items)` sends four commands per foreign call. Choose
-SetVelocity, Impulse, AddForce or TorqueImpulse for the entire slice. Results
+SetVelocity, Impulse, AddForce, TorqueImpulse or AddTorque for the entire slice.
+AddTorque accumulates world-space N·m until explicitly cleared. Update exhaustive
+Operation matches when upgrading. Results
 are in input order. A rejected command returns false and processing continues,
 including duplicate bodies. There is no rollback. `ray_bodies(rays, filter)`
 sends two rays per call with a common filter and returns closest body handles
 in input order. Misses and invalid rays both yield None. Use individual ray
 queries for collider identity, distance or normal. Both packet APIs use
 scalar arguments and copy results without exposing pointers.
+
+### Driving groups of joints
+
+`w.set_motors(joints, motor, mut accepted)` broadcasts one Off, Velocity or
+Position setting to up to four joints per solver call. A short status
+buffer fails before any change. Otherwise every slot is attempted in order,
+including duplicates. A false result means at least one edit failed or the
+world was invalid. Inspect the first `joints.len()` flags to identify
+successful edits. They remain applied on partial failure. The tail is
+untouched. Empty requests check only that the world is live. The
+[mixed example](../../examples/physics/mixed.blood) updates 32 hinges with
+eight calls. Motor targets persist between steps.
+
+The [flywheel lab](../../examples/physics/flywheels.blood) runs from
+`drop_demo.main` and the browser drop test. Two 2 kg spheres of radius
+0.5 m have 0.2 kg·m² inertia each. Adding 1 kg with 0.8 kg·m² inertia at
+the second wheel's center raises its total inertia to 1 kg·m². Applying
+2 N·m for 0.1 s produces 1 and 0.2 rad/s. Both loads are cleared and
+zero-speed motors with a 0.5 N·m torque cap brake for 0.1 s. The lab checks
+0.75 and 0.15 rad/s within 0.0002 rad/s and compares hinge angles and
+speeds bit for bit against a fresh checkpoint restore. Old joint handles
+must fail on that copy.
 
 ## Saving and replaying a simulation
 
@@ -800,13 +824,13 @@ the three listed sizes and the mixed and controller fixtures below, with 10 warm
 | 500 | 0.780 / 1.329 | 1.300 / 1.965 |
 | 4,096 | 8.000 / 8.924 | 12.135 / 14.375 |
 
-The separate [mixed fixture](../../examples/physics/mixed.blood) measured
+The separate [mixed fixture](../../examples/physics/mixed.blood) originally measured
 **0.493 / 0.556 ms** native and **0.675 / 0.900 ms** Chromium (median /
 p95, same sampling and host). Its 97 bodies include a floor, 32 capsule
 arms, 32 spherical loads and 32 boxes. Each timed frame updates 32 limited
 hinge motors, steps all 64 joints and 32 conveyor pairs twice at 1/120 s,
 extracts collider poses, and checks angles, contacts and identities.
-The last frame checks travel. There are no ray queries in this workload.
+The last frame checks travel. These historical timings predate motor batching. There are no ray queries in this workload.
 
 [128 virtual controllers](../../examples/physics/actors.blood) took
 **0.462 / 0.547 ms** native and **0.745 / 1.640 ms** Chromium (median /

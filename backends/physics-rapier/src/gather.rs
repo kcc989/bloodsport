@@ -25,7 +25,7 @@ pub extern "C" fn bsp_gather_abi() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn bsp_gather_begin(w: u32, count: u32, width: u32) -> u32 {
-    if !(1..=4096).contains(&count) || !matches!(width, 3 | 7) {
+    if !(1..=4096).contains(&count) || !matches!(width, 3 | 7 | 13) {
         return 0;
     }
     with(w, |s| {
@@ -68,7 +68,7 @@ pub extern "C" fn bsp_gather_read(w: u32, token: u32, count: u32, width: u32) ->
             return None;
         }
         if count as usize != g.slots.len()
-            || !matches!(width, 3 | 7)
+            || !matches!(width, 3 | 7 | 13)
             || g.pending.len() != g.slots.len() * width as usize
         {
             g.status = SIZE;
@@ -84,8 +84,12 @@ pub extern "C" fn bsp_gather_read(w: u32, token: u32, count: u32, width: u32) ->
                 return None;
             };
             row[..3].copy_from_slice(body.translation().as_slice());
-            if width == 7 {
-                row[3..].copy_from_slice(body.rotation().coords.as_slice());
+            if width >= 7 {
+                row[3..7].copy_from_slice(body.rotation().coords.as_slice());
+            }
+            if width == 13 {
+                row[7..10].copy_from_slice(body.linvel().as_slice());
+                row[10..13].copy_from_slice(body.angvel().as_slice());
             }
             if !row.iter().all(|v| v.is_finite()) {
                 g.status = NONFINITE;
@@ -125,6 +129,27 @@ mod tests {
         let b = bsp_add(w, 1, 0, i as f32, 2., -1., 0.1, 0., 0., 0, 0, 1, 1);
         assert_ne!(b, 0);
         b
+    }
+
+    #[test]
+    fn full_state_order() {
+        let w = bsp_world(0., -10., 0.);
+        let b = add(w, 1);
+        assert_eq!(
+            crate::checkpoint::bsp_state(
+                w, b, 1., 2., 3., 1., 2., 3., 4., -1., 2., 3., 4., -5., 6.
+            ),
+            1
+        );
+        assert_eq!(bsp_step(w, 0.01, 1), 1);
+        let token = bsp_gather_begin(w, 1, 13);
+        assert_eq!(bsp_gather_bind(w, token, 0, b), 1);
+        assert!(!bsp_gather_read(w, token, 1, 13).is_null());
+        let row = with(w, |s| Some(s.gather.published.clone()));
+        let expected =
+            [0, 1, 2, 6, 7, 8, 9, 3, 4, 5, 11, 12, 13].map(|axis| bsp_component(w, b, axis));
+        assert_eq!(row, expected);
+        assert_eq!(bsp_close(w), 1);
     }
 
     #[test]

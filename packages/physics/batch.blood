@@ -1,6 +1,6 @@
 namespace physics
 
-pub enum Operation { SetVelocity, Impulse, AddForce, TorqueImpulse }
+pub enum Operation { SetVelocity, Impulse, AddForce, TorqueImpulse, AddTorque }
 pub struct Command {
     pub body: Body
     pub value: Vector
@@ -14,7 +14,7 @@ pub struct Ray {
 
 /// Apply in input order. Each result says whether that command succeeded.
 pub fn World.commands(w: World, operation: Operation, items: [Command]) -> Vec<bool> needs { Solver } {
-    let op = match operation { .SetVelocity => 0u32, .Impulse => 1u32, .AddForce => 2u32, .TorqueImpulse => 3u32 }
+    let op = match operation { .SetVelocity => 0u32, .Impulse => 1u32, .AddForce => 2u32, .TorqueImpulse => 3u32, .AddTorque => 4u32 }
     let results = Vec.with_capacity<bool>(items.len())
     let i = 0u64
     let empty = Command { body: Body { id: 0 }, value: Vector {} }

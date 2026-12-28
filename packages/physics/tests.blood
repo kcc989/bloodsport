@@ -1430,3 +1430,28 @@ test "restore keeps one ordered identity for all pending end events of a removed
         assert save.release() && copy.close() && w.close()
     }
 }
+
+test "motor broadcasts report stale and unsupported joints without suppressing later slots" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let spec = AxisJoint { kind:.Hinge,axis:Vector { z:1.0 } }
+        let stale = w.attach_axis(a,b,spec).get()?
+        assert w.detach(stale)
+        let active = w.attach_axis(a,b,spec).get()?
+        let fixed = w.attach(a,b,.Fixed,Vector {},Vector {}).get()?
+        let status = [false;6]
+        let drive = Motor.Position { target:0.5,stiffness:80.0,damping:10.0,maximum:2.0 }
+        assert !w.set_motors([stale,active,fixed,stale,active],drive,mut status)
+        assert !status[0] && status[1] && !status[2] && !status[3] && status[4] && !status[5]
+        let short = [true;1]
+        assert !w.set_motors([active,active],.Off,mut short) && short[0]
+        let .Axis { joint:_,limits:_,motor } = w.joint_info(active).get()?.link else { assert false; return }
+        let .Position { target,stiffness:_,damping:_,maximum:_ } = motor else { assert false; return }
+        assert target==0.5
+        assert !w.set_motors([active],.Velocity { speed:1.0,gain:0.0,maximum:1.0 },mut status)
+        assert !status[0] && status[1] && w.set_motors([active],.Off,mut status)
+        assert w.close() && !w.set_motors([active],.Off,mut status) && !status[0]
+    }
+}

@@ -74,6 +74,7 @@ pub extern "C" fn bsp_commands4(
                 1 if rb.is_dynamic() => rb.apply_impulse(v, true),
                 2 if rb.is_dynamic() => rb.add_force(v, true),
                 3 if rb.is_dynamic() => rb.apply_torque_impulse(v, true),
+                4 if rb.is_dynamic() => rb.add_torque(v, true),
                 _ => continue,
             }
             accepted |= 1 << i;
