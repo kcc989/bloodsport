@@ -43,6 +43,7 @@ runnable browser project with skinned motion, physics, keyboard and touch
 controls, navigation and optional sound. Rebuild it independently with
 `./build.sh` in that directory. The installer checks the source lock,
 links the compiled WebAssembly interfaces and runs the browser test.
+Add `--pressure` after the destination to [benchmark 50 interacting bodies](../scripts/conformance/relay#dense-contact-benchmark) and verify replay across camera changes.
 
 ## Choose an independent application
 

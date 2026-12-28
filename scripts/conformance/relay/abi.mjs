@@ -25,7 +25,7 @@ const app = new WebAssembly.Instance(mission, {env:solver}).exports;
 app.__wasm_call_ctors?.();
 assert.equal(app.relay_abi(), 65536);
 for (const name of ["relay_open","relay_close","relay_key","relay_place",
-                    "relay_step","rig_load","rig_frame","blood_alloc","blood_free"]) {
+                    "relay_step","relay_support","rig_load","rig_frame","blood_alloc","blood_free"]) {
   assert.equal(typeof app[name], "function", name);
 }
 const host = navigationHost(() => nav.memory);
