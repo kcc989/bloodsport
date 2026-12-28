@@ -1,0 +1,109 @@
+// Generated app code. The ordinary loop and controlled mode share one frame function.
+export function register({app, adapter, target, canvas, solver, ptr, pointer, resetPointer}) {
+  const controlled = new URLSearchParams(location.search).has("controlled");
+  const snapshot = solver ? "launch.1.rapier.00160001" : "pointer.1";
+  const version = 0x00160001;
+  let closed = false, scale = 1, generation = 0, frames = 0, next, last, forced = 0;
+  function restore() {
+    if (!solver) {
+      const saved = pointer();
+      if (saved && ![saved.clientX, saved.clientY].every(Number.isFinite)) throw Error("Bad pointer");
+      resetPointer(saved && {clientX:saved.clientX, clientY:saved.clientY});
+      return;
+    }
+    if (app.launch_version() !== 65536) throw Error("Scene ABI mismatch");
+    const ids = new Uint32Array(app.memory.buffer, ptr, 2);
+    const [old, body] = ids;
+    const save = solver.bsp_save(old, version);
+    if (!save) throw Error("Checkpoint rejected");
+    let world = 0;
+    try {
+      world = solver.bsp_restore(save, version);
+      if (!world) throw Error("Restore rejected");
+      const fresh = solver.bsp_rebind(world, body);
+      if (!fresh) throw Error("Body missing");
+      for (let axis = 0; axis < 6; axis++) {
+        const before = solver.bsp_component(old, body, axis);
+        if (!Number.isFinite(before) || before !== solver.bsp_component(world, fresh, axis))
+          throw Error("Restored motion differs");
+      }
+      if (!solver.bsp_close(old)) throw Error("Cannot retire world");
+      ids.set([world, fresh]);
+      world = 0;
+    } finally {
+      if (world) solver.bsp_close(world);
+      solver.bsp_release(save);
+    }
+  }
+  function apply(data) {
+    if (data?.schema !== "triangle.content.1" || data.snapshot !== snapshot ||
+        Object.keys(data.fields ?? {}).join() !== "scale" ||
+        !Number.isFinite(data.fields.scale) || data.fields.scale < .25 || data.fields.scale > 1.25)
+      throw Error("Incompatible triangle content");
+    restore();
+    scale = data.fields.scale;
+    generation++;
+    canvas.dataset.content = String(generation);
+  }
+  let loading = false;
+  async function reload() {
+    if (loading) return;
+    loading = true;
+    try {
+      const response = await fetch("./content.json", {cache:"no-store"});
+      if (!response.ok) throw Error("Content unavailable");
+      const data = await response.json();
+      if (closed) return;
+      apply(data);
+      delete canvas.dataset.rejected;
+    } catch (e) {
+      canvas.dataset.rejected = e.message;
+      console.warn(e.message);
+    } finally { loading = false; }
+  }
+  const key = e => { if (e.code === "KeyR" && !e.repeat) reload(); };
+  if (!controlled) window.addEventListener("keydown", key);
+  const close = target.close.bind(target);
+  target.close = () => { closed = true; window.removeEventListener("keydown", key); close(); };
+  const submit = target.submit.bind(target);
+  target.submit = (w, h, bytes) => {
+    if (!controlled && scale === 1) return submit(w, h, bytes);
+    const copy = bytes.slice();
+    const xy = new Float32Array(copy.buffer, 0, 6);
+    const x = xy[0], y = (xy[1] + xy[3]) / 2;
+    const expectedX = solver ? w / 2 : pointer()?.clientX ?? w / 2;
+    let expectedY = pointer?.()?.clientY ?? h / 2;
+    if (solver) {
+      const [world, body] = new Uint32Array(app.memory.buffer, ptr, 2);
+      expectedY = h * .9 - solver.bsp_component(world, body, 1) * Math.min(w,h) * .28;
+    }
+    for (let i=0; i<6; i+=2) {
+      xy[i] = x + (xy[i] - x) * scale;
+      xy[i+1] = y + (xy[i+1] - y) * scale;
+    }
+    submit(w, h, copy);
+    last = {frame:++frames, x, y, radius:y-xy[1], error:Math.max(Math.abs(x-expectedX),
+            Math.abs(y-expectedY)), scale, generation};
+  };
+  if (controlled) window.bloodsport = {
+    renderer: adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown",
+    step(command) {
+      if ("content" in command) apply(command.content);
+      forced = command.steps;
+      const before = frames;
+      const callback = next;
+      next = null;
+      callback(0);
+      if (!next || frames !== before+1) throw Error("frame stalled");
+      return {...last, tick:Number(document.querySelector("output")?.dataset.tick ?? frames)};
+    }
+  };
+  return {
+    schedule(fn) {
+      if (!controlled) return requestAnimationFrame(fn);
+      next = fn;
+      return 0;
+    },
+    steps(realtime) { return controlled ? forced : realtime; }
+  };
+}

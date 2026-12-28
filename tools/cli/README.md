@@ -511,3 +511,62 @@ directory. To inspect a stall, use `inspect ../failure/trace.json --list`
 or `replay ../failure/trace.json --project ../tasks`. These execution
 commands are local CLI operations. The read-only MCP server only reads
 recordings explicitly registered by its operator.
+
+## Reload and explore a running browser project
+
+New graphics and physics projects include `web/controls.js`, a local host
+registration called from `web/index.html`. Run the project and edit
+`web/content.json`. Set `fields.scale` to a number from 0.25 through 1.25
+and press **R** in the page. The loopback server rereads only this public
+content file (64 KiB maximum). Rebuild to change code. A static web export
+fetches its own content URL. Changes take effect on R, including the first
+load of a customized value. Reload attempts are serialized.
+
+The host checks the content and snapshot IDs before replacing state. Graphics
+copies the current pointer. Physics saves and restores a Rapier checkpoint
+(version 0x00160001), rebinds the moving body and compares position and
+linear velocity before closing the old world. Input state and accumulated
+time stay in the host. A rejected edit keeps the old state and scale.
+Inspect the canvas attributes `data-content` (successful generation) and
+`data-rejected` (last error). Scale affects presentation only. Checkpoints
+are local to this solver instance. They cannot migrate to another build.
+
+```sh
+cli=tools/cli/bloodsport
+$cli describe --project ../launch
+$cli explore --project ../launch --seed 8 --steps 16 --cases 2 --on-failure ../failure
+# If a case fails, reproduce the saved reduction
+$cli explore --project ../launch --inputs ../failure/reduced.json --shrink 0
+```
+
+Use trusted local workspaces with Playwright and Chromium. The explorer
+requests SwiftShader and reports the observed adapter. It serves the built
+site on loopback and opens `/?controlled=1` at 640×400. The starter routes
+actual browser input through its existing listeners and calls the same
+frame function with explicit step counts. External gamepads or manual
+interactions may perturb input. Each passing sequence runs twice on fresh
+pages. It compares observations exactly and reports build file digests,
+browser, renderer and input and output hashes. The checks cover the submitted
+geometry and app state. The separate `test_portable.py` also checks canvas pixels.
+
+For a custom host, register `explorer.protocol` as `bloodsport.browser.1`
+in `bloodsport.json`. Provide a `corpus`, inclusive numeric `ranges` keyed by
+observation, and `frame` and `tick` field names. On controlled pages expose
+`window.bloodsport.renderer` and `step(command)` returning a JSON observation
+map. Frame must advance by one and tick by `steps` from zero. Commands supply
+1–8 steps and optionally `move:[x,y]`, `click:true`, `key:"Space"`,
+`content` or app-defined `input`. Graphics uses one step per draw.
+The generated ranges check center position, positive radius and agreement
+with pointer or solver coordinates. Adapt the ranges to your own application.
+
+The explorer uses the same seed generator as native fuzzing. Choose up to
+16 cases of 128 commands, or pass an explicit command array (up to 128
+commands, 64 KiB). A page trial has a 20-second execution timeout after
+page creation. Browser startup, teardown and compilation are separate.
+The first failure writes `report.json`, `inputs.json`, `trace.json`,
+`reduced.json` and `reduced-trace.json` under a new `--on-failure` directory.
+For range and progress failures, `--shrink` allows 0–12 chunk deletions
+(default 4 attempts) preserving the failure kind and stream. The result
+may have further reductions. Other failures retain the original sequence.
+These reports belong to the browser explorer and are separate from
+v2 replay files and the read-only MCP interface.

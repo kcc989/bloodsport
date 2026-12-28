@@ -65,11 +65,66 @@ def exercise(browser, name, module, symbol):
                     visible(page, 320, .35, .65)
                     page.mouse.move(160, 200)
                     visible(page, 160, .35, .65)
+                content = Path(temp) / name / "web/content.json"
+                saved = json.loads(content.read_text())
+                content.write_text(json.dumps(dict(saved, snapshot="old")))
+                page.keyboard.press("r")
+                canvas = page.locator("canvas")
+                page.wait_for_function("() => !!document.querySelector('canvas').dataset.rejected")
+                assert canvas.get_attribute("data-content") is None
+                saved["fields"]["scale"] = .5
+                content.write_text(json.dumps(saved))
+                page.keyboard.press("r")
+                page.wait_for_function("() => document.querySelector('canvas').dataset.content === '1'")
+                assert canvas.get_attribute("data-rejected") is None
+                if name == "physics":
+                    visible(page, 320, .78, .88)
+                else:
+                    visible(page, 160, .35, .65)
+                # Compare motion with and without a mid-flight checkpoint replacement.
+                def controlled(change):
+                    page.goto(url + "?controlled=1")
+                    page.wait_for_function("() => !!window.bloodsport")
+                    if name == "graphics":
+                        page.mouse.move(120, 170)
+                    result = []
+                    for i in range(14):
+                        if name == "physics" and i == 8:
+                            page.keyboard.press("Space")
+                        cmd = dict(steps=8 if name == "physics" else 1)
+                        if i == 10 and change:
+                            cmd["content"] = saved
+                        result.append(page.evaluate("cmd => window.bloodsport.step(cmd)", cmd))
+                    return result
+                base = controlled(False)
+                changed = controlled(True)
+                for a, b in zip(base, changed):
+                    assert (a["x"],a["y"],a["tick"]) == (b["x"],b["y"],b["tick"])
+                assert abs(changed[-1]["radius"] * 2 - base[-1]["radius"]) < .001
+                if name == "physics":
+                    assert changed[-1]["y"] < changed[7]["y"] - 50
                 assert not errors, errors
                 print(name, browser.version, "passed")
             finally:
                 host.terminate()
                 page.close()
+        options = ["explore", "--project", name]
+        result = json.loads(cli(*options, "--seed", "9", "--steps", "12", "--cases", "1"))
+        assert result["cases"][0]["renderer"]
+        if name == "graphics":
+            config = Path(temp) / name / "bloodsport.json"
+            data = json.loads(config.read_text())
+            data["explorer"]["ranges"]["x"] = [0, 400]
+            config.write_text(json.dumps(data))
+            commands = [dict(steps=1, move=[x, 150]) for x in (100, 200, 300, 500)]
+            (Path(temp) / "bad.json").write_text(json.dumps(commands))
+            for filename, dest in (("bad.json", "failure"), ("failure/reduced.json", "again")):
+                run = subprocess.run([CLI, *options, "--inputs", filename, "--on-failure", dest],
+                                     cwd=temp, stdout=subprocess.PIPE)
+                assert run.returncode == 1
+                report = json.loads(run.stdout)
+                assert report["failure"]["stream"] == "x" and report["reduced_length"] == 1
+                assert json.loads((Path(temp) / dest / "reduced.json").read_text()) == commands[-1:]
 
 
 if __name__ == "__main__":
