@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Route inspector · Bloodsport</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#070e19;color:#eff9ff;font:14px system-ui}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  header,footer{position:fixed;left:3vw;right:3vw;display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+  header{top:4vh}footer{bottom:4vh;color:#a4bdd7}
+  strong{font-size:22px;letter-spacing:-.6px}
+  code{color:#63edd1;letter-spacing:1.5px;text-transform:uppercase}
+  button{pointer-events:auto;background:#162940;color:#e4f3ff;border:1px solid #416280;padding:9px 13px;border-radius:7px;font:inherit}
+  button[aria-pressed=true]{color:#63edd1;border-color:#63edd1}
+  @media(max-width:640px){footer{font-size:11px}header code,footer span{display:none}}
+</style>
+<canvas aria-label="Detour path and inspection marker"></canvas>
+<header><strong>Route inspector</strong><code>Detour / 07 × 05</code><button aria-pressed="true">Show route</button></header>
+<footer><output>Starting WebGPU</output><span>Move to scrub · ↑ ↓ orbit · Space to play</span></footer>
+<script type="module" src="app.js"></script>
