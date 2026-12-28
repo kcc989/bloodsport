@@ -7,6 +7,6 @@
   "binding": "C++17 static archive via Blood extern service",
   "target": "linux-x86_64",
   "benchmark": "examples/nav/run.sh",
-  "baseline": "1752 ns mean, 1000 six-cell builds + queries, Xeon Platinum 8573C, Blood 0.0.25 release, g++ -O2",
-  "limitations": "single flat tile, rebuilt per query, no WASM"
+  "baseline": "24443 ns build, 1405 ns mean of 10000 ten-triangle routes, 1546 ns mean of 1000 six-cell grid builds + queries, Xeon Platinum 8573C, Blood 0.0.25 release, g++ -O2",
+  "limitations": "single tile, serialized searches, no runtime Recast baking"
 }

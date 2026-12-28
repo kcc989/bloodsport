@@ -18,6 +18,9 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn create(xyz: [u16], triangles: [u16], flags: [u16]) -> u64 = "bs_detour_create"
+    fn destroy(key: u64) -> i32 = "bs_detour_destroy"
+    fn search(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, route: i32, mut out: [Position]) -> i32 = "bs_detour_search"
     fn query(w: u32, h: u32, flags: [u16], include_mask: u16, exclude_mask: u16, start: Point, goal: Point, mut corners: [Point]) -> i32 = "bs_detour_path"
 }
 
@@ -27,16 +30,60 @@ pub enum Path {
     Unreachable,
     BufferTooSmall,
     BackendError,
+    Closed,
 }
 
 /// Row-major unit cells. Only Found writes to corners. No native state survives this call.
 pub fn path(grid: Grid, flags: [u16], start: Point, goal: Point, mut corners: [Point]) -> Path needs { Detour } {
     let n = Detour.query(grid.width, grid.height, flags, grid.include_flags, grid.exclude_flags, start, goal, mut corners)
+    result_of(n)
+}
+
+priv fn result_of(n: i32) -> Path {
     if n > 0 { return .Found(n.to_u64()) }
     match n {
         0 => .Unreachable,
         -1 => .Invalid,
         -2 => .BufferTooSmall,
+        -4 => .Closed,
         _ => .BackendError,
     }
+}
+
+@repr(C) @derive(Copy)
+pub struct Position {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+@derive(Copy)
+pub struct Filter {
+    pub include_flags: u16 = 65535
+    pub exclude_flags: u16 = 0
+    pub radius: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Mesh {
+    priv key: u64
+}
+
+/// Build from packed XYZ triples, clockwise XZ triangle indices and one flag per triangle.
+pub fn build(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<Mesh> needs { Detour } {
+    let key = Detour.create(xyz, triangles, flags)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+pub fn Mesh.close(m: Mesh) -> bool needs { Detour } {
+    Detour.destroy(m.key) == 1
+}
+
+/// Writes one projected point into out[0] on success.
+pub fn Mesh.nearest(m: Mesh, f: Filter, point: Position, mut out: [Position]) -> Path needs { Detour } {
+    result_of(Detour.search(m.key, f.include_flags, f.exclude_flags, f.radius, point, point, 0, mut out))
+}
+
+pub fn Mesh.route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
+    result_of(Detour.search(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out))
 }
