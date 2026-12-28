@@ -94,3 +94,29 @@ eight seconds, including PCM16 conversion and excluding media startup.
 All 2,304,000 PCM16 channel samples across three routes matched native.
 The check also changes listener and direction during playback. Playback
 time and exported PCM are tested, without checking physical speakers.
+
+### Incremental playback
+
+Choose **Play live** on a secure origin such as localhost. Move the listener,
+choose another route or reverse the emitter. This mode hides the ordinary
+audio player and download link. It uses a 48 kHz AudioWorklet with one
+Blood WASM instance, a fixed dry input and a 128-frame stereo output.
+A Blood std.hot handle retains the bus, SVFs and delay. Each call computes
+the source position from the supplied polyline and current frame. The
+filter history and delay survive edits. Starting live from a seek starts
+with empty effects history. Stop live to return to the ordinary player,
+which renders a complete WAV once using the final settings. The download
+does not record the sequence of edits.
+
+One edit can await acknowledgment and one newer edit can replace the
+pending settings. On delivery, the processor applies the newest settings
+at the next 128-frame boundary (2.67 ms of audio). Browser messaging,
+device buffering and scheduling add latency. The UI reports the applied
+frame. The processor releases its handle at stop or clip end and closes
+the context through the page. Only stereo 128-frame quanta are supported.
+
+check.py exercises the live controls in Chromium and also renders a
+32,805-frame offline fixture with two scheduled route and listener changes.
+All 65,610 float32 words matched the native shared library exactly, including
+the 37-frame final block. One run took 13.6 ms of offline rendering time.
+This measures throughput, without asserting an end-to-end latency bound.

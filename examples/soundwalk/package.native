@@ -1,7 +1,7 @@
 Package {
     name: "soundwalk"
     caps: [.Fs]
-    ffi: Ffi { symbols: ["bs_walk","bs_dry"] }
+    ffi: Ffi { symbols: ["bs_walk_*","bs_walk","bs_dry"] }
     deps: [
         Dep { name: "audio", caps: [.Fs] }
         Dep { name: "bloodsport.audio", caps: [.Fs] }
