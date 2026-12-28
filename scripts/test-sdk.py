@@ -127,7 +127,7 @@ assert set(dict(sources(nested, ["root/other"]))) == {"root/other/package.blood"
 graph["character"] = dict(path="packages/physics/character", version="0.1.0",
                           deps=["physics"], caps=[], allow_ffi=False)
 graph["physical_pose"] = dict(path="packages/physics/rig", version="0.1.0",
-                              deps=["physics", "animation", "bloodshot"], caps=[], allow_ffi=False)
+                              deps=["animation", "bloodshot", "physics"], caps=[], allow_ffi=False)
 install(extended, "pose", ["physical_pose"])
 assert not (stage / "pose/packages/physics/character").exists()
 for name in ("platform_native", "audio_sdl"):
@@ -227,6 +227,8 @@ queries = {k: v for k, v in changed.items() if k not in NAV_RECIPES}
 assert set(hosts(queries)["nav_web"]) == set(hosts(changed)["nav_web"]) - set(NAV_RECIPES)
 for adapter, path in [*(("nav_web", path) for path in NAV_RECIPES),
                       ("nav_web", "backends/nav-web/package-lock.json"),
+                      ("platform_native", "backends/platform-native/files_windows.h"),
+                      ("audio_sdl", "backends/audio-sdl/queue.c"),
                       ("platform_web", "backends/platform-web/host.js")]:
     partial = changed.copy()
     partial.pop(path)
@@ -275,7 +277,7 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
+    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()
