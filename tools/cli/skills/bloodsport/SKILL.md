@@ -35,6 +35,15 @@ cli="$PWD/tools/cli/bloodsport"
 "$cli" api --package input --symbol input.decode
 ```
 
+For [optional action recording](../../recording/README.md#start-a-meter-app)
+read `recorder` in `describe` or the checkout's `api --guide`. Its Python
+host metadata is separate from compiler symbols. Use `new APP --kit KIT
+--recorder` for the minimal starter. Inside APP run `python3 controls.py
+--status`, then use `--sample --save sample.json` and `--replay sample.json`
+for a display-free check. Compare all levels and the semantic action digest.
+A prerequisite hint never grants input permission. Only start live takes
+on explicit request in the focused app. Discard cancelled recordings.
+
 When the app has its own conformance host, use
 [recorded diagnosis](../../DIAGNOSE.md#compare-recorded-observations).
 Preserve the original evidence receipts. Compare the same input tape and

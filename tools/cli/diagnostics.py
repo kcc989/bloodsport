@@ -137,6 +137,13 @@ def recovery(args, result):
     if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "play", "reduce"):
         yield reproduce(args, project)
         return
+    if code == "recorder_requires_minimal_kit" or (getattr(args, "recorder", False)
+            and code in ("missing_package", "invalid_kit", "missing_file")):
+        from recording.capabilities import inventory
+        archive = str(args.directory.absolute()) + ".repacked.tar.gz"
+        yield [sys.executable, CLI.parents[2] / "scripts/sdk.py", archive, *inventory()["pack_flags"]]
+        yield [CLI, "new", args.directory.absolute(), "--kit", archive, "--recorder"]
+        return
     if code in ("missing_package", "invalid_kit"):
         archive = str(args.directory.absolute()) + ".repacked.tar.gz"
         yield [sys.executable, CLI.parents[2] / "scripts/sdk.py", archive, *info["pack_flags"]]

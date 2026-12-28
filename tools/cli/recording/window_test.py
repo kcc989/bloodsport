@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "players"))
 from private_display import private_display
 
 
-def exercise(self, argv, result, name, active, steps, lose_focus=False):
+def exercise(self, argv, result, name, active, steps, lose_focus=False, stdout=None):
     with patch.dict(os.environ), private_display() as display:
-        proc = subprocess.Popen(argv)
+        proc = subprocess.Popen(argv, stdout=stdout)
         x, xt = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
         x.XOpenDisplay.restype = c.c_void_p
         # Prevent Xlib's default process exit from bypassing display cleanup.

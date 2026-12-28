@@ -101,6 +101,7 @@ def main():
     new = subs.add_parser("new", help="create an independent Blood workspace")
     new.add_argument("directory", type=Path)
     new.add_argument("--kit", type=Path, help="install and audit selected dependencies from a trusted kit")
+    new.add_argument("--recorder", action="store_true", help="add focused controls to a minimal --kit project")
     new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
     api = subs.add_parser("api", help="query Blood packages and public symbols")
     api.add_argument("--guide", action="store_true", help="show package capabilities, checks and documented hosts")
@@ -427,11 +428,15 @@ def dispatch(args, parser):
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
     if args.command == "new":
+        if args.recorder and (not args.kit or args.template != "minimal"):
+            raise diagnostics.failure("recorder_requires_minimal_kit",
+                                      "Use new APP --kit KIT --recorder with the minimal template.")
         if args.kit:
             import kit
-            return kit.create(args.directory, args.template, args.kit)
+            return kit.create(args.directory, args.template, args.kit, args.recorder)
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
+        from recording.capabilities import inventory
         registrations = {}
         pipelined = []
         for path in Path(__file__).with_name("players").glob("*.json"):
@@ -447,7 +452,7 @@ def dispatch(args, parser):
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
-                              kit_templates=projects.TEMPLATES, diagnostics=diagnostics.FORMAT,
+                              kit_templates=projects.TEMPLATES, recorder=inventory(), diagnostics=diagnostics.FORMAT,
                               trial_limits=dict(timeout_ms=[100, 120000], default_adapter_ms=lifecycle.DEFAULT_MS,
                                                 stdout_bytes=lifecycle.OUTPUT, stderr_bytes=lifecycle.ERROR,
                                                 line_bytes=lifecycle.LINE),

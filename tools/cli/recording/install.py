@@ -7,12 +7,15 @@ import subprocess
 import sys
 import tempfile
 
-from verify import FORMAT, verify, inventory
+if __package__:
+    from .verify import FORMAT, verify, inventory
+else:
+    from verify import FORMAT, verify, inventory
 
 CLI = Path(__file__).resolve().parents[1]
 SDK = CLI.parents[1]/"scripts/sdk.py"
 CORE = ["recording/" + s for s in ("actions.py", "activation.py", "surfaces.py", "__init__.py",
-                                    "verify.py", "README.md")]
+                                    "verify.py", "capabilities.py", "README.md")]
 TEST = ["players/private_display.py", "recording/window_test.py"]
 # Only the run/replay dependency closure is used by the rail adapter.
 RAIL = ["bloodsport", "players/transport.py", *[m+".py" for m in (

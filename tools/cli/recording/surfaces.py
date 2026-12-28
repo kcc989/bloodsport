@@ -10,8 +10,6 @@ import subprocess
 from threading import Thread
 import time
 
-from playwright.sync_api import sync_playwright
-
 from . import actions
 from .actions import require
 from .activation import activation
@@ -51,7 +49,7 @@ def sdl(tmp, mapping, preview, size, libraries=()):
     source = PLATFORM / "platform-native"
     lib = tmp / "preview.so"
     subprocess.run(["clang", "-std=c23", "-shared", "-fPIC", "-O2", "-I", source, "-I", tmp,
-                    preview, source / "window.c", "-lSDL2", *libraries,
+                    *([preview] if preview else []), source / "window.c", "-lSDL2", *libraries,
                     "-o", lib], check=True, timeout=45)
     host = c.CDLL(str(lib))
     host.bs_window_now_ns.restype = host.bs_window_poll.restype = c.c_uint64
@@ -85,6 +83,7 @@ def sdl(tmp, mapping, preview, size, libraries=()):
 
 @contextmanager
 def chromium(site, mapping, setup, gpu=False):
+    from playwright.sync_api import sync_playwright
     shutil.copyfile(PLATFORM / "platform-web/host.js", site / "host.js")
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site)) as server, \
             activation() as (token, verify), sync_playwright() as pw:

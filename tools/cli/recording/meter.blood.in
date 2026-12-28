@@ -1,0 +1,27 @@
+namespace starter
+
+/// The application owns the 20 Hz meter and chooses how controls combine.
+pub fn advance(level: u64, mask: u8) -> u64 {
+    if bs_clock.advance(50, 0, 50, 1) is .Some(batch) {
+        if mask == 3 { return level + batch.ticks * 3 }
+        if mask == 1 { return level + batch.ticks }
+    }
+    level
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let inputs = std.sys.Stdio.read_all_bytes(41)?
+    if inputs.len() != 40 { return }
+    let level: u64 = 0
+    for i in 0..inputs.len() {
+        if inputs.byte(i) > 3 { return }
+        level = advance(level, inputs.byte(i))
+        std.sys.Stdio.write_out("${level}\n")?
+    }
+}
+
+test "boost only acts during charge" {
+    assert advance(0, 1) == 1
+    assert advance(1, 2) == 1
+    assert advance(1, 3) == 4
+}

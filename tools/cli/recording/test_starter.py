@@ -1,0 +1,97 @@
+"""Generate and relocate an external project. Set METER_WINDOWS=1 to run both X11 hosts."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CLI = Path(__file__).resolve().parents[1]/"bloodsport"
+SDK = CLI.parents[2]/"scripts/sdk.py"
+
+
+class Starter(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.env = os.environ.copy()
+        self.env.pop("PYTHONPATH",None)
+
+    def call(self, *cmd, status=0):
+        result = subprocess.run(cmd,cwd=self.root,env=self.env,capture_output=True,timeout=120)
+        self.assertEqual(result.returncode,status,result.stderr)
+        return json.loads(result.stdout) if result.stdout else None
+
+    def test_discovery(self):
+        metadata = self.call(CLI,"describe")["recorder"]
+        guide = self.call(CLI,"api","--guide","--package","bs_clock","--symbol","bs_clock.advance")
+        self.assertEqual(guide["recorder"], metadata)
+        self.assertEqual(guide["packages"][0]["symbols"][0]["name"],"bs_clock.advance")
+        self.assertEqual(metadata["permissions"]["recording"],"inactive")
+        self.assertFalse(metadata["local_probe"])
+
+    def test_recovery(self):
+        subprocess.run([sys.executable,SDK,"partial","--with-extras"],cwd=self.root,check=True)
+        self.call(CLI,"--diagnostics","err","new","source","--kit","partial","--recorder",status=1)
+        self.assertFalse((self.root/"source").exists())
+        failure = json.loads((self.root/"err").read_bytes())
+        self.assertEqual(failure["code"],"invalid_kit")
+        pack,create = failure["recovery"]
+        self.assertEqual(Path(pack[1]),SDK)
+        self.assertEqual(Path(create[0]),CLI)
+        subprocess.run(pack,cwd=self.root,check=True)
+        result = self.call(*create)
+        self.assertEqual(result["recorder"]["schema"],"meter.1")
+        self.root = (self.root/"source").rename(self.root/"relocated")
+        subprocess.run([CLI,"test","--project",self.root,"--isolated"],check=True,cwd=self.root)
+        run = (sys.executable,"-IS","controls.py")
+        self.env.pop("DISPLAY",None)
+        status = self.call(*run,"--status")
+        self.assertEqual(status["focus"],"unchecked")
+        self.assertIn("x11",status["prerequisites"]["native"]["missing"])
+        self.assertEqual(self.call(*run,"--host","native","--save","no",status=1)["error"],
+                         "missing_prerequisites")
+        self.assertFalse((self.root/"no").exists())
+        sample = self.call(*run,"--sample","--save","input")
+        self.assertEqual(sample["levels"][-1],20)
+        self.assertEqual(sample,self.call(*run,"--replay","input"))
+        self.assertEqual(self.call(*run,"--sample","--save","input",status=1)["error"],"occupied")
+        tape = self.root/"input"
+        self.assertEqual(tape.stat().st_mode & 0o077,0)
+        main = self.root/"app/main.blood"
+        main.write_text(main.read_text().replace("batch.ticks * 3","batch.ticks * 4"))
+        changed = self.call(*run,"--replay","input")
+        self.assertEqual(changed["levels"][-1],24)
+        self.assertEqual(changed["actions_sha256"],sample["actions_sha256"])
+        tape.write_bytes(tape.read_bytes().replace(b"meter.1",b"meter.2"))
+        self.assertEqual(self.call(*run,"--replay","input",status=1)["error"],"invalid_input")
+
+    @unittest.skipUnless(os.environ.get("METER_WINDOWS")=="1","requires Xvfb, SDL2, Chromium")
+    def test_windows(self):
+        from window_test import exercise
+        subprocess.run([sys.executable,SDK,"kit","--with-hosts","--with-extras"],cwd=self.root,check=True)
+        self.call(CLI,"new","app","--kit","kit","--recorder")
+        for host in ("native","browser"):
+            dest = self.root/host
+            script = self.root/"app/controls.py"
+            command = [sys.executable,"-I",script,"--host",host,"--save",dest]
+            args = (self,command,dest,"Meter","Space to charge",[(0x20,.35),(0xff52,.23)])
+            exercise(*args,lose_focus=True)
+            with tempfile.TemporaryFile() as stream:
+                exercise(*args,stdout=stream)
+                stream.seek(0)
+                first = json.load(stream)
+            events = json.loads(dest.read_bytes())["events"]
+            self.assertEqual([e["action"] for e in events],["charge","charge","boost","boost"])
+            for event in events:
+                self.assertEqual(set(event),{"tick","action","held"})
+            replay = self.call(sys.executable,"-IS",script,"--replay",dest)
+            self.assertEqual(first,replay)
+            levels = replay["levels"]
+            self.assertEqual(levels[-1],events[1]["tick"]-events[0]["tick"])
+
+
+if __name__ == "__main__":
+    unittest.main()
