@@ -127,3 +127,28 @@ native child peak RSS and 1,072,572 raw bytes reserved, returning to zero.
 The five browser files took 20 chunks. Both poses matched native output
 exactly and 128,035 pixels changed by more than 20 levels in at least one
 channel between 1 and 3 seconds at 900 × 600. Replay matched exactly.
+
+## Reuse a verified skin
+
+Pass a trusted local output directory as `--reuse`. Continue to supply
+a new destination and the original GLB, for example after the initial cook.
+
+```sh
+python3 examples/assets/cook.py target/coil.glb target/next --node 0 --clip 0 --reuse target/coil
+```
+
+The host snapshots the previous mesh, clip and manifest. The Blood cooker
+checks the source digest, schema, selection and dependency key. It verifies
+both artifact hashes and lengths and decodes the linked pair before reporting
+`reused verified mesh and clip`. A miss rebuilds the entire skin. The
+previous directory stays unchanged. Imported files and manifests are
+trusted local build inputs. These checks do not authenticate the producer.
+
+A hit skips GLB parsing and BMAS encoding. The host still stages and builds
+the cooker, reads the GLB, and copies and decodes the cached artifacts.
+When supplied, the optional texture always cooks independently. No cache
+server or automatic directory search is involved.
+
+Run `python3 examples/assets/check_reuse.py` to compare cold and reused
+outputs and check changes to the source or selection, a corrupt or missing
+clip, and a malformed manifest.
