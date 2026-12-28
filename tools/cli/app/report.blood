@@ -1,0 +1,82 @@
+namespace bs_cli
+
+/// Why a command failed. `code` and `details` go to the `--diagnostics` report.
+priv struct Problem {
+    message: str,
+    code: str,
+    details: Details,
+}
+
+/// The facts a report can carry. Absent ones are left out.
+@derive(std.Json)
+priv struct Details {
+    @std.Json(omit_empty) path: Option<str> = .None,
+    @std.Json(omit_empty) protocol: Option<str> = .None,
+    @std.Json(omit_empty) tool: Option<str> = .None,
+    @std.Json(omit_empty) operation: Option<str> = .None,
+    @std.Json(omit_empty) tool_exit: Option<i64> = .None,
+}
+
+/// A request that the caller has to change.
+priv fn problem(move message: str) -> Problem {
+    Problem { message, code: "invalid_request", details: Details {} }
+}
+
+/// A file or program that could not be used.
+priv fn unusable(error: std.sys.IoError) -> Problem {
+    Problem {
+        message: "${error.path}: ${error.kind.message()}",
+        code: if error.kind is .NotFound { "missing_file" } else { "invalid_request" },
+        details: Details { path: .Some(error.path.clone()) },
+    }
+}
+
+/// The `bloodsport.diagnostics.1` document. `recovery` lists commands to review and run next.
+@derive(std.Json)
+priv struct Report {
+    format: str = "bloodsport.diagnostics.1",
+    command: str,
+    @std.Json(omit_empty) project: Option<str>,
+    details: Details,
+    code: str,
+    @std.Json(omit_empty) message: Option<str> = .None,
+    exit: u64,
+    recovery: Vec<Vec<str>> = [],
+}
+
+priv fn success_report(command: str, project: Option<str>) -> Report {
+    Report { command: command.clone(), project: project.clone(), details: Details {}, code: "ok", exit: 0 }
+}
+
+priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: str) -> Report {
+    Report {
+        command: command.clone(), project: project.clone(), details: why.details.clone(),
+        code: why.code.clone(), message: .Some(why.message.clone()), exit: 1,
+        recovery: if project is .Some(folder) { recovery(cli, command, folder, why) } else { [] },
+    }
+}
+
+/// Commands that can repair or explain a failure in `project`.
+priv fn recovery(cli: str, command: str, project: str, why: Problem) -> Vec<Vec<str>> {
+    match why.code {
+        "compiler_failed" => [step(cli, "doctor", project), step(cli, if command == "test" { "test" } else { "check" }, project)],
+        "missing_file" | "process_failed" => [step(cli, "doctor", project)],
+        _ => [step(cli, "describe", project)],
+    }
+}
+
+priv fn step(cli: str, verb: str, project: str) -> Vec<str> {
+    [cli.clone(), verb.clone(), "--project", project.clone()]
+}
+
+/// Creates the report before the command starts, so an unusable path stops the command.
+/// Reports can hold local paths: only the owner can read them.
+priv fn create_report(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?)?
+}
+
+priv fn save_report(path: str, report: Report) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .WriteOnly)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "${std.json.encode_pretty(report)}\n")?
+}

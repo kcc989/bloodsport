@@ -1,0 +1,92 @@
+/// The packages of a Blood workspace.
+namespace bs_cli
+
+/// One package: its folder in the workspace and what `blood pkg info` says about it.
+priv struct Package {
+    name: str,
+    path: str,
+    info: std.json.Value,
+}
+
+/// The absolute root of the workspace at `path`.
+priv fn open_workspace(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let root = resolve(path)?
+    if !exists(root)? { fail unusable(std.sys.io(.NotFound, path)) }
+    if !exists(std.path.join(root, "workspace.blood"))? { fail problem("expected a Blood workspace root") }
+    root
+}
+
+/// The nearest folder at or above `module` with a manifest, or the workspace root.
+priv fn package_folder(root: str, module: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let folder = module.clone()
+    while folder != "" {
+        if exists(std.path.join(root, "$folder/package.blood"))? { return folder }
+        folder = std.path.parent(folder) ?? ""
+        if folder == "." { folder = "" }
+    }
+    folder
+}
+
+priv fn is_name_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn is_package_name(name: str) -> bool {
+    if name.is_empty() || !is_name_byte(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !is_name_byte(c) && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+/// The first `name: "..."` of a manifest. Blood 0.0.25 cannot list packages, so this only finds a
+/// candidate, and `blood pkg info` then has to confirm its folder.
+priv fn manifest_name(manifest: str) -> Option<str> {
+    let at: u64 = 0
+    while true {
+        let start = manifest.find_from("name", at) ?? manifest.len()
+        if start == manifest.len() { return .None }
+        at = start + 4
+        if start > 0 && is_name_byte(manifest.byte(start - 1)) { continue }
+        let rest = manifest[at..].trim()
+        if !rest.starts_with(":") { continue }
+        let value = rest[1..].trim()
+        if !value.starts_with("\"") { continue }
+        let end = value.find_from("\"", 1) ?? continue
+        let name = value[1..end].clone()
+        if is_package_name(name) { return .Some(name) }
+    }
+    .None
+}
+
+priv fn package_info(root: str, name: str) -> Package needs { std.sys.Process } fails { Problem } {
+    let info = ask(root, ["pkg", "info", name.clone()])?
+    let path = ""
+    if info.get_view("source") is .Some(source) {
+        if text(source, "kind") == "workspace" { path = text(source, "path") }
+    }
+    if path == "" { fail problem("expected a local workspace package") }
+    Package { name: name.clone(), path, info }
+}
+
+/// Every package with a module in the workspace, sorted by name.
+priv fn packages(root: str) -> Vec<Package> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let tree = ask_map(root, [], "workspace inventory")?
+    let seen: Set<str> = Set.new()
+    let found: Vec<Package> = []
+    for module in items(tree, "modules") {
+        let folder = package_folder(root, text(module, "name"))?
+        if !seen.insert(folder.clone()) { continue }
+        let manifest = std.path.join(std.path.join(root, folder), "package.blood")
+        let source = read_text(manifest)?
+        let .Some(name) = manifest_name(source) else { fail problem("cannot identify $manifest") }
+        let package = package_info(root, name)?
+        if resolve(std.path.join(root, package.path))? != resolve(std.path.join(root, folder))? {
+            fail problem("package path mismatch in $manifest")
+        }
+        found.push(move package)
+    }
+    found.sort_by { a, b => a.name.cmp(b.name) }
+    found
+}

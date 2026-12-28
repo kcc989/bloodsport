@@ -1,0 +1,47 @@
+{
+  "name": "my-queue",
+  "entry": "bs_dispatch.main",
+  "protocol": "bloodsport.headless.v2",
+  "inputs": [
+    {"advance": 1, "delays": [2, 12, 1]},
+    {"advance": 3, "delays": []},
+    {"advance": 0, "delays": [0, 6]},
+    {"advance": 8, "delays": []}
+  ],
+  "trace_schema": {
+    "id": "queue.observations.v1",
+    "streams": {
+      "queue.pending": {"kind": "counter", "type": "integer", "per_tick": true},
+      "queue.released": {"kind": "event", "type": "array", "per_tick": true},
+      "queue.interval": {"kind": "span", "type": "object", "per_tick": true}
+    }
+  },
+  "scenarios": {
+    "deadlines": {
+      "inputs": [{"advance": 2, "delays": [0, 2, 3]}, {"advance": 1, "delays": []}],
+      "expect": [
+        {"tick": 0, "stream": "queue.pending", "values": [1]},
+        {"tick": 0, "stream": "queue.released", "values": [[0, 2]]},
+        {"tick": 1, "stream": "queue.released", "values": [[3]]},
+        {"tick": 1, "stream": "queue.interval", "values": [{"start": 2, "end": 3}]}
+      ]
+    }
+  },
+  "reload": {"schema": "queue.content.v1", "snapshot": "dispatch.v1", "fields": {"advance": "integer"}},
+  "fuzz": {
+    "corpus": [{"advance": 1, "delays": [1]}, {"advance": 3, "delays": []}, {"advance": 2, "delays": [0, 3]}],
+    "progress": {"stream": "queue.interval", "window": 4}
+  },
+  "input_schema": {
+    "type": "object",
+    "required": ["advance", "delays"],
+    "properties": {
+      "advance": {"type": "integer", "minimum": 0, "maximum": 1000000},
+      "delays": {
+        "type": "array",
+        "items": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "maxItems": 256
+      }
+    }
+  }
+}

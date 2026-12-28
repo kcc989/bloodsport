@@ -1,0 +1,127 @@
+namespace bs_cli
+
+test "a manifest names its package once, before its dependencies" {
+    let manifest = """
+        // rename: "no"
+        Package { name : "bs_clock", deps: [Dep { name: "other" }] }
+        """
+    assert manifest_name(manifest) == Option.Some("bs_clock")
+    assert manifest_name("Package { filename: \"x\" }") == Option.None
+    assert manifest_name("Package { name: \"../x\" }") == Option.None
+    assert manifest_name("Package { name: \"open") == Option.None
+    assert manifest_name("") == Option.None
+}
+
+test "package names cannot become compiler options or paths" {
+    assert is_package_name("bloodsport.audio")
+    assert is_package_name("ui-kit_2")
+    assert !is_package_name("--db")
+    assert !is_package_name("a/b")
+    assert !is_package_name("")
+}
+
+test "the nearest package owns a module" {
+    let paths: Map<str, str> = Map.new()
+    paths.insert("packages/physics", "physics")
+    paths.insert("packages/physics/rig", "physical_pose")
+    assert owner(paths, "packages/physics/world/joints") == Option.Some("physics")
+    assert owner(paths, "packages/physics/rig") == Option.Some("physical_pose")
+    assert owner(paths, "packages/phys") == Option.None
+}
+
+priv fn hit(name: str) -> Hit {
+    Hit { package: "input", name: name.clone(), signature: "", file: "", doc: .None }
+}
+
+test "exact names come first, then partial names, then text matches" {
+    let hits: Vec<Hit> = [hit("input.b"), hit("input.Decode.z"), hit("input.a"), hit("input.decode")]
+    order(mut hits, "input.decode")
+    assert [h.name.clone() for h in hits] == ["input.decode", "input.Decode.z", "input.a", "input.b"]
+}
+
+test "a package lives in the nearest folder with a manifest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/packages/nav/deep")?
+        std.sys.write_text("/w/packages/nav/package.blood", "")?
+        assert package_folder("/w", "packages/nav/deep")? == "packages/nav"
+        assert package_folder("/w", "examples/none")? == ""
+    }
+}
+
+test "a refused compiler answer keeps its reason" {
+    assert reason("{\"ok\":false,\"error\":\"no such package\"}") == "no such package"
+    assert reason(" plain text\n") == "plain text"
+}
+
+test "a report is new and complete" {
+    provide { std.sys.MemFs } {
+        create_report("report.json")?
+        let again = try create_report("report.json")
+        assert again.is_err()
+        save_report("report.json", failure_report("api", .None, problem("bad request"), ""))?
+        let saved = std.json.Value.parse(std.sys.Fs.read_text("report.json")?)?
+        assert text(saved, "format") == "bloodsport.diagnostics.1"
+        assert text(saved, "code") == "invalid_request"
+        assert text(saved, "message") == "bad request"
+        assert number(saved, "exit") == 1
+    }
+}
+
+priv fn refusal(config: str) -> str {
+    let parsed = std.json.Value.parse(config) ?? .Null
+    try { let _ = registration(parsed)?; "" } catch { why => why.code.clone() }
+}
+
+test "a registration names a program, an entry and a known protocol" {
+    let (entry, protocol) = registration(std.json.Value.parse(
+        r#"{"name":"my-app","entry":"app.main","protocol":"native"}"#)?)?
+    assert entry == "app.main"
+    assert protocol is .Native
+    assert refusal(r#"{"name":"app","entry":"draw","module":"draw","solver":false,"protocol":"webgpu.v1"}"#) == ""
+    for broken in [
+        r#"{"name":"2app","entry":"app.main","protocol":"native"}"#,
+        r#"{"name":"app","entry":"main","protocol":"native"}"#,
+        r#"{"name":"app","entry":"app.main --db x","protocol":"native"}"#,
+        r#"{"name":"app","entry":"app.main","protocol":"other"}"#,
+        r#"{"name":"app","entry":"draw","module":"draw","protocol":"webgpu.v1"}"#,
+        r#"{"name":"app","entry":"app.main","protocol":"native","scenarios":{}}"#,
+        r#"{"name":"app","entry":"app.main","protocol":"native","max_inputs":0}"#,
+    ] { assert refusal(broken) == "invalid_request" }
+}
+
+test "a trace schema needs typed streams" {
+    let start = r#"{"name":"app","entry":"app.main","protocol":"bloodsport.headless.v2","trace_schema":"#
+    assert refusal("$start{\"id\":\"a\",\"streams\":{\"x\":{\"kind\":\"counter\",\"type\":\"integer\"}}}}") == ""
+    for broken in [
+        "{\"id\":\"a\",\"streams\":{}}",
+        "{\"id\":\"\",\"streams\":{\"x\":{\"kind\":\"event\",\"type\":\"array\"}}}",
+        "{\"id\":\"a\",\"streams\":{\"x\":{\"kind\":\"counter\",\"type\":\"array\"}}}",
+        "{\"id\":\"a\",\"streams\":{\"x\":{\"kind\":\"event\",\"type\":\"date\"}}}",
+        "{\"id\":\"a\",\"streams\":{\"x\":{\"kind\":\"event\",\"type\":\"array\",\"per_tick\":1}}}",
+    ] { assert refusal("$start$broken}") == "invalid_schema" }
+}
+
+test "a failed command suggests the next ones for its project" {
+    let why = refused("blood test failed", "test", 1)
+    assert failure_report("test", .Some("/app"), why, "cli").recovery == [
+        ["cli", "doctor", "--project", "/app"], ["cli", "test", "--project", "/app"],
+    ]
+    assert failure_report("new", .None, why, "cli").recovery.is_empty()
+}
+
+test "Python keeps the forms that did not move" {
+    provide { std.sys.MemFs } {
+        write_text("/web/bloodsport.json", r#"{"protocol":"webgpu.v1"}"#)?
+        write_text("/native/bloodsport.json", r#"{"protocol":"native"}"#)?
+        write_text("/traced/bloodsport.json", r#"{"protocol":"bloodsport.headless.v2"}"#)?
+        for line in [
+            "api", "new app", "new app --template rail", "check", "check --project /web", "test --project /traced",
+            "run --project /native", "run --project /missing", "new", "run --unknown",
+        ] { assert route(line.split(" ")) == 0 }
+        for line in [
+            "api --guide", "new app --kit k", "new app --template physics", "check --isolated --project /native",
+            "test --project /web", "test --project /traced --scenario s", "run --project /web",
+            "run --project /traced", "run --example dispatch", "run --project /native --timeout-ms 500", "run",
+        ] { assert route(line.split(" ")) == PYTHON }
+    }
+}
