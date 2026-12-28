@@ -25,6 +25,14 @@
     },
     "contact1024_cold_step_ns": 5980059,
     "sensor1024_30_substeps_ns": 26872249,
+    "blood_application": {
+      "fixture": "examples/physics/bench.blood.in",
+      "warmup": 10, "frames": 60, "target": "x86_64-unknown-linux-gnu",
+      "50": {"frame_ns": [72294, 144285], "checked_ccd_ns_per_call": [16.0, 19.4]},
+      "500": {"frame_ns": [791547, 969197], "checked_ccd_ns_per_call": [33.2, 41.2]},
+      "4096": {"frame_ns": [8145132, 9385438], "checked_ccd_ns_per_call": [52.1, 78.0]},
+      "percentiles": [50, 95]
+    },
     "packet_scene": {
       "warmup": 10, "frames": 60,
       "workload": "one impulse per ball, one 1/60 s step, one filtered ray per ball",

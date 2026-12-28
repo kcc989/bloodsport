@@ -157,8 +157,8 @@ vector. An invalid handle returns None. See
   a displacement longer than 1e-8 m and reports world-space surface normals
   and travel distances, nearest first with creation order breaking ties.
   Both include sensors, use the same masks as rays and return owned results. Invalid inputs return None. A valid miss is
-  an empty vector. Use a sweep when ties matter, as ray ties follow Rapier
-  traversal order.
+  an empty vector. Use ray_hits or a sweep when ties matter. Single-hit
+  ray ties follow Rapier traversal order.
 
 ## Shape queries and debug rendering
 
@@ -171,6 +171,43 @@ methods use the same pipeline. A conservative swept bounding box selects
 candidates from the Rapier query tree. Parry performs the exact shape
 tests. Results are sorted after traversal so index order does not affect
 ties. Large diagonal sweeps can still visit many candidates.
+
+### Prepared hulls and all-hit rays
+
+[The runnable example](../../examples/physics/prepared.blood) rotates an
+off-center hull through a ball, checks both contact witnesses, then exercises
+a spherical joint chain and removes its middle link.
+
+Call `w.prepare_hull(points)` once with 4–4096 noncoplanar local points.
+Reuse the handle with `w.cast_hull(hull, path, filter)`. Body removal does
+not affect a hull. Call `w.release_hull(hull)` when done. World closure frees
+all remaining hulls. Rebuild them on restore. Foreign and expired handles
+fail, including after a snapshot round trip.
+
+Path starts at origin with a normalized rotation. Delta is world displacement
+in meters. Spin is a world axis scaled by angle in radians about the moving
+local origin, up to π per query. A pure rotation is valid. With zero spin,
+supply more than 1e-8 m travel. Scene colliders stay at their current poses.
+Parry 0.17.6 performs linear or nonlinear shape casts. Each Impact includes
+a normalized time fraction, collider, outward world normal, world point on
+the collider and moving witness on the hull. Check status before interpreting
+geometry. InitialOverlap can have ambiguous witnesses, and OutOfIterations
+or Failed reports an approximation. Unsupported pairs fail the query.
+
+`w.ray_hits(rays, filter)` returns a flat vector with input index, collider,
+distance in meters, world point and world normal. Each ray is solid and
+reports the first hit per collider. An inside start can have distance zero
+and no useful normal. Misses contribute no rows. A malformed ray fails the
+entire batch. Two rays share a call, then five scalar reads copy each hit.
+Use ray_bodies when closest body alone suffices.
+
+Both APIs sort by input index where applicable, then by fraction or distance,
+body creation order and collider token. Filters apply group membership in both
+directions, sensor inclusion and optional whole-body exclusion before hits
+are returned. Stale exclusions fail nonempty queries. Apply custom predicates
+or callbacks in Blood over the owned results after the query. No application
+code runs inside the solver traversal. Early exit saves application work
+only. Copied points survive removal, while removed collider handles go stale.
 
 Use `w.collider(body)` to get a shape kind, world-space axis-aligned
 bounds, membership bits and sensor flag. `w.debug_lines(mask, limit)`
@@ -373,3 +410,25 @@ rustc 1.90.0 release and Rapier 0.22.0 gave these per-frame times.
 | 50 | 0.072 | 0.095 |
 | 500 | 0.740 | 0.860 |
 | 4,096 | 7.545 | 13.977 |
+
+## Native Blood application benchmark
+
+`examples/physics/verify.sh` builds [the timed entry point](../../examples/physics/bench.blood.in)
+in the isolated consumer and summarizes 60 measured frames after 10 warmups.
+It uses the same layout and workload as packet_scene. Each frame allocates
+and extracts commands and rays from the application's body list, sends the
+commands, steps, requests closest bodies and checks all results. Setup,
+printing, rendering and teardown are outside the timer. A second timer
+measures one checked Blood `ccd_enabled` call per body, including the foreign
+call, handle lookup, option conversion, loop and assertion. This measures
+the real API path. It cannot isolate the ABI transition alone.
+
+| Bodies | Frame median / p95 (ms) | Checked CCD median / p95 (ns per call) |
+| ---: | ---: | ---: |
+| 50 | 0.072 / 0.144 | 16.0 / 19.4 |
+| 500 | 0.792 / 0.969 | 33.2 / 41.2 |
+| 4,096 | 8.145 / 9.385 | 52.1 / 78.0 |
+
+These are Linux x86-64 observations on the same CPU as the adapter run.
+Timing variation between runs precludes inferring isolated overhead by
+subtracting the two tables. Browser checks cover functionality only.

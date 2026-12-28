@@ -1,6 +1,10 @@
 namespace physics
 
 pub extern service Solver {
+    fn hull(w: u32, key: u32) -> u32 = "bsp_hull"
+    fn detail(w: u32, i: u32, field: u32) -> u64 = "bsp_detail"
+    fn cast_hull(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, dx: f32, dy: f32, dz: f32, ax: f32, ay: f32, az: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_cast_hull"
+    fn all_rays(w: u32, mask: u32, membership: u32, sensors: u32, exclude: u32, count: u32, ax: f32, ay: f32, az: f32, adx: f32, ady: f32, adz: f32, al: f32, bx: f32, by: f32, bz: f32, bdx: f32, bdy: f32, bdz: f32, bl: f32) -> u64 = "bsp_all_rays"
     fn commands4(w: u32, op: u32, a: u32, ax: f32, ay: f32, az: f32, b: u32, bx: f32, by: f32, bz: f32, c: u32, cx: f32, cy: f32, cz: f32, d: u32, dx: f32, dy: f32, dz: f32) -> u32 = "bsp_commands4"
     fn rays2(w: u32, mask: u32, membership: u32, sensors: u32, exclude: u32, ax: f32, ay: f32, az: f32, adx: f32, ady: f32, adz: f32, al: f32, bx: f32, by: f32, bz: f32, bdx: f32, bdy: f32, bdz: f32, bl: f32) -> u64 = "bsp_rays2"
     fn target(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32) -> u32 = "bsp_target"
