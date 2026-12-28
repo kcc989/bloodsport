@@ -513,3 +513,67 @@ For the same graph with split glTF inputs, open
 [the external buffer example](http://127.0.0.1:8027/?external) while
 serving the inspector. The host selects three fixed JSON and BIN pairs
 from the temporary local site. It does not fetch arbitrary document URIs.
+
+## Cross-rig masks and rest-frame transfer
+
+![Knight at rest, with all mapped rotations and with only arm rotations](inspector/correspondence.png)
+
+Supply the three local inspector assets above and the pinned
+[CC0 Knight by Kay Lousberg](playback/README.md) at `target/Knight.glb`.
+Run `examples/animation/inspector.sh --mapping` with NumPy and the inspector
+dependencies. It installs and audits the SDK, runs native and Chromium
+WASM comparisons and writes `target/correspondence.png`. For scrubbing and
+**Export resolved map**, use `--serve-mapping` and visit
+`http://127.0.0.1:8027/mapping.html`. This is a skeleton projection.
+Motion adapted from [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan),
+© 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+[humanoid.json](inspector/humanoid.json) is an application-owned schema 1
+example. Each entry is an exact source name, target name and boolean
+translation opt-in. The source and target fields pin SHA-256 digests.
+The orientation is a source-to-target model quaternion in xyzw order.
+Units specify target model units per source unit. The sample keeps
+translations at target rest and uses the identity model rotation.
+
+```sh
+python3 examples/animation/inspector/correspondence.py \
+  examples/animation/inspector/humanoid.json target/assets/CesiumMan.glb \
+  target/Knight.glb > map.json
+```
+
+The offline resolver rejects unknown versions, changed assets, duplicate
+keys, absent or ambiguous names, repeated mappings and invalid units or
+axes. It prints unmatched nodes to stderr. The resolved schema 1 map
+replaces names with sorted numeric pairs and weights with source mask
+rules. The browser checks both digests. Applications must enforce asset
+identity before passing numeric IDs to Blood. No names are guessed.
+A valid pair can still be anatomically wrong, so inspect the poses.
+
+1. Call `animation.audit_bones` with a count array per rig, sized to its
+   node count. It returns the number of invalid pairs. Inspect zero
+   counts for gaps and counts above one for conflicts. Both preparation
+   functions require increasing target IDs and unique source IDs.
+2. Call `animation.bind_bones` once with one output link per pair. It
+   converts joint and parent frames from the asset rest transforms.
+   Travel accounts for uniform ancestor scale. Mapped nodes must be TRS.
+   Static matrix ancestors must reconstruct as proper rotations with
+   positive uniform scale within 0.0001 normalized column error. Shear,
+   reflections, nonuniform scale and cycles on mapped paths fail.
+3. Compile masks on the source with `animation.compile_masks`, then call
+   `animation.remap_masks` with the row count and separate exact-sized
+   banks. Each row has one weight per node of its rig. Unmatched targets
+   receive zero local influence. Transferring compiled weights avoids
+   accidentally including new branches in the target hierarchy.
+4. Pass the actual rest locals and sampled source pose to
+   `animation.retarget`, then blend with `animation.blend_locals` and
+   compose with `animation.pose_skin`. The example checks zero heap
+   allocations after loading and decoding. Preparation includes quadratic
+   duplicate checking and belongs outside the sampling loop.
+
+The 22-node source maps 18 nodes to the 57-node target. The two upper-arm
+rules select six destination nodes. Across 61 samples the masked legs
+stayed exactly at rest and both hands traversed over 0.65 model units
+in depth. The unmapped wrists retain their local transforms and move with
+their parents. Native and Chromium WASM agreed exactly on this run
+(test tolerance 1e-5). This local-delta transfer omits motion from skipped
+ancestors and does not solve for end-effector placement or ground contact.
