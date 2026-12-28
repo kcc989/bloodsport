@@ -24,8 +24,85 @@ function buffer(bytes,fn) {
 }
 const programs=[blend,ease];
 let selected=0;
+const rigIndex=()=>Math.min(2,model());
+const parse=program=>JSON.parse(new TextDecoder().decode(program));
+const names=files.map((_,i)=>{
+  const source=clips[i];
+  const json=external?source:source.slice(20,20+new DataView(source).getUint32(12,true));
+  return parse(json).nodes.map((node,index)=>index+" · "+(node.name||"Unnamed"));
+});
+let active, weights=null;
+function syncMask() {
+  const node=Number($("node").value);
+  const row=Number($("row").value);
+  const rules=active.schema===2?active.rules.filter(r=>r.row===row):[];
+  const lookup=new Map(rules.map(r=>[r.node,r.weight]));
+  weights=active.schema===2?Array.from({length:nodes},(_,i)=>{
+    while(i>=0&&!lookup.has(i)) i=rows[i*4+3];
+    return lookup.get(i)??0;
+  }):null;
+  $("influence").value=weights?Math.round(100*weights[node]):100;
+  $("strength").value=Number($("influence").value)+"%";
+  $("inherit").disabled=!lookup.has(node);
+  $("ruleCount").textContent=weights?rules.length+" overrides · "+(lookup.has(node)?"explicit":"inherited"):"Whole pose";
+  for (let i=0;i<nodes;i++) {
+    $("node").options[i].textContent=names[rigIndex()][i]+(lookup.has(i)?" *":"");
+  }
+}
+function syncEditor(doc) {
+  active=doc;
+  const n=$("node"), row=$("row");
+  if(n.dataset.rig!==String(rigIndex())) {
+    n.dataset.rig=rigIndex();
+    n.replaceChildren(...names[rigIndex()].map((name,i)=>new Option(name,i)));
+    n.value=rigIndex()===2?"15":"4";
+  }
+  const count=1+Math.max(0,...doc.ops.map(op=>op.mask??0));
+  const old=Number(row.value);
+  row.replaceChildren(...Array.from({length:count},(_,i)=>new Option("Row "+i,i)));
+  row.value=Math.min(old,count-1);
+  syncMask();
+}
+function install(data) {
+  pause();
+  sample(data);
+  programs[2]=data;
+  $("graph").options[2]=new Option("Custom");
+  $("graph").selectedIndex=selected=2;
+}
+function setRule(remove) {
+  const doc=structuredClone(active), node=Number($("node").value), row=Number($("row").value);
+  if(doc.schema===1) {
+    doc.schema=2;
+    doc.rig=rigIndex();
+    doc.rules=[];
+    doc.ops.at(-1).mask=0;
+  }
+  doc.rules=doc.rules.filter(r=>r.node!==node||r.row!==row);
+  if(!remove) doc.rules.push({row,node,weight:Number($("influence").value)/100});
+  try {
+    install(new TextEncoder().encode(JSON.stringify(doc)).buffer);
+    $("message").textContent="Compiled local mask";
+  } catch {
+    $("message").textContent="Mask rejected · previous graph retained";
+  }
+}
+$("row").onchange=$("node").onchange=()=>{syncMask();draw();};
+$("influence").oninput=()=>{$("strength").value=$("influence").value+"%";};
+$("apply").onclick=()=>setRule(false);
+$("inherit").onclick=()=>setRule(true);
+$("saveGraph").onclick=()=>{
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([programs[selected]],{type:"application/json"}));
+  a.download=files[rigIndex()]+"-graph.json";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+
 function sample(program=programs[selected]) {
-  const ops=JSON.parse(new TextDecoder().decode(program)).ops;
+  const doc=parse(program), ops=doc.ops;
+  if(doc.schema===2 && (doc.rig!==rigIndex() || !Array.isArray(doc.rules) ||
+      !Array.isArray(ops) || !ops.some(op=>Number.isInteger(op.mask)))) throw Error("Invalid masked graph");
   if(!Array.isArray(ops)) throw Error("Missing graph operations");
   const data = clips[Math.min(2,model())], weight = Number($("weight").value)/100;
   const fox = model()>=2;
@@ -59,6 +136,7 @@ function sample(program=programs[selected]) {
   const [x0,x1] = bounds(xs), [y0,y1] = bounds(ys);
   cx=(x0+x1)/2;cy=(y0+y1)/2;
   scale=Math.min(510/(x1-x0),370/(y1-y0));
+  syncEditor(doc);
   $("result").textContent="→ Slot "+(1+ops.length);
   $("mix").value = weight.toFixed(2);
   events();
@@ -110,10 +188,11 @@ function draw() {
   for (let j=root+1;j<nodes;j++) {
     const parent = rows[4*nodes*f+4*j+3];
     if (parent<root) continue;
+    if(weights) ctx.strokeStyle=weights[j]===0?"#526678":weights[j]===1?"#56dcbc":"#ffbe68";
     ctx.beginPath();ctx.moveTo(...point(parent));ctx.lineTo(...point(j));ctx.stroke();
   }
   for (let j=root;j<nodes;j++) {
-    ctx.fillStyle=j===root?"#ffbe68":"#d5fcff";
+    ctx.fillStyle=weights && j===Number($("node").value)?"#fb7b76":j===root?"#ffbe68":"#d5fcff";
     ctx.beginPath();ctx.arc(...point(j),j===root?7:4,0,2*Math.PI);ctx.fill();
   }
   ctx.fillStyle="#8eb1bd";ctx.font="14px system-ui";
@@ -151,17 +230,26 @@ $("file").onchange=async()=>{
   try {
     if(!file.size||file.size>4096) throw Error("Graph size");
     const data=await file.arrayBuffer();
-    pause();
-    sample(data);
-    programs[2]=data;
-    $("graph").options[2]=new Option("Custom");
-    $("graph").selectedIndex=selected=2;
+    install(data);
     $("message").textContent="Loaded local graph";
   } catch {
     $("message").textContent="Invalid graph · previous graph retained";
   }
 };
-$("weight").onchange = $("model").onchange = ()=>{pause();sample();};
+$("weight").onchange=()=>{pause();sample();};
+$("model").onchange=()=>{
+  pause();
+  if(programs[2]) {
+    const doc=parse(programs[2]);
+    const mismatch=doc.schema===2&&doc.rig!==rigIndex();
+    $("graph").options[2].disabled=mismatch;
+    if(mismatch && selected===2) {
+      $("graph").selectedIndex=selected=0;
+      $("message").textContent="Custom mask belongs to another rig";
+    }
+  }
+  sample();
+};
 $("frame").oninput = ()=>{pause();draw();};
 $("add").onclick = ()=>edit();
 $("export").onclick = ()=>{
