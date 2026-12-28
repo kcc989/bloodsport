@@ -33,7 +33,7 @@ path, dependencies, capabilities and FFI flag that Blood reports. This
 uses the CLI's package discovery and excludes alternate host manifests,
 system libraries and generated browser glue.
 
-The check rejects a dependency from a public package, adapter or vendored
+The check rejects a dependency from a core package, adapter or vendored
 library to an example, optional extra or tool, including through another
 package. The [local installer](SDK.md) narrows this further to eight portable
 public roots. The consumer grants the capabilities it uses and remains
@@ -117,3 +117,9 @@ dependencies as in the [motion consumer](../examples/physics/character/package.b
 The character package is optional and stays out of the default checkout
 registry. The host archive includes the helper source. The installer
 selects it only by an explicit request or dependency.
+
+The [sensing integration](../packages/physics/sensing) also stays outside
+the development registry. The combined host and extras kit checks its
+explicit `bs_action` dependency separately. The graph check still rejects a
+core package that reaches this extra through sensing. The [selection tests](../scripts/test-sdk.py)
+verify both directions.

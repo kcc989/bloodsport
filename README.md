@@ -50,6 +50,10 @@ offscreen readback.
 from a local source archive. Its conformance check compares simulation
 draw records and GPU pixels, then lets you inspect the frames in a browser.
 
+[Crossing](scripts/conformance/crowd) measures a 1440p WebGPU workload
+with 50 animated characters driven by 50 Rapier bodies. It reports
+simulation and render pass timings, allocation counts and uploads.
+
 ## Play Relay
 
 [Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
