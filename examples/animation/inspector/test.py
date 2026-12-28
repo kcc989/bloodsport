@@ -14,6 +14,10 @@ from playwright.sync_api import sync_playwright
 native = c.CDLL("./view.so").sample_graph
 native.argtypes = [c.c_void_p,c.c_size_t,c.c_uint,c.c_float,c.c_void_p,c.c_size_t]
 native.restype = c.c_float
+external = c.CDLL("./view.so").sample_external
+external.argtypes = [c.c_void_p,c.c_size_t]+native.argtypes
+external.restype = c.c_float
+expected = {}
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium")
@@ -38,6 +42,17 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         data = Path("web",(name if i<2 else "Fox")+".glb").read_bytes()
         rows = (c.c_float*(61*stride))()
         duration = native(data,len(data),i,1.0,rows,len(rows))
+        stem = name if i<2 else "Fox"
+        doc = Path("web",stem+".gltf").read_bytes()
+        bin_data = Path("web",stem+".bin").read_bytes()
+        other = (c.c_float*len(rows))()
+        def load(meta,payload):
+            return external(meta,len(meta),payload,len(payload),i,1.0,other,len(other))
+        assert load(doc,bin_data)==duration and bytes(rows)==bytes(other)
+        assert load(doc,bin_data[:-1])==0
+        assert load(doc.replace(b".bin",b".bad"),bin_data)==0
+        assert load(doc[:len(doc)//2],bin_data)==0
+        expected[name] = rows[:]
         assert duration>0 and rows[:stride]!=rows[16*stride:17*stride]
         browser_rows = page.evaluate("async () => Array.from((await import('./view.js')).snapshot())")
         assert max(abs(x-y) for x,y in zip(rows,browser_rows,strict=True)) < 1e-5
@@ -91,6 +106,13 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     samples = [batch() for _ in range(5)]
     print("WASM capacity and browser heap", samples)
     assert samples[0][0]==samples[-1][0]
+    page.goto(f"http://127.0.0.1:{server.server_port}/?external")
+    page.wait_for_function("document.querySelector('#time').value.includes(' s')")
+    for name,values in expected.items():
+        page.select_option("#model",name)
+        sampled = page.evaluate("async () => Array.from((await import('./view.js')).snapshot())")
+        assert max(abs(x-y) for x,y in zip(values,sampled,strict=True)) < 1e-5
+    print("Verified external skin parity", list(expected))
     assert not errors,errors
     browser.close()
     server.shutdown()

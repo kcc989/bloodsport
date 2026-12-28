@@ -457,3 +457,8 @@ Motion © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 The humanoid skeleton projection adapts the [two original sources](lock/README.md#attribution).
 [Fox](../assets/README.md) adapts PixelMannen's CC0 model, tomkranis's
 rig and motion and AsoboStudio and scurest's glTF conversion (CC BY 4.0).
+
+For the same graph with split glTF inputs, open
+[the external buffer example](http://127.0.0.1:8027/?external) while
+serving the inspector. The host selects three fixed JSON and BIN pairs
+from the temporary local site. It does not fetch arbitrary document URIs.

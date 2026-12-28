@@ -13,8 +13,9 @@ cp examples/animation/inspector/app.blood.in "$stage/app/app.blood"
 cp target/assets/{CesiumMan,RiggedFigure,Fox}.glb "$stage/web/"
 cd "$stage"
 (cd web && grep -E '  (CesiumMan|RiggedFigure|Fox)\.glb$' "$root/examples/assets/rigs/samples.sha256" | sha256sum -c -)
+python3 "$root/examples/animation/inspector/split.py"
 echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","app"]}' >workspace.blood
-echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","edit_events"]},
+echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","sample_external","edit_events"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}]}' >app/package.blood
 "$blood" check
 "$blood" test

@@ -1,12 +1,14 @@
 namespace pose_view
 
-priv fn bake(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32
+priv fn bake(data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows:[f32]) -> f32
     fails { bloodshot.Error,animation.SkinError } {
     let n = if index < 2 { 22u64 } else { 26u64 }
     if index > 4 || rows.len != 61*n*4 { return 0.0 }
     let mesh = if index == 0 { 2u64 } else { 1u64 }
     let clip = if index < 2 { 0u64 } else { index.to_u64()-2 }
-    let asset = assets.load_skin(data,mesh,0,.Some(clip))?
+    let uri = if index == 0 { "CesiumMan.bin" } else if index == 1 { "RiggedFigure.bin" } else { "Fox.bin" }
+    let asset = if external { assets.load_external_skin(data,uri,bin,mesh,0,.Some(clip))? }
+        else { assets.load_skin(data,mesh,0,.Some(clip))? }
     if asset.nodes.len() != n || asset.joints.len() > 24 { return 0.0 }
     let duration = asset.duration
     let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
@@ -38,7 +40,7 @@ priv fn bake(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32
 
 @export("sample_graph")
 pub fn sample_graph(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
-    try { bake(data,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    try { bake(data,[],false,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }
 
 priv fn edit(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 fails { animation.SkinError } {
@@ -60,4 +62,9 @@ priv fn edit(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 fa
 @export("edit_events")
 pub fn edit_events(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 {
     try { edit(mut pairs,count,frame,id,erase)? } catch { _ => 0u32 }
+}
+
+@export("sample_external")
+pub fn sample_external(json:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
+    try { bake(json,bin,true,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }

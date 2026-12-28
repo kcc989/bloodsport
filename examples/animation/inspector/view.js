@@ -1,8 +1,12 @@
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const external = new URLSearchParams(location.search).has("external");
+const files = ["CesiumMan","RiggedFigure","Fox"];
+const read = file=>fetch(file).then(r=>r.arrayBuffer());
 const [wasm,...clips] = await Promise.all([
   WebAssembly.instantiateStreaming(fetch("view.wasm"),{env:{}}),
-  ...["CesiumMan","RiggedFigure","Fox"].map(name=>fetch(name+".glb").then(r=>r.arrayBuffer()))
+  ...files.map(name=>read(name+(external?".gltf":".glb"))),
+  ...(external?files.map(name=>read(name+".bin")):[])
 ]);
 const api = wasm.instance.exports;
 api.__wasm_call_ctors?.();
@@ -26,7 +30,13 @@ function sample() {
     "Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton view";
   buffer(data.byteLength,input=>buffer(61*nodes*4*4,out=>{
     new Uint8Array(api.memory.buffer,input,data.byteLength).set(new Uint8Array(data));
-    duration = api.sample_graph(input,data.byteLength,model(),weight,out,61*nodes*4);
+    if (external) {
+      const bin = clips[files.length+Math.min(2,model())];
+      duration = buffer(bin.byteLength,p=>{
+        new Uint8Array(api.memory.buffer,p,bin.byteLength).set(new Uint8Array(bin));
+        return api.sample_external(input,data.byteLength,p,bin.byteLength,model(),weight,out,61*nodes*4);
+      });
+    } else duration = api.sample_graph(input,data.byteLength,model(),weight,out,61*nodes*4);
     if (!(duration>0)) throw Error("Invalid graph");
     rows = new Float32Array(api.memory.buffer,out,61*nodes*4).slice();
   }));
