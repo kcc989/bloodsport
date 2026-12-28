@@ -322,3 +322,55 @@ of the previous resource remains available during failed refinements.
 Five bilinear samples per level matched the native full-chain reference
 within 1e-5 on SwiftShader. This measures neither network latency nor
 physical GPU throughput.
+
+### Optional BC1 for a selected level
+
+The offline [Pillow adapter](cook_bc1.py) encodes one verified RGBA8
+level with DDS DXT1 and extracts the contiguous blocks. For example, run
+this against the files produced by the texture example in its staging directory.
+
+```sh
+python3 assets/cook_bc1.py box/mips.json 0 box/level-0.rgba variant
+```
+
+An eligible plane creates a new directory with `color.bc1` and
+`color.json`. Record the printed SHA-256 of the latter alongside the
+trusted mip index digest. Schema 1 binds the source plane digest,
+dimensions and encoding to the compressed byte count and SHA-256.
+The cook verifies opacity before discarding alpha. The trusted sidecar
+attests that step because a runtime fetching only the blocks cannot
+inspect the original alpha. Width and height must be multiples of four.
+Nonopaque color, cutouts, normals and unaligned planes produce
+`RGBA only` and no directory. Keep their existing interpretation
+and shader policy. No gamma or premultiplication conversion occurs.
+
+1. Read the trusted index with `read_mips`. Pass the level, enabled
+   device feature, caller preference, sidecar bytes and its trusted pin
+   to [`choose_color`](variants.blood). Native code checks
+   `wgpuDeviceHasFeature` and the web host exposes `commands.capabilities.bc1`.
+   The feature must be requested when creating the device. Missing,
+   invalid or stale optional metadata selects the original plane.
+2. Read only the selected payload within `plan.bytes`. Require
+   `verify_color(plan,data)` before submission. It also rejects BC1
+   transparent selectors. On failure retry with preference disabled
+   and verify the raw plane independently. Keep the previous resource
+   until a verified replacement uploads successfully.
+3. Use `gfx.bc1_texture` with `srgb:plan.srgb` or a one-level
+   `gfx.sampled_texture` with SRGB8 or RGBA8. The public BC1 command
+   supports one standalone level. A smaller mip can be published as
+   another standalone texture.
+
+The `--sample` test requests default and BC-enabled devices, checks a
+policy override, corrupt blocks, retained GPU output and a 7×8 raw
+fallback. On native wgpu and Chromium WebGPU with SwiftShader, five
+[fragment samples](../../examples/assets/texture/variants.wgsl) per
+texture matched the Pillow-decoded bilinear reference within 0.002
+per channel after RGBA8 readback (test tolerance 0.012). BoxTextured
+sRGB fell from 262,144 to 32,768 bytes and the synthetic linear 8×8
+plane from 256 to 32 bytes, excluding metadata. Maximum five-tap
+loss against the original was 0.0223 and 0.0275 respectively.
+These measurements cover software rasterization only. A separate
+compute-only sampling experiment on SwiftShader returned incorrect
+BC1 pixels despite feature negotiation on both hosts. Keep preference
+disabled for unverified paths. Native Mesa llvmpipe 25.0.7 returned
+the expected compute samples within 0.002.

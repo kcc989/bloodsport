@@ -1,3 +1,4 @@
+import {variants} from "./variants.js";
 import {selectedLevels} from "./levels.js";
 import {commandDevice} from "./commands.js";
 
@@ -25,6 +26,13 @@ async function run() {
   console.log("WebGPU",adapter.info.description||adapter.info.architecture);
   const shader=await (await fetch("sampling.wgsl")).text();
   await selectedLevels(device,app,shader);
+  const fragment=await (await fetch("variants.wgsl")).text();
+  await variants(device,app,fragment);
+  const other=await navigator.gpu.requestAdapter();
+  if(other.features.has("texture-compression-bc")) {
+    const compressed=await other.requestDevice({requiredFeatures:["texture-compression-bc"]});
+    try {await variants(compressed,app,fragment);} finally {compressed.destroy();}
+  }
   const cases=await (await fetch("cases.json")).json();
   for(const {name,info,size,count,digest,native} of cases) {
     const resources=[];

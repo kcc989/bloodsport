@@ -84,3 +84,33 @@ pub fn selected_plan(json:[u8],trusted:[u8],level:u32,data:[u8],mut ops:[gfx.Com
     let s = try { assets.verify_mip(m,level.to_u64(),data)? } catch { _=>return 0 }
     sample_plan(gfx.MipChain { width:s.width,height:s.height,levels:1,format:.SRGB8 },mut ops)
 }
+
+@derive(std.Json)
+struct Pins { pub index:str, pub side:str }
+
+/// Empty payload queries the selected size. A nonempty payload must pass
+/// verification before the application may submit the returned plan.
+@export("color_plan")
+pub fn color_plan(index:[u8],side:[u8],pins:[u8],level:u32,enabled:u32,prefer:u32,
+    data:[u8],mut ops:[gfx.Command]) -> u32 {
+    if ops.len<9 || pins.len>256 { return 0 }
+    let keys = try { std.json.decode_bytes<Pins>(pins)? } catch { _=>return 0 }
+    let m = try { assets.read_mips(index,keys.index)? } catch { _=>return 0 }
+    let p = try { assets.choose_color(m,level.to_u64(),enabled==1,prefer==1,side,keys.side)? }
+        catch { _=>return 0 }
+    if data.len==0 { return p.bytes.to_u32() }
+    if !assets.verify_color(p,data) { return 0 }
+    ops[0] = gfx.color_texture(1,5,1)
+    ops[1] = gfx.sampled_texture(2,gfx.MipChain {width:p.width,height:p.height,levels:1,
+        format:if p.srgb { .SRGB8 } else { .RGBA8 } })
+    if p.bc1 { ops[1] = gfx.bc1_texture(2,gfx.BC1Texture {width:p.width,height:p.height,srgb:p.srgb}) }
+    ops[2] = gfx.sampler(3,gfx.SamplerDesc {linear:true})
+    ops[3] = gfx.pass_pipeline(4,gfx.PassPipeline {shader:0,offscreen:true})
+    ops[4] = gfx.typed_group(5,gfx.BindDesc {pipeline:4,resources:[2,3,0,0]},
+        [.Sample2D,.Sampler,.Empty,.Empty])
+    ops[5] = gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1}})
+    ops[6] = gfx.render(gfx.Render {group:5,vertices:3})
+    ops[7] = gfx.end_pass()
+    ops[8] = gfx.finish()
+    p.bytes.to_u32()
+}
