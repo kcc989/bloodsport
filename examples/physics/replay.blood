@@ -12,6 +12,10 @@ priv fn setup(w: physics.World) -> Option<Scene> needs { physics.Solver } fails 
         shape: .Box { half: physics.Vector { x: 5.0, y: 0.5, z: 5.0 } }
         position: physics.Vector { y: -0.5 }
     }).get()?
+    let capsule = physics.Capsule { radius: 0.4, half_segment: 0.6 }
+    let landing = w.move_capsule(capsule, physics.Vector { y: 3.0 }, physics.Vector { y: -4.0 }, 0.1).get()?
+    if !landing.grounded || std.f32.abs(landing.displacement.y + 1.99) > 0.005 { return .None }
+    if landing.contacts.len() == 0 || landing.contacts[0].body != floor { return .None }
     let ball = w.add(physics.Description {
         motion: .Dynamic
         shape: .Ball { radius: 0.5 }

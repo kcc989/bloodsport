@@ -1,0 +1,58 @@
+namespace physics
+
+/// A virtual capsule centered on the caller's position.
+/// Total height = 2 * (half_segment + radius). Slope angles are radians.
+pub struct Capsule {
+    pub radius: f32
+    pub half_segment: f32
+    pub up: Vector = Vector { y: 1.0 }
+    pub offset: f32 = 0.01
+    pub step_height: f32 = 0.0
+    pub step_width: f32 = 0.2
+    pub snap: f32 = 0.0
+    pub climb_angle: f32 = 0.78539816
+    pub slide_angle: f32 = 0.78539816
+    pub mask: u32 = 0xffffffff
+}
+
+pub struct Obstacle {
+    pub body: Body
+    pub normal: Vector
+}
+
+pub struct Movement {
+    pub displacement: Vector
+    pub grounded: bool
+    pub sliding_down_slope: bool
+    pub contacts: Vec<Obstacle>
+}
+
+/// Resolve displacement without creating a body, applying gravity or stepping.
+pub fn World.move_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<Movement> needs { Solver } {
+    let flags = Solver.capsule(w.id, center.x, center.y, center.z, desired.x, desired.y, desired.z,
+        seconds, shape.radius, shape.half_segment, shape.up.x, shape.up.y, shape.up.z, shape.offset,
+        shape.step_height, shape.step_width, shape.snap, shape.climb_angle, shape.slide_angle, shape.mask)
+    if flags == 0 { return .None }
+    let count = Solver.motion(w.id, 0, 3)
+    let contacts = Vec.with_capacity<Obstacle>(count.to_u64())
+    for i in 0u32..count {
+        contacts.push(Obstacle {
+            body: Body { id: Solver.motion(w.id, i, 4) }
+            normal: Vector {
+                x: std.f32.from_bits(Solver.motion(w.id, i, 5))
+                y: std.f32.from_bits(Solver.motion(w.id, i, 6))
+                z: std.f32.from_bits(Solver.motion(w.id, i, 7))
+            }
+        })
+    }
+    .Some(Movement {
+        displacement: Vector {
+            x: std.f32.from_bits(Solver.motion(w.id, 0, 0))
+            y: std.f32.from_bits(Solver.motion(w.id, 0, 1))
+            z: std.f32.from_bits(Solver.motion(w.id, 0, 2))
+        }
+        grounded: (flags & 2) != 0
+        sliding_down_slope: (flags & 4) != 0
+        contacts: move contacts
+    })
+}

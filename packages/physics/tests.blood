@@ -165,3 +165,62 @@ test "sweep ties and overlaps use creation order and respect masks" {
         assert w.close()
     }
 }
+
+test "virtual capsule grounds, ignores sensors and slides without moving the world" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let floor = w.add(Description {
+            motion: .Fixed, position: Vector { y: -0.5 }
+            shape: .Box { half: Vector { x: 5.0, y: 0.5, z: 5.0 } }
+        }).get()?
+        let wall = w.add(Description {
+            motion: .Fixed, position: Vector { x: 2.0 }
+            shape: .Box { half: Vector { x: 0.1, y: 5.0, z: 5.0 } }
+        }).get()?
+        let sensor = w.add(Description {
+            motion: .Fixed, position: Vector { y: 1.0 }, sensor: true
+            shape: .Ball { radius: 0.5 }
+        }).get()?
+        let shape = Capsule { radius: 0.4, half_segment: 0.6 }
+        let fall = w.move_capsule(shape, Vector { y: 3.0 }, Vector { y: -4.0 }, 0.1).get()?
+        assert fall.grounded && std.f32.abs(fall.displacement.y + 1.99) < 0.005
+        assert fall.contacts[0].body == floor && fall.contacts[0].normal.y > 0.99
+        let slide = w.move_capsule(shape, Vector { y: 1.01 }, Vector { x: 3.0, z: 1.0 }, 0.1).get()?
+        assert slide.contacts[0].body == wall
+        assert slide.displacement.x < 1.51 && slide.displacement.z > 0.99
+        assert w.position(sensor).get()?.y == 1.0
+        assert w.remove(floor)
+        let free = w.move_capsule(shape, Vector { y: 3.0 }, Vector { y: -4.0 }, 0.1).get()?
+        assert !free.grounded && free.contacts.len() == 0
+        assert w.close()
+    }
+}
+
+test "capsule step height is opt-in and mask excludes obstacles" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let base = w.add(Description {
+            motion: .Fixed, position: Vector { y: -0.5 }, membership: 1
+            shape: .Box { half: Vector { x: 5.0, y: 0.5, z: 5.0 } }
+        }).get()?
+        let curb = w.add(Description {
+            motion: .Fixed, position: Vector { x: 2.0, y: 0.15 }, membership: 2
+            shape: .Box { half: Vector { x: 1.0, y: 0.15, z: 5.0 } }
+        }).get()?
+        let start = Vector { y: 1.01 }
+        let travel = Vector { x: 1.5 }
+        let blocked = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75 }, start, travel, 0.1).get()?
+        assert blocked.displacement.x < 1.0 && blocked.contacts[0].body == curb
+        let climb = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75, step_height: 0.4 }, start, travel, 0.1).get()?
+        // The full capsule must clear the edge. Rapier consumes travel on the rise.
+        assert climb.displacement.x > 1.25 && climb.displacement.x <= travel.x
+        assert climb.displacement.y >= 0.29 && climb.displacement.y <= 0.41
+        let top = Vector { x: climb.displacement.x, y: start.y + climb.displacement.y }
+        let settle = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75 }, top, Vector { y: -0.2 }, 0.1).get()?
+        assert settle.grounded && std.f32.abs(top.y + settle.displacement.y - 1.31) < 0.005
+        let pass = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75, mask: 1 }, start, travel, 0.1).get()?
+        assert pass.displacement.x > 1.49 && pass.displacement.y < 0.01
+        assert w.remove(base)
+        assert w.close()
+    }
+}
