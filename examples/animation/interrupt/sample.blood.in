@@ -115,8 +115,13 @@ priv fn foot(row:[f32], tip:u64, start:bloodshot.V3) -> animation.FootTarget {
 }
 
 priv fn feet_at(human:bool, supports:[f32], world:[bloodshot.Transform3D]) -> [animation.FootTarget;2] {
-    if human { return [foot(supports[0..5],23,world[25].origin),foot(supports[5..10],27,world[29].origin)] }
-    [foot(supports[0..5],21,world[19].origin),foot(supports[5..10],25,world[23].origin)]
+    let feet = if human { [foot(supports[0..5],23,world[25].origin),foot(supports[5..10],27,world[29].origin)] }
+        else { [foot(supports[0..5],21,world[19].origin),foot(supports[5..10],25,world[23].origin)] }
+    // Dense samples carry vertical model-root travel after both support rows.
+    if supports.len==11 || supports.len==220 {
+        for j in 0..2 { feet[j].support.origin.y -= supports[10] }
+    }
+    feet
 }
 
 priv fn correction(human:bool, previous:f32, elapsed:f32) -> animation.RootDrop {
@@ -126,7 +131,7 @@ priv fn correction(human:bool, previous:f32, elapsed:f32) -> animation.RootDrop 
 
 priv fn preview(asset:bloodshot.SkinAsset, seconds:f32, tick:f32, supports:[f32],
     current:[animation.LocalPose], previous:[animation.LocalPose], positions:[bloodshot.V3],
-    drop:f32) -> animation.ContactProjection fails { animation.SkinError,bloodshot.RigError } {
+    drop:f32, intermediate:bool) -> animation.ContactProjection fails { animation.SkinError,bloodshot.RigError } {
     let n = asset.nodes.len()
     let human = n==57
     let target = [current[0];57]
@@ -138,7 +143,12 @@ priv fn preview(asset:bloodshot.SkinAsset, seconds:f32, tick:f32, supports:[f32]
     let palette = [bloodshot.Transform3D {};41]
     animation.pose_skin(asset,shown,mut world,mut palette)?
     let feet = feet_at(human,supports,world)
-    let root = correction(human,drop,fade.elapsed)
+    let dense = supports.len==11 || supports.len==220
+    let root = correction(human,drop,if dense { 1.0f32/120.0 } else { fade.elapsed })
+    if intermediate {
+        let next = animation.stance_drop(asset,feet,root,world)?
+        return animation.ContactProjection { travel:0.0,deficit:0.0,drop:next }
+    }
     let errors = [animation.FootResidual {};2]
     animation.project_contacts(asset,feet,root,positions,mut shown,mut world,mut palette,mut errors)?
 }
@@ -155,6 +165,7 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
     mut output:[f32]) -> u32 fails { animation.SkinError,bloodshot.RigError } {
     let limited = mode==5
     if supports[4]+supports[9]<=0.0 || clip==0 { return 0 }
+    let dense = supports.len==220
     let human = asset.nodes.len()==57
     let unit = if human {0.01f32} else {1.0f32}
     let windows = if clip==1 { [window(21,62.0,9.0),window(25,82.0,50.0)] }
@@ -177,6 +188,7 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
             let start = table.points[at]
             let f = foot(supports[j*5..j*5+5],foot_id,start)
             let goal = f.support.point(f.anchor)
+            if dense { goal.y -= supports[10] }
             let end = table.points[at+2]
             let knee = table.points[at+1]
             let reach = knee.sub(start).length()+end.sub(knee).length()
@@ -203,7 +215,7 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
         for i in 0..size {
             let k = list[i].index
             let first_time = (table.starts[k]*2+stride).to_f32()/240.0
-            let first = preview(asset,first_time,1.0,supports,current,previous,positions,drop)?
+            let first = preview(asset,first_time,1.0,supports,current,previous,positions,drop,false)?
             output[base] += 1.0
             if i==0 {
                 output[91] = -1.0
@@ -214,8 +226,25 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
                 output[base+4] = -1.0
             }
             if first.travel>3.0*unit || first.deficit>0.001 { continue }
-            let future = if supports.len==20 { 10u64 } else { 0u64 }
-            let later = preview(asset,table.times[k],20.0,supports[future..future+10],current,previous,positions,drop)?
+            let future = if dense { 209u64 } else if supports.len==20 { 10u64 } else { 0u64 }
+            let width = if dense { 11u64 } else { 10u64 }
+            let preceding = drop
+            if dense {
+                preceding = first.drop
+                // Advance only the root for ticks 2..19. Each tick starts from
+                // the original pre-IK history, as in live interrupted playback.
+                for frame in 1u64..19u64 {
+                    let at = frame*11
+                    let t = (table.starts[k]*2+frame.to_u32()*stride)%(period*2)
+                    let seconds = (t+stride).to_f32()/240.0
+                    let state = preview(asset,seconds,(frame+1).to_f32(),supports[at..at+11],
+                        current,previous,positions,preceding,true)?
+                    preceding = state.drop
+                }
+            }
+            let t = (table.starts[k]*2+19*stride)%(period*2)
+            let later = preview(asset,(t+stride).to_f32()/240.0,20.0,supports[future..future+width],
+                current,previous,positions,preceding,false)?
             output[base+1] += 1.0
             if i==0 || later.deficit<=0.001 {
                 output[base+3] = later.travel
@@ -223,7 +252,7 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
                 output[base+5] = later.drop
             }
             if later.deficit>0.001 { continue }
-            output[91] = 1.0
+            output[91] = if dense { 1.0f32 } else { 2.0f32 }
             output[92] = first.travel
             output[93] = first.deficit
             output[base+2] = first.drop
@@ -250,7 +279,7 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
     mut output:[f32], mut mesh:[f32]) fails { animation.SkinError,bloodshot.RigError } {
     let width = if mode==6 { if p.human { 271u64 } else { 100u64 } }
         else if p.human { 265u64 } else if mode==5 { 94u64 } else if mode>=3 { 91u64 } else if supports.len==0 { 82u64 } else { 89u64 }
-    let forecast = mode==6 && supports.len==20
+    let forecast = mode==6 && (supports.len==20 || supports.len==220)
     if tick==0 || tick-1!=p.tick || clip>2 || mode>6 || (p.human && (mode<4 || mesh.len>0)) || (mode>=3 && supports.len!=10 && !forecast) || flags>3 || output.len!=width ||
         (supports.len!=0 && supports.len!=10 && !forecast) ||
         (mesh.len!=0 && mesh.len!=5184) { fail animation.SkinError.Output }

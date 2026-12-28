@@ -225,7 +225,8 @@ for mode in [4,5,8,12,15,6,7,9,13,16]+extra:
     if mode>=12:
         tests = np.flatnonzero(replay[:,91])
         meta = replay[tests,-6:]
-        solved = replay[tests,91]>0
+        solved = replay[tests,91]==2
+        assert np.all(np.isin(replay[tests,91],[-1,2]))
         assert np.isin(tests,switch).all()
         assert np.all((meta[:,0]>=1)&(meta[:,0]<=4)&(meta[:,1]<=meta[:,0]))
         assert np.all(meta[~solved,0]==4)
@@ -259,22 +260,34 @@ for mode in [4,5,8,12,15,6,7,9,13,16]+extra:
 
 # Fixed 80-tick lead-in, then 30 ticks on a lowering platform. Test
 # the full height sweep, including impossible requests and fallback.
-def descent(source,h,clip,height,project):
+def descent(source,h,clip,height,project,cost):
     k=(lib.open_human if h else lib.open_player)(source,len(source))
     assert k
     out=np.zeros((110,271 if h else 100),'f')
-    frames=np.tile(np.array([.07,.045,0,0,1,-.07,.045,0,0,1] if h else [0,0,0,0,1]*2,'f'),2)
+    sample = [.07,.045,0,0,1,-.07,.045,0,0,1] if h else [0,0,0,0,1]*2
+    dense = project==2
+    ahead = np.arange(20) if dense else np.array([0,19])
+    frames = np.tile(np.array(sample+([0] if dense else []),'f'),(len(ahead),1))
     for i,row in enumerate(out):
-        for j in [0,1]:
-            frames[[1+j*10,6+j*10]]=(.045 if h else 0)-min(1,max(0,(i-80+19*j)/19))*height*(.01 if h else 1)
-        assert lib.step_player(k,i+1,clip if i>=80 else 0,6 if project else 4,3,frames.ctypes.data,20 if project else 10,row.ctypes.data,len(row) if project else (265 if h else 91),None,0)
+        amount = np.clip((i-80+ahead)/19,0,1)*height*(.01 if h else 1)
+        # Move root and support in opposite directions. Keep their relative
+        # displacement identical to the sparse replay.
+        frames[:,1] = frames[:,6] = sample[1]-amount*(.5 if dense else 1)
+        if dense: frames[:,10] = amount*.5
+        args = (k,i+1,clip if i>=80 else 0,6 if project else 4,3,frames.ctypes.data,
+                frames.size if project else 10,row.ctypes.data,len(row) if project else (265 if h else 91),None,0)
+        start = perf_counter_ns()
+        assert lib.step_player(*args)
+        if i==80: cost.append((perf_counter_ns()-start)/1000)
     lib.close_player(k)
     return out
 for h in range(2 if extra else 1):
     rig = (web/("Knight.glb" if h else "Fox.glb")).read_bytes()
     for clip in [1,2]:
-        for project in [0,1]:
-            trials=np.array([descent(rig,h,clip,height,project) for height in range(0,18,2)])
+        for project in [0,1,2]:
+            costs = []
+            trials=np.array([descent(rig,h,clip,height,project,costs) for height in range(0,18,2)])
+            print("switch us p50/max",np.percentile(costs,[50,100]))
             trials.tofile(web/f"descent{h}{clip}{project}.bin")
             misses = (trials[:,80:,[85,88]]>=.001).sum()
             end_misses = (trials[:,99,[85,88]]>=.001).sum()
@@ -292,6 +305,17 @@ for h in range(2 if extra else 1):
                 false_accept = (trials[:,80,91]>0)&(trials[:,99,[85,88]].max(axis=1)>.001)
                 print("descent projection peak travel/drop errors and false accepts",err.max(),root_error.max(),false_accept.sum())
                 bad = trials[:,80,91]<0
+                deficit = trials[:,99,[85,88]].max(axis=1)
+                false_reject = bad & (deficit<=.001) & (first<=(.03 if h else 3))
+                print("false rejects on replayed fallback",false_reject.sum())
+                if project==2:
+                    assert np.all(np.isin(trials[:,80,91],[-1,1]))
+                    assert err.max()<1e-5 and root_error.max()<1e-5
+                    assert not false_accept.any() and not false_reject.any()
+                    assert np.allclose(trials[:,80,-2],deficit,atol=1e-5)
+                else:
+                    assert np.all(np.isin(trials[:,80,91],[-1,2]))
+                    if not h and clip==1: assert false_accept.sum()==3
                 assert np.array_equal(trials[bad,80,90],baseline[bad,80,90])
                 assert (trials[bad,80,-6]==4).all()
                 if not h and clip==2:
@@ -361,6 +385,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=web)) as serv
     page.wait_for_timeout(175)
     page.click("#pause")
     page.screenshot(path="project.png")
+    page.reload()
+    page.wait_for_function("document.querySelector('output').textContent.length>0")
+    page.uncheck("#dense")
+    page.click("text=Run")
+    page.wait_for_function("document.querySelector('aside').textContent.includes('Uncertain')")
     if extra:
         page.goto(f"http://127.0.0.1:{server.server_port}/?human")
         page.wait_for_function("document.querySelector('output').textContent.length>0")

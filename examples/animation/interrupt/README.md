@@ -284,7 +284,7 @@ across repeated warm opens. These CPU timings exclude loading and drawing.
 ![Fox Run with the ordinary and projected start times on a descending support](project.png)
 
 Choose **Preview contacts** or open `/?project` after running the example.
-Select a drop, then switch to Run or Walk. The cyan line shows platform
+Select a drop, keep **All 20 samples** checked, then switch to Run or Walk. The cyan line shows platform
 height. The solver constrains the foot joint origins. The mesh may extend
 below the line. Reload for a fresh descent. Use `/?human&project` with
 the optional Knight build. The Fox screenshot uses the same credits above.
@@ -301,7 +301,7 @@ the optional Knight build. The Fox screenshot uses the same credits above.
    full-weight deficit above 0.001 model units. Otherwise repeat at tick 20
    from the same outgoing history, optionally using caller-supplied support
    frames and contact weights at that tick. Accept the first candidate
-   whose tick-20 deficit is at most 0.001. This takes at most eight solves.
+   whose tick-20 deficit is at most 0.001. This takes at most eight full solves. With a complete path, each later solve also advances up to 18 intermediate root states.
 4. If none qualifies, display **Fallback** and use the ordinary top-ranked
    phase. A bounded search cannot establish that every phase is impossible.
    Empty shortlists restart at zero. The SDK leaves both policies to callers.
@@ -331,7 +331,7 @@ cost below. The ten Chromium replays include non-switch ticks.
 
 ### Announced platform motion
 
-A second test gives both feet a known linear descent over 19 intervals,
+The original endpoint-only test gives both feet a known linear descent over 19 intervals,
 starting on the switch after 80 idle ticks. Nine drops from 0 to 16
 normalized units in increments of two give 540 foot samples per clip
 and policy over the next 30 ticks. The table counts geometric misses
@@ -344,7 +344,7 @@ of at least 0.001 model units, including fallbacks.
 | Knight Walking_A | 0 | 0 | 0 |
 | Knight Running_A | 98 | 98 | 1 |
 
-Only Fox Run improved. On three Fox Walk descents the predicted tick-20
+Only Fox Run improved. With endpoint-only prediction, on three Fox Walk descents the predicted tick-20
 pose passed but actual reach failed. The preview applies the root speed
 limit once over the horizon. Playback integrates a different request each
 tick. The largest Walk root-drop discrepancy was 1.3135 units and peak
@@ -356,3 +356,52 @@ The installed runner compares all native and Chromium output rows, including
 the descent sweeps, and checks for allocations inside every Blood step.
 No measured differences, Blood heap allocations during playback or linear
 memory growth inside replay loops were observed in the measured run.
+
+### Integrating intermediate support and root samples
+
+The example now defaults to a full path. Its mode 6 input accepts 20
+consecutive rows of 11 floats. Each row contains two support frames
+(x, y, z, yaw, weight) and a vertical model-root translation. World and
+model axes coincide in this fixture. The application subtracts root Y
+from the two frame origins before evaluating in model space. The sweep
+splits the relative descent equally between downward platform motion and
+upward root motion. For arbitrary orientations transform support frames
+into model space before calling the animation API.
+
+Tick 1 and tick 20 use full IK. For ticks 2 through 19 sample the same
+destination and fade, compose pre-IK transforms, then call
+`animation.stance_drop` with that tick's targets and duration. Feed its
+result into `RootDrop.previous` for the next tick. This is sufficient here
+because the display-only joint correction never feeds back into animation
+history. The shortlist caps the search at four candidates, 80 sampled poses
+and eight full IK solves. No intermediate root calculation runs after a
+first-step rejection.
+
+When only the current frame or two endpoints are available, positive
+estimates display **Uncertain** (diagnostic 2). The demo still permits
+that provisional phase. A full-path pass displays **Accepted** (1).
+A failed search displays **Fallback** (−1), selecting the ordinary phase.
+Zero means search was skipped. The caller can instead refuse an uncertain
+or fallback entry.
+
+In the same 36 descent trials, full-path tick-20 travel, root drop and
+deficit matched playback within 0.00001 units. All three false positives
+on Fox Walk became fallbacks, raising its fallback count from four to
+seven. The remaining three clip counts were unchanged. No replayed
+fallback phase passed the tested first-step and endpoint criteria. This
+checks only the ordinary fallback. It excludes other candidates and omitted
+phases. The total missed foot samples across the interval remained unchanged
+from the endpoint-only preview. Intermediate reach and pole validity are
+not tested. Forecast accuracy also depends on receiving the actual future
+supports, rate and uninterrupted clip.
+
+| Nine switches per clip | Native median µs, endpoints → full path | Chromium median µs, endpoints → full path |
+|---|---:|---:|
+| Fox Walk | 59 → 517 | 65 → 660 |
+| Fox Run | 61 → 292 | 100 → 315 |
+| Knight Walk | 107 → 336 | 95 → 395 |
+| Knight Run | 90 → 308 | 85 → 365 |
+
+These single-switch timings include the host call and exclude preparation
+and drawing. Maximum observed full-path call times were 1.05 ms native and
+1.36 ms Chromium. The work budget caps the number of evaluations. Wall time varies.
