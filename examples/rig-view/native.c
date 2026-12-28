@@ -56,6 +56,18 @@ int main(int argc, char **argv) {
   CHECK(!lit_find(&slot, 1, c.device, 2));
   LitPass *pass = lit_find(&slot, 1, c.device, 1);
   CHECK(pass);
+  if (morph) {
+    CHECK(!timer && !stages && pass->targets==2);
+    CHECK(pass->initial_bytes==sizeof pixels+4*(ni+6)+nv*(48+24));
+    CHECK(prepare(&constants,30,1,W,H,0,true,0));
+    LitDraw draw;
+    CHECK(!lit_upload_morph(pass,c.queue,&draw,&constants,112,vertices,64,joints,48*nj,weights,1));
+    pass->frame_limit=112+64+48*nj+7;
+    CHECK(!lit_upload_morph(pass,c.queue,&draw,&constants,112,vertices,64,joints,48*nj,weights,2));
+    pass->frame_limit=limits.frame;
+    float bad[2]={NAN,0};
+    CHECK(!lit_upload_morph(pass,c.queue,&draw,&constants,112,vertices,64,joints,48*nj,bad,2));
+  }
   if (studio) {
     LitDraw invalid;
     gfx_Lighting bad = lights;
@@ -119,6 +131,24 @@ int main(int argc, char **argv) {
       } else {
         CHECK(lit_readback_allowed(limits, W, H));
         const unsigned char *pixels = capture_read(c, enc);
+        if (morph && n==1 && !stream && !coverage) {
+          static gfx_LitVertex actual[Rows];
+          static float reference[Rows*3];
+          CHECK(pass->frame_bytes==112+64+48*nj+8);
+          CHECK(capture_buffer(c,pass->vertices,0,actual,16*nv,16*nv));
+          CHECK(rig_reference(bytes,file_size,tick,reference,Rows*3)==nv);
+          float peak=0;
+          for (unsigned i=0;i<nv;i++) for (unsigned j=0;j<3;j++) {
+            float delta=fabsf(actual[i].position[j]-reference[i*3+j]);
+            CHECK(delta<0.00001f);
+            if (delta>peak) peak=delta;
+          }
+          char file[128];
+          snprintf(file,sizeof file,"%s/reference-%u.bin",prefix,tick);
+          FILE *f=fopen(file,"wb");
+          CHECK(f && fwrite(reference,12,nv,f)==nv && !fclose(f));
+          printf("morph tick %u max error %g initial %zu frame %zu\n",tick,peak,pass->initial_bytes,pass->frame_bytes);
+        }
         if (coverage) {
           uint64_t fragments = 0;
           unsigned covered = 0, peak = 0;

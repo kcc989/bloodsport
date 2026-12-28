@@ -122,3 +122,44 @@ test "lighting ABI, signed normal packing and joint index preservation" {
     assert normal_lane(63, -1.0) == 63
     assert normal_lane(4, 1.0) == 0xffff0004u32
 }
+
+/// Byte counts for the position-only morph + skin compute path. Bind,
+/// offsets, coefficients, palettes and output occupy five storage bindings.
+/// Output excludes any receiver vertices appended by the application.
+@derive(Copy)
+pub struct MorphLayout {
+    pub bind_bytes:u64
+    pub offset_bytes:u64
+    pub weight_bytes:u64
+    pub palette_bytes:u64
+    pub vertex_bytes:u64
+    pub workgroups:u32
+}
+
+pub fn morph_layout(vertices:u32, targets:u32, joints:u32, capacity:u32,
+    max_binding_bytes:u64) -> Option<MorphLayout> {
+    if vertices==0 || targets==0 || targets>256 || joints==0 || joints>64 || capacity==0 { return .None }
+    let v=vertices.to_u64()
+    let t=targets.to_u64()
+    let n=capacity.to_u64()
+    if v*t>4194304 || v*n>65535*64 { return .None }
+    let p=MorphLayout {
+        bind_bytes:v*48, offset_bytes:v*t*12, weight_bytes:n*t*4
+        palette_bytes:n*joints.to_u64()*48, vertex_bytes:v*n*16
+        workgroups:((v*n+63)/64).to_u32()
+    }
+    for bytes in [p.bind_bytes,p.offset_bytes,p.weight_bytes,p.palette_bytes,p.vertex_bytes] {
+        if bytes>max_binding_bytes || bytes>134217728 { return .None }
+    }
+    .Some(p)
+}
+
+test "morph budgets reject an undersized binding, huge dispatch and oversize track" {
+    if morph_layout(3716,2,41,50,2972800) is .Some(m) {
+        assert m.offset_bytes==89184 && m.weight_bytes==400 && m.palette_bytes==98400
+        assert m.bind_bytes==178368 && m.workgroups==2904
+    } else { assert false }
+    assert morph_layout(3716,2,41,50,2972799) is .None
+    assert morph_layout(1,257,1,1,134217728) is .None
+    assert morph_layout(0xffffffff,1,1,0xffffffff,134217728) is .None
+}

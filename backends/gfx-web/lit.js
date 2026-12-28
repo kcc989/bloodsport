@@ -1,7 +1,7 @@
 // Immutable index stream shared by all instances. Optional receiver indices
 // follow the caster indices and address vertices after the final instance.
 // Cache immutable mesh streams and their material per device. Caller-supplied
-// revisions must change with geometry or atlas contents. Reject a full cache
+// revisions must change with geometry, morph offsets or atlas contents. Reject a full cache
 // instead of destroying live resources. Eviction requires all leases closed.
 export function litCache(device, capacity) {
   if (!Number.isSafeInteger(capacity) || capacity < 1) throw RangeError("Invalid capacity");
@@ -35,7 +35,7 @@ export function litCache(device, capacity) {
 }
 
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
-    {bind = null, joints = 0, shadowSize = 1024, cache = null, revision = "default",
+    {bind = null, joints = 0, morph = null, shadowSize = 1024, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
      smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
      blend = "over", overlay = false,
@@ -46,7 +46,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       !["none","front","back"].includes(cull) || !["over","add"].includes(blend) ||
       typeof smooth !== "boolean" || typeof overlay !== "boolean" || (smooth && !joints))
     throw RangeError("Invalid material");
-  const max = device.limits.maxStorageBufferBindingSize;
+  const max = Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,128<<20);
   if (![stride, capacity, casterCount, receivers].every(Number.isSafeInteger) ||
       stride < 1 || capacity < 1 || receivers < 0 || !(indices instanceof Uint32Array) ||
       casterCount < 3 || casterCount % 3 || casterCount > indices.length ||
@@ -58,7 +58,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       !Number.isInteger(joints) || joints < 0 || joints > 64 ||
       (joints && (!(bind instanceof Uint8Array) || bind.length !== stride*48 ||
         bind.length > max || capacity*joints*48 > max ||
-        Math.ceil(stride*capacity/64) > device.limits.maxComputeWorkgroupsPerDimension)))
+        Math.ceil(stride*capacity/64) > Math.min(65535,device.limits.maxComputeWorkgroupsPerDimension))))
     throw RangeError("Invalid palette or shadow size");
   if (joints) {
     const data = new DataView(bind.buffer, bind.byteOffset, bind.length);
@@ -80,7 +80,13 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       || !(rgba instanceof Uint8Array) || rgba.length !== width*height*4
       || ![initialLimit,frameLimit].every(x => Number.isSafeInteger(x) && x >= 0)
       || (cache && cache.device !== device)) throw RangeError("Invalid atlas, device or transfer limits");
-  const cost = indices.byteLength + (joints ? bind.length : 0) + rgba.length;
+  const targets = morph === null ? 0 : morph.length/(3*stride);
+  if (morph !== null && (!joints || smooth || !(morph instanceof Float32Array) ||
+      !Number.isInteger(targets) || targets<1 || targets>256 || stride*targets>4194304 ||
+      morph.byteLength>max || capacity*targets*4>max || device.limits.maxStorageBuffersPerShaderStage<5 ||
+      device.limits.maxBindingsPerBindGroup<10 || !morph.every(Number.isFinite)))
+    throw RangeError("Invalid morph storage");
+  const cost = (morph?.byteLength ?? 0) + indices.byteLength + (joints ? bind.length : 0) + rgba.length;
   const tail = indices.length - casterCount;
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext("webgpu");
@@ -102,13 +108,13 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       depthCompare: overlay ? "always" : "less-equal"},
   }) : null;
   const compute = joints ? await device.createComputePipelineAsync({
-    layout: "auto", compute: {module, entryPoint: "skin"},
+    layout: "auto", compute: {module, entryPoint: targets ? "morph_skin" : "skin"},
   }) : null;
   const buffer = (size, usage) => device.createBuffer({size, usage: usage | GPUBufferUsage.COPY_DST});
   const texture = (w, h, usage = 0) => device.createTexture({size: [w, h], format: "depth32float",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | usage});
   const pool = cache ?? litCache(device, 1);
-  const shape = [stride, joints, indices.length, casterCount, receivers, width, height, pixelFormat, smooth].join("/");
+  const shape = [stride, joints, targets, indices.length, casterCount, receivers, width, height, pixelFormat, smooth].join("/");
   const lease = pool.acquire(revision, shape, () => {
     if (cost > initialLimit) throw RangeError("Initial transfer budget exceeded");
     const index = buffer(indices.byteLength, GPUBufferUsage.INDEX);
@@ -118,7 +124,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     const colorMap = device.createTexture({size: [width,height], format: pixelFormat,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
     device.queue.writeTexture({texture: colorMap}, rgba, {bytesPerRow: width*4}, [width,height]);
-    return {index, rows, colorMap};
+    const offsets = targets ? buffer(morph.byteLength,GPUBufferUsage.STORAGE) : null;
+    if (offsets) device.queue.writeBuffer(offsets,0,morph);
+    return {index, rows, colorMap, offsets};
   });
   const {index, rows, colorMap} = lease;
   const view = buffer(3232, GPUBufferUsage.UNIFORM);
@@ -126,13 +134,16 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     entries: [{binding:0, resource:{buffer:view}}]}) : null;
   const sampler = device.createSampler({minFilter:filter, magFilter:filter,
     addressModeU:address, addressModeV:address});
-  const positions = buffer(16 * (stride * capacity * (smooth ? 2 : 1) + receivers), GPUBufferUsage.STORAGE);
+  const positions = buffer(16 * (stride * capacity * (smooth ? 2 : 1) + receivers), GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const coefficients = targets ? buffer(capacity*targets*4,GPUBufferUsage.STORAGE) : null;
   let palette, group;
   if (compute) {
     palette = buffer(capacity*joints*48, GPUBufferUsage.STORAGE);
     group = device.createBindGroup({layout: compute.getBindGroupLayout(0), entries: [
       {binding: 0, resource: {buffer: view}}, {binding: 3, resource: {buffer: rows}},
       {binding: 4, resource: {buffer: palette}}, {binding: 5, resource: {buffer: positions}},
+      ...(targets ? [{binding:8,resource:{buffer:lease.offsets}},
+                     {binding:9,resource:{buffer:coefficients}}] : []),
     ]});
   }
   const shadow = texture(shadowSize, shadowSize, GPUTextureUsage.TEXTURE_BINDING);
@@ -142,10 +153,10 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const surface = device.createBindGroup({layout: color.getBindGroupLayout(0),
     entries: [...entries, {binding: 2, resource: lightView}, {binding: 6, resource: colorMap.createView()},
       {binding:7, resource:sampler}]});
-  let depth, closed = false;
+  let depth, closed = false, reading = false, active = 0;
   return {
     initialBytes: lease.hit ? 0 : cost,
-    submit(w, h, constants, vertices, transforms = null) {
+    submit(w, h, constants, vertices, transforms = null, weights = null) {
       if (closed) throw Error("Target closed");
       if (w === 0 || h === 0) return false;
       if (![w, h].every(d => Number.isInteger(d) && d > 0 && d <= device.limits.maxTextureDimension2D) ||
@@ -160,7 +171,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
           vertices.length !== 16 * ((compute ? 0 : stride * n) + receivers)) throw RangeError("Bad instance buffer");
-      if (constants.length + vertices.length + (compute ? transforms.length : 0) > frameLimit)
+      if (targets ? (!(weights instanceof Float32Array) || weights.length!==n*targets ||
+          !weights.every(Number.isFinite)) : weights!==null) throw RangeError("Invalid morph weights");
+      if ((weights?.byteLength ?? 0) + constants.length + vertices.length + (compute ? transforms.length : 0) > frameLimit)
         throw RangeError("Frame transfer budget exceeded");
       if (w !== depth?.width || h !== depth?.height) {
         depth?.destroy();
@@ -171,6 +184,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       }
       device.queue.writeBuffer(view, 0, constants);
       if (vertices.length) device.queue.writeBuffer(positions, compute ? n*stride*16 : 0, vertices);
+      if (targets && n) device.queue.writeBuffer(coefficients,0,weights);
       if (compute && n) device.queue.writeBuffer(palette, 0, transforms);
       const encoder = device.createCommandEncoder();
       if (compute && n) {
@@ -201,7 +215,26 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.end();
       }
       device.queue.submit([encoder.finish()]);
+      active = n*stride;
       return true;
+    },
+    // Snapshot the last submitted instance prefix. Queue the copy before
+    // yielding so the next submission can safely reuse the position buffer.
+    async readVertices(limit) {
+      const size = active*16;
+      if (closed || reading || !size) throw Error("No available vertices");
+      if (!Number.isSafeInteger(limit) || size>limit) throw RangeError("Readback budget");
+      const stage=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      reading=true;
+      try {
+        const encoder=device.createCommandEncoder();
+        encoder.copyBufferToBuffer(positions,0,stage,0,size);
+        device.queue.submit([encoder.finish()]);
+        await stage.mapAsync(GPUMapMode.READ);
+        const result=new Uint8Array(stage.getMappedRange()).slice();
+        stage.unmap();
+        return result;
+      } finally { reading=false; stage.destroy(); }
     },
     close() {
       if (closed) return;
@@ -210,7 +243,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       depth?.destroy();
       lease.release();
       if (!cache) pool.evict(revision);
-      for (const resource of [palette, shadow, positions, view]) resource?.destroy();
+      for (const resource of [coefficients, palette, shadow, positions, view]) resource?.destroy();
     },
   };
 }

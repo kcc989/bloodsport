@@ -100,13 +100,36 @@ for name, parts in streams.items():
     attributes[name] = store(desc, values.tobytes())
 idx = store(dict(componentType=5123, count=len(indices), type="SCALAR"),
             np.asarray(indices, dtype="<u2").tobytes())
+morph = "--morph" in sys.argv
+if morph:
+    # Two original mesh-local shape channels for the existing CC0 clip.
+    # No transformed positions, palette or CPU answers are baked into the GLB.
+    xyz = np.concatenate(streams["POSITION"])
+    high = np.clip((xyz[:,1]-1.0)/0.48, 0, 1)
+    wide, tall = np.zeros_like(xyz), np.zeros_like(xyz)
+    wide[:,0] = xyz[:,0]*high*0.52
+    wide[:,2] = xyz[:,2]*high*0.36
+    tall[:,1] = np.maximum(xyz[:,1]-0.5,0)*0.27
+    targets = []
+    for delta in (wide,tall):
+        v = store(dict(componentType=5126,count=base,type="VEC3",
+                       min=delta.min(axis=0).tolist(),max=delta.max(axis=0).tolist()),delta.tobytes())
+        targets.append({"POSITION":v})
+    times = np.asarray([0,.2,.4,.6,.8],dtype="<f4")
+    weights = np.asarray([[0,0],[1,-.35],[.4,.4],[-.45,1],[0,0]],dtype="<f4")
+    t = store(dict(componentType=5126,count=5,type="SCALAR",min=[0],max=[float(times[-1])]),times.tobytes())
+    w = store(dict(componentType=5126,count=10,type="SCALAR"),weights.tobytes())
+    animation["channels"].append(dict(sampler=len(animation["samplers"]),target=dict(node=50,path="weights")))
+    animation["samplers"].append(dict(input=t,output=w,interpolation="LINEAR"))
 blob.extend(bytes(-len(blob) % 4))
 doc = dict(asset={"version": "2.0"}, nodes=nodes, skins=src["skins"], animations=[animation],
            meshes=[{"primitives": [dict(attributes=attributes, indices=idx)]}],
            scenes=[{"nodes": [56]}], scene=0, accessors=accessors, bufferViews=views,
            buffers=[{"byteLength": len(blob)}])
+if morph:
+    doc["meshes"][0]["primitives"][0]["targets"] = targets
 header = json.dumps(doc, separators=(",", ":")).encode()
 header += b" " * (-len(header) % 4)
-(out / ("knight-low.glb" if lod else "knight.glb")).write_bytes(
+(out / ("morph.glb" if morph else "knight-low.glb" if lod else "knight.glb")).write_bytes(
     struct.pack("<4sIII4s", b"glTF", 2, 28+len(header)+len(blob), len(header), b"JSON") +
     header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)

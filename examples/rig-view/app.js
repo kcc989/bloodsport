@@ -29,17 +29,20 @@ async function start() {
   app.__wasm_call_ctors?.();
   const params = new URLSearchParams(location.search);
   const shell = params.get("mesh") === "shell", gpu = params.get("skin") !== "cpu";
+  const morph = params.get("mesh") === "morph";
+  if (morph && !gpu) throw Error("Morph needs compute skinning");
   const cooked = params.get("mesh") === "cooked";
   const studio = cooked || params.get("mesh") === "studio";
   if (studio && !gpu) throw Error("Studio needs compute skinning");
-  const knight = studio || ["knight","knight-low"].includes(params.get("mesh"));
+  const knight = morph || studio || ["knight","knight-low"].includes(params.get("mesh"));
   const shadowSize = Number(params.get("shadow") ?? 1024);
   const frames = shell ? 240 : 120, limit = shell || knight ? 10280 : 2048;
   if (shell) document.querySelector("header").lastChild.textContent = "Flex study";
-  if (knight) document.querySelector("header").lastChild.textContent = "KayKit / Run";
+  if (knight) document.querySelector("header").lastChild.textContent = morph ? "KayKit / Shape" : "KayKit / Run";
   const name = studio ? "knight" : knight ? params.get("mesh") : shell ? "shell" : "robot";
   const bind = alloc(limit*48), poses = alloc(frames*64*48);
   const indices = alloc(65536*4), counts = alloc(16), view = alloc(112);
+  const offsets = morph ? alloc(limit*24) : 0, curves = morph ? alloc(960) : 0, weights = morph ? alloc(400) : 0;
   const destination = [bind, limit, poses, frames*64, indices, 65536, counts, 4];
   async function bytes(path, limit) {
     const response = await fetch(path);
@@ -63,7 +66,7 @@ async function start() {
     atlas = {width:1024,height:1024,rgba:files[3].subarray(offset)};
   } else {
     const args = [...stage(await bytes("./"+name+".glb",1<<20)), knight ? 50 : shell ? 0 : 11,...destination];
-    if (!(knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
+    if (!(morph ? app.rig_morph(...args,offsets,limit*6,curves,240) : knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
       throw Error("Rig load failed");
     if (knight) atlas = {width:1024,height:1024,rgba:await bytes("./knight.rgba",4<<20)};
   }
@@ -88,6 +91,7 @@ async function start() {
   const shader = await (await fetch("./lit.wgsl")).text();
   const open = initialLimit => litTarget(canvas, device, shader,
     new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
+      morph: morph ? new Float32Array(app.memory.buffer,offsets,nv*6) : null,
       smooth: studio, filter: linear ? "linear" : "nearest",
       cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
       address: params.has("bgra") ? "repeat" : "clamp-to-edge",
@@ -127,18 +131,31 @@ async function start() {
     if (e.code === "Home") pan = 0;
     if (e.code === "KeyS" && !e.repeat) { shadows = !shadows; status(); }
   }, options);
+  if (morph) window.addEventListener("keydown", async e => {
+    if (e.code !== "KeyV" || e.repeat || playing) return;
+    try {
+      const snapshot = await target.readVertices(nv*50*16);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([snapshot]));
+      a.download = "vertices.bin";
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    } catch (error) { label.textContent=error.message; }
+  },options);
   status();
   function pump(ms) {
     try {
       if (playing) tick = Math.floor(ms * 0.06) % frames;
       const w = canvas.clientWidth, h = canvas.clientHeight, n = (gpu ? 0 : nv * count) + 4;
-      if (app.rig_batch(bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan)) {
+      const args = [bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan];
+      if (morph ? app.rig_morph_batch(...args,curves,240,weights,100) : app.rig_batch(...args)) {
         const bytes = studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
         const mem = app.memory.buffer;
         const visible = new Uint32Array(mem, view + 100, 1)[0];
         target.submit(w, h, new Uint8Array(mem, studio ? lighting : view, bytes),
           new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
-          gpu ? new Uint8Array(mem, joints, visible*nj*48) : null);
+          gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
+          morph ? new Float32Array(mem,weights,visible*2) : null);
       } else if (w && h) throw Error("Skinning failed");
       request = requestAnimationFrame(pump);
     } catch (error) { close(error); }

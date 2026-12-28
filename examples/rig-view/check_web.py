@@ -17,6 +17,8 @@ shadow = 512 if "--low" in sys.argv else 1024
 mesh = "preview" if "--preview" in sys.argv else "shell" if shell else "robot"
 if "--knight" in sys.argv:
     mesh = "knight-low" if "--lod" in sys.argv else "knight"
+if "--morph" in sys.argv:
+    mesh = "morph"
 if "--studio" in sys.argv:
     mesh = "studio"
 if "--cooked" in sys.argv:
@@ -74,6 +76,15 @@ with sync_playwright() as playwright:
         page.mouse.move(x, 300)
         page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
+        if mesh=="morph" and "--compare" in sys.argv and name!="flat":
+            import numpy as np
+            with page.expect_download() as event:
+                page.keyboard.press("v")
+            xyz=np.fromfile(event.value.path(),"<f4").reshape(-1,4)[:,:3]
+            expected=np.fromfile(out/f"reference-{x//8}.bin","<f4").reshape(-1,3)
+            peak=np.abs(xyz-expected).max()
+            assert xyz.shape==(3716,3) and peak<1e-5,peak
+            print("WebGPU vs Blood CPU",name,peak)
     page.keyboard.press("s")
     if mesh in ("studio","cooked"):
         for key in "dpt":

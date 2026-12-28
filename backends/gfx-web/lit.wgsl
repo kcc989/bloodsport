@@ -111,9 +111,32 @@ struct Joint { x: vec4f, y: vec4f, z: vec4f }
 fn skin(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
     if (i >= view.draw.x * view.draw.y) { return; }
+    deform(i,vec3f(0));
+}
+
+// Target-major tightly packed XYZ offsets, instance-major signed weights.
+// Only this entry point requires the two additional storage bindings.
+@group(0) @binding(8) var<storage,read> offsets: array<f32>;
+@group(0) @binding(9) var<storage,read> coefficients: array<f32>;
+@compute @workgroup_size(64)
+fn morph_skin(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    let stride = view.draw.x;
+    if (i >= stride * view.draw.y) { return; }
+    let targets = arrayLength(&offsets)/(3u*stride);
+    var delta = vec3f(0);
+    for (var t=0u; t<targets; t++) {
+        let w = coefficients[(i/stride)*targets+t];
+        let j = 3u*(t*stride+i%stride);
+        delta += w*vec3f(offsets[j],offsets[j+1u],offsets[j+2u]);
+    }
+    deform(i,delta);
+}
+
+fn deform(i:u32,delta:vec3f) {
     let row = rows[i % view.draw.x];
     let base = (i / view.draw.x) * view.draw.w;
-    let p = vec4f(row.position, 1);
+    let p = vec4f(row.position + delta, 1);
     var result = vec3f(0);
     let bindNormal = vec3f(vec3u(row.joints[0],row.joints[1],row.joints[2]) >> vec3u(16u))/32767.5-1.0;
     var normal = vec3f(0);
