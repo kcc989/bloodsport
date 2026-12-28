@@ -151,13 +151,66 @@ Stop released the stream at tick 304.
 
 With event-driven refill, the 80 ms Chromium trial averaged 79.22 ms
 queued after submission and peaked at 3,840 frames, with zero misses and
-maximum absolute PCM error 1.40e-9. A 60 ms initial target averaged
+maximum absolute PCM error 1.40e-9. A repeat after adding the crowd
+benchmark averaged 85.19 ms and missed 128 frames before returning to
+the initial 80 ms target. A 60 ms initial target averaged
 63.89 ms but missed 1,280 frames. In the interactive test a deliberate
 250 ms producer stall at tick 50 caused 8,640 missed frames. Starting at
 40 ms, the target rose to 160 ms and fell to 120 ms by Stop. The 60 ms
 native disk run matched all 960,000 frames. These are individual runs
 under variable host load. Repeat with the commands above to assess local
 scheduling. None of these times measure acoustic latency.
+
+## Congested approach benchmark
+
+After the build run `python3 examples/lockgate/crowd.py`. It calls the
+same Blood export on Linux and in Chromium and reports all 12 counters
+plus total and average time. It uses the same recipe as the live demo.
+The benchmark measures the approach to the bridge only. Reaching X 12
+retires a body before the off-mesh link. The live demo above covers
+physical traversal and acknowledgement.
+
+The caller sets the number of dynamic Rapier balls (2–200), the substep
+count (1–32) and the steering blend (0–1). This benchmark uses a horizontal
+zero-gravity slice with physical boundary rails. Bodies start as a dense
+grid west of the wall. They split around it, converge toward the same
+Detour link and press against the closed gate for up to 145 steps.
+Every 40 ms the app reads one physical snapshot, updates one retained
+route per active body, and commands planar velocity. It uses a stable
+nearest-12 selection within 1.2 m. The all-pairs scan is quadratic.
+The 50-body comparison disables steering with blend zero while retaining
+physical collision response and route following. None of these rules are
+installed by the SDK.
+
+Gate, wall and pair counts sample touching pairs at step boundaries.
+Clipped counts body steps with over twelve candidate neighbors. Stalled
+counts post-initial body steps below 0.1 m/s. Separation is the smallest
+sampled center distance among active bodies. Values below the 0.30 m
+diameter indicate overlap. These samples do not bound substep penetration.
+The test checks arrivals, gate closure, congestion, separation and broad
+agreement in arrival times and counts. It allows individual trajectories
+and contact order to diverge across floating-point targets.
+
+One Linux x86-64 and Chromium 156 run gave the following results. Pairs
+of values show Linux / Chromium. All bodies reached the intake exit.
+
+| Bodies | Substeps | Blend | Last step | Minimum center distance (m) | Mean ms per step |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 8 | 0.45 | 165 / 165 | 0.294 / 0.294 | 0.35 / 2.00 |
+| 50 | 8 | 0 | 173 / 173 | 0.272 / 0.272 | 0.97 / 1.87 |
+| 50 | 8 | 0.45 | 174 / 175 | 0.283 / 0.288 | 1.50 / 3.09 |
+| 200 | 2 | 0.45 | 245 / 247 | 0.243 / 0.235 | 3.00 / 6.45 |
+| 200 | 8 | 0.45 | 263 / 262 | 0.281 / 0.276 | 4.08 / 6.88 |
+
+The eight-substep 200-body case recorded 54,150 / 53,565 pair contact
+samples and 35,167 / 35,218 route updates. The 12-neighbor cap applied
+on 34,036 / 33,973 updates. Increasing substeps reduced the deepest
+sampled overlap but also delayed the final arrival. In the 50-body cases
+steering improved minimum spacing while increasing time spent nearly
+stationary. Timing covers a synchronous export call including route
+creation and cleanup. Native builds its mesh inside the call. Browser
+mesh adoption and module loading happen before timing. These averages
+exclude audio and drawing and cannot predict the worst frame time.
 
 ## Dependencies
 
