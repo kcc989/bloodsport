@@ -1,0 +1,71 @@
+namespace scan_demo
+
+// Two frames hold two narrow sensor planes each. The host decides which
+// identities to retain. The physics query itself sees all four.
+priv struct Policy { planes: Vec<physics.Collider>, mode: u32 }
+
+priv fn key(policy:Policy, h:physics.SweepHit) -> Option<u32> {
+    for i in 0u64..policy.planes.len() {
+        if policy.planes[i]==h.collider {
+            if policy.mode==2 && h.normal.x<0.0 { return .None }
+            return .Some(if policy.mode==1 { (i/2).to_u32()+1 } else { i.to_u32()+1 })
+        }
+    }
+    .None
+}
+
+priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> u32
+    needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+    let planes = Vec.with_capacity<physics.Collider>(4)
+    let shape = physics.Shape.Box { half:physics.Vector { x:0.01,y:1.0,z:1.0 } }
+    for x in [1.0f32,4.0f32] {
+        let body = w.add(physics.Description { motion:.Fixed,shape:shape.clone(),position:physics.Vector { x },sensor:true,membership:1 }).get()?
+        planes.push(w.collider_at(body,0).get()?)
+        planes.push(w.add_collider(body,physics.Attachment { shape:shape.clone(),offset:physics.Vector { x:1.0 },sensor:true,membership:1 }).get()?)
+    }
+    let policy = Policy { mode,planes:move planes }
+    let gate = sensing.open<u32>(w,span,4).get()?
+    let mut_x = 0.25f32
+    for tick in 0u64..12u64 {
+        let dx = if tick<6 { 1.0f32 } else { -1.0f32 }
+        let hits = sensing.scan(mut gate,tick,physics.QueryShape.Ball { radius:0.1 },physics.Vector { x:mut_x },
+            physics.Vector { x:dx },physics.Filter { mask:1 },policy,key)?
+        let j = tick*5
+        out[j]=mut_x
+        out[j+1]=mut_x+dx
+        out[j+2]=if bs_action.active(span,tick) { 1.0f32 } else { 0.0f32 }
+        out[j+3]=0.0
+        out[j+4]=0.0
+        if hits.len()>0 {
+            assert hits.len()==1
+            out[j+3]=hits[0].key.to_f32()
+            out[j+4]=hits[0].hit.point.x
+        }
+        mut_x+=dx
+    }
+    assert w.frame()==0
+    sensing.count(gate).to_u32()
+}
+
+// Negative return indicates failure. Zero is a successful, empty observation window.
+@export("scan_trace")
+pub fn scan_trace(mode:u32,start:u32,duration:u32,mut out:[f32]) -> i32 {
+    if out.len()!=60 || mode>2 || start>12 || duration>12 { return -1 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let span = bs_action.Window { start:start.to_u64(),duration:duration.to_u64() }
+            let count = try { run(w,mode,span,mut out)?.to_i32() } catch { _ => -1i32 }
+            if !w.close() { return -1 }
+            count
+        } catch { _ => -1i32 }
+    }
+}
+
+pub fn main() {
+    let out = [0.0f32;60]
+    assert scan_trace(0,0,12,mut out)==4 && out[3]==1.0 && out[58]==0.0
+    assert scan_trace(1,0,12,mut out)==2 && out[3]==1.0 && out[18]==2.0
+    assert scan_trace(2,0,12,mut out)==4 && out[3]==0.0 && out[58]==1.0
+    assert scan_trace(2,0,6,mut out)==0
+}

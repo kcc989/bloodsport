@@ -1,0 +1,56 @@
+namespace sensing
+
+priv fn all(allow:bool,h:physics.SweepHit) -> Option<physics.Collider> {
+    if allow { .Some(h.collider) } else { .None }
+}
+priv fn owner(skip:physics.Body,h:physics.SweepHit) -> Option<physics.Body> {
+    if h.body==skip { .None } else { .Some(h.body) }
+}
+
+test "reject overflow atomically, honor endpoints, suppress repeats and allow a new gate" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let a = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 },sensor:true }).get()?
+        let b = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:2.0 },shape:.Ball { radius:0.1 },sensor:true }).get()?
+        let span = bs_action.Window { start:8,duration:2 }
+        let gate = open<physics.Collider>(w,span,1).get()?
+        let shape = physics.QueryShape.Box { half:physics.Vector { x:0.1,y:0.2,z:0.2 } }
+        let start = physics.Vector { x:-2.0 }
+        let d = physics.Vector { x:6.0 }
+        assert scan(mut gate,7,shape,start,d,physics.Filter {},true,all)?.len()==0
+        assert scan(mut gate,8,shape,start,d,physics.Filter { sensors:false },true,all)?.len()==0
+        assert scan(mut gate,8,shape,start,d,physics.Filter {},false,all)?.len()==0
+        let overflow = try { let _ = scan(mut gate,8,shape,start,d,physics.Filter {},true,all)?; false } catch { ScanError.Capacity=>true,_=>false }
+        assert overflow && count(gate)==0
+        let one = scan(mut gate,8,shape,start,d,physics.Filter { exclude:.Some(b) },true,all)?
+        assert one.len()==1 && one[0].hit.body==a && one[0].tick==8
+        assert scan(mut gate,9,shape,start,d,physics.Filter { exclude:.Some(b) },true,all)?.len()==0
+        assert scan(mut gate,10,shape,start,d,physics.Filter {},true,all)?.len()==0
+        let next = open<physics.Collider>(w,span,2).get()?
+        let both = scan(mut next,9,shape,start,d,physics.Filter {},true,all)?
+        assert both.len()==2 && both[0].hit.body==a && both[1].hit.body==b
+        assert w.frame()==0 && w.close()
+        let stale = try { let _ = scan(mut next,9,shape,start,d,physics.Filter {},true,all)?; false } catch { ScanError.Query=>true,_=>false }
+        assert stale && count(next)==2
+    }
+}
+
+test "classify multipart colliders by body and distinguish a new generation" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let desc = physics.Description { motion:.Fixed,shape:.Ball { radius:0.2 } }
+        let ignored = w.add(desc.clone()).get()?
+        let a = w.add(desc.clone()).get()?
+        let _ = w.add_collider(a,physics.Attachment { shape:.Ball { radius:0.2 },offset:physics.Vector { x:1.0 } }).get()?
+        let gate = open<physics.Body>(w,bs_action.Window { start:std.u64.MAX,duration:2 },2).get()?
+        let shape = physics.QueryShape.Ball { radius:0.1 }
+        let p = physics.Vector { x:2.0 }
+        let d = physics.Vector { x:-4.0 }
+        let first = scan(mut gate,std.u64.MAX,shape,p,d,physics.Filter {},ignored,owner)?
+        assert first.len()==1 && first[0].key==a && first[0].hit.distance<0.8
+        assert w.remove(a)
+        let replacement = w.add(desc).get()?
+        let second = scan(mut gate,std.u64.MAX,shape,p,d,physics.Filter {},ignored,owner)?
+        assert second.len()==1 && second[0].key==replacement && count(gate)==2 && w.close()
+    }
+}
