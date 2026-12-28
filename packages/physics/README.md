@@ -384,6 +384,7 @@ scalar arguments and copy results without exposing pointers.
 
 ## Saving and replaying a simulation
 
+For mechanisms, terrain and solver settings see [BPSC 2 scene graphs](GRAPH.md).
 For portable primitive authoring data see [the BPSC format](SCENE.md).
 It is independent of the backend-specific checkpoints described below.
 

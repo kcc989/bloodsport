@@ -823,3 +823,121 @@ test "neutral scene length, ordering and finite numeric values are mandatory" {
     bytes[11] = 255
     assert (match Scene.decode(bytes) { .None => true, .Some(_) => false })
 }
+
+priv fn terrain_graph() -> SceneGraph {
+    SceneGraph {
+        gravity: Vector { y: -9.81 }
+        bodies: [
+            GraphBody { key: 1, description: Description { motion: .Fixed, shape: .Mesh {
+                vertices: [Vector {}, Vector { z: 1.0 }, Vector { x: 2.0 }], triangles: [Triangle { a: 0, b: 1, c: 2 }]
+            } } },
+            GraphBody { key: 2, description: Description { motion: .Fixed, position: Vector { x: 5.0 }, shape: .Heightfield {
+                rows: 2, columns: 3, heights: [0.0,0.2,0.0,0.0,0.2,0.0], scale: Vector { x: 2.0, y: 1.0, z: 2.0 }
+            } } },
+            GraphBody { key: 3, solver: Groups { membership: 4, mask: 8 }, description: Description {
+                motion: .Dynamic, position: Vector { y: 2.0 }, shape: .Ball { radius: 0.2 }, ccd: true, membership: 16
+                material: Material { friction: 0.2, restitution: 0.3, mass: .Kilograms { value: 3.0 } }
+            } },
+            GraphBody { key: 4, description: Description { motion: .Dynamic, position: Vector { y: 3.0 }, shape: .CapsuleY { radius: 0.2, half_segment: 0.25 } } },
+            GraphBody { key: 5, description: Description { motion: .Fixed, position: Vector { y: 4.0 }, shape: .Convex {
+                points: [Vector {}, Vector { x: 0.5 }, Vector { y: 0.5 }, Vector { z: 0.5 }]
+            } } }
+        ]
+        joints: [
+            GraphJoint { key: 11, first: 3, second: 4, link: .Fixed { left: Vector { y: 1.0 }, right: Vector {} } },
+            GraphJoint { key: 12, first: 4, second: 5, link: .Spherical { left: Vector { y: 1.0 }, right: Vector {} } }
+        ]
+    }
+}
+
+test "graph terrain, filters and constraints round trip and simulate" {
+    provide { Solver } {
+        let graph = terrain_graph()
+        let bytes = graph.encode().get()?
+        let parsed = SceneGraph.decode(bytes).get()?
+        let copy = parsed.encode().get()?
+        assert bytes.len() == copy.len()
+        for i in 0u64..bytes.len() { assert bytes[i] == copy[i] }
+        let w = parsed.instantiate().get()?
+        let b = w.body_at(2).get()?
+        let c = w.collider_at(b,0).get()?
+        assert w.mass(b).get()? == 3.0 && w.ccd_enabled(b).get()?
+        assert w.groups(c,.Solver).get()? == Groups { membership: 4, mask: 8 }
+        assert w.groups(c,.Collision).get()?.membership == 16
+        assert w.collider(w.body_at(0).get()?).get()?.kind == .Mesh
+        assert w.collider(w.body_at(1).get()?).get()?.kind == .Heightfield
+        assert w.step(0.1,12) && std.f32.abs(w.position(b).get()?.y-2.0) < 0.01
+        assert w.detach(w.joint_at(1).get()?) && w.close()
+    }
+}
+
+priv fn graph_rejects(bytes: [u8]) -> bool {
+    match SceneGraph.decode(bytes) { .None => true, .Some(_) => false }
+}
+
+test "graph decoding bounds lengths, rejects malformed terrain and invalid link references" {
+    let data = terrain_graph().encode().get()?
+    assert word_at(data,116) == 4 && word_at(data,244) == 5
+    let original = data.clone()
+    for i in 0u64..data.len() {
+        let prefix = Vec.with_capacity<u8>(i)
+        for j in 0u64..i { prefix.push(data[j]) }
+        assert graph_rejects(prefix)
+    }
+    let offsets: Vec<u64> = [4,8,24,28,48,52,56,116,120,124,164,248,252,data.len()-36,data.len()-32]
+    for j in 0u64..offsets.len() {
+        let i = offsets[j]
+        for k in 0u64..4u64 { data[i+k] = 255 }
+        assert graph_rejects(data)
+        for k in 0u64..4u64 { data[i+k] = original[i+k] }
+    }
+    data[164] = 1
+    assert graph_rejects(data)
+    data[164] = 0
+    data[data.len()-36] = 5
+    assert graph_rejects(data)
+    data[data.len()-36] = 4
+    data[52] = 1
+    assert graph_rejects(data)
+    data[52] = 0
+    assert !graph_rejects(data)
+    data.push(0)
+    assert graph_rejects(data)
+}
+
+test "graphs reject invalid settings and axis data before world creation" {
+    let graph = SceneGraph {
+        gravity: Vector {}
+        bodies: [
+            GraphBody { key: 1, description: Description { motion: .Fixed, shape: .Box { half: Vector { x: 1.0, y: 1.0, z: 1.0 } } } },
+            GraphBody { key: 2, description: Description { motion: .Dynamic, shape: .Compound { parts: [
+                .Ball { center: Vector {}, radius: 0.2 },
+                .Capsule { center: Vector { x: 1.0 }, radius: 0.1, half_segment: 0.5, rotation: Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+            ] } } }
+        ]
+        joints: [GraphJoint { key: 1, first: 1, second: 2, link: .Axis {
+            joint: AxisJoint { kind: .Hinge, axis: Vector { z: 1.0 }, contacts: true }
+            limits: .None, motor: .Off
+        } }]
+    }
+    let data = graph.encode().get()?
+    let graph2 = SceneGraph.decode(data).get()?
+    let bytes = graph2.encode().get()?
+    assert bytes.len() == data.len()
+    for i in 0u64..bytes.len() { assert data[i] == bytes[i] }
+    let end = data.len()
+    data[end-4] = 99
+    assert graph_rejects(data)
+    data[end-4] = 0
+    data[end-8] = 2
+    assert graph_rejects(data)
+    data[end-8] = 0
+    data[end-12] = 2
+    assert graph_rejects(data)
+    data[end-12] = 1
+    assert !graph_rejects(data)
+    for i in 0u64..4u64 { data[end-16+i] = 0 }
+    assert graph_rejects(data)
+    graph.settings.iterations = 0
+    assert !valid_graph(graph)
+}

@@ -10,6 +10,25 @@ async () => {
         return instance.exports;
     }
     const app = await load('drop.wasm', await load('solver.wasm'));
+    const graph = await bytes('mechanism.bpsc');
+    const checks = await bytes('mechanism.checks');
+    const src = app.blood_alloc(4096,16);
+    const graphBytes = () => new Uint8Array(app.memory.buffer,src,graph.length);
+    if (!src || app.rig_bytes(.65,src,4096)!==graph.length ||
+        graphBytes().some((v,i) => v!==graph[i])) throw Error('different graph encoding');
+    if (checks.length!==8*graph.length) throw Error('missing graph checks');
+    for (let n=0;n<graph.length;n++)
+        if (app.rig_valid(src,n)) throw Error('accepted graph prefix '+n);
+    for (let i=0;i<checks.length;i++) {
+        graphBytes()[i>>3] ^= 1<<(i%8);
+        if (app.rig_valid(src,graph.length)!==checks[i]) throw Error('graph mutation '+i);
+        graphBytes()[i>>3] ^= 1<<(i%8);
+    }
+    const terrain = await bytes("terrain.bpsc");
+    new Uint8Array(app.memory.buffer,src,terrain.length).set(terrain);
+    if (!app.rig_valid(src,terrain.length) || !app.terrain_test(src,terrain.length))
+        throw Error("terrain did not round trip and simulate");
+    app.blood_free(src,4096);
     const data = await bytes('table.bpsc');
     const expected = await bytes('verdicts.bin');
     const addr = app.blood_alloc(data.length, 16);

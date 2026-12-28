@@ -1,0 +1,170 @@
+namespace physics
+
+priv fn put_q(mut out: Vec<u8>, q: Rotation) {
+    put_word(mut out,q.x.to_bits())
+    put_word(mut out,q.y.to_bits())
+    put_word(mut out,q.z.to_bits())
+    put_word(mut out,q.w.to_bits())
+}
+
+priv fn put_shape(mut out: Vec<u8>, shape: Shape) {
+    match shape {
+        .Ball { radius } => {
+            put_word(mut out,0)
+            put_word(mut out,radius.to_bits())
+        }
+        .Box { half } => {
+            put_word(mut out,1)
+            put_vec(mut out,half)
+        }
+        .CapsuleY { radius, half_segment } => {
+            put_word(mut out,2)
+            put_word(mut out,radius.to_bits())
+            put_word(mut out,half_segment.to_bits())
+        }
+        .Convex { points } => {
+            put_word(mut out,3)
+            put_word(mut out,points.len().to_u32())
+            for i in 0u64..points.len() { put_vec(mut out,points[i]) }
+        }
+        .Mesh { vertices, triangles } => {
+            put_word(mut out,4)
+            put_word(mut out,vertices.len().to_u32())
+            put_word(mut out,triangles.len().to_u32())
+            for i in 0u64..vertices.len() { put_vec(mut out,vertices[i]) }
+            for i in 0u64..triangles.len() {
+                put_word(mut out,triangles[i].a)
+                put_word(mut out,triangles[i].b)
+                put_word(mut out,triangles[i].c)
+            }
+        }
+        .Heightfield { rows, columns, heights, scale } => {
+            put_word(mut out,5)
+            put_word(mut out,rows)
+            put_word(mut out,columns)
+            put_vec(mut out,scale)
+            for i in 0u64..heights.len() { put_word(mut out,heights[i].to_bits()) }
+        }
+        .Compound { parts } => {
+            put_word(mut out,6)
+            put_word(mut out,parts.len().to_u32())
+            for i in 0u64..parts.len() {
+                match parts[i] {
+                    .Ball { center, radius } => {
+                        put_word(mut out,0)
+                        put_vec(mut out,center)
+                        put_word(mut out,radius.to_bits())
+                    }
+                    .Box { center, half } => {
+                        put_word(mut out,1)
+                        put_vec(mut out,center)
+                        put_vec(mut out,half)
+                    }
+                    .OrientedBox { center, half, rotation } => {
+                        put_word(mut out,2)
+                        put_vec(mut out,center)
+                        put_vec(mut out,half)
+                        put_q(mut out,rotation)
+                    }
+                    .Capsule { center, radius, half_segment, rotation } => {
+                        put_word(mut out,3)
+                        put_vec(mut out,center)
+                        put_word(mut out,radius.to_bits())
+                        put_word(mut out,half_segment.to_bits())
+                        put_q(mut out,rotation)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn put_link(mut out: Vec<u8>, link: Link) {
+    match link {
+        .Fixed { left, right } => {
+            put_word(mut out,0)
+            put_vec(mut out,left)
+            put_vec(mut out,right)
+        }
+        .Spherical { left, right } => {
+            put_word(mut out,1)
+            put_vec(mut out,left)
+            put_vec(mut out,right)
+        }
+        .Axis { joint, limits, motor } => {
+            put_word(mut out, match joint.kind { .Hinge => 2u32, .Slider => 3u32 })
+            put_vec(mut out,joint.left_anchor)
+            put_vec(mut out,joint.right_anchor)
+            put_vec(mut out,joint.axis)
+            put_word(mut out,if joint.contacts { 1u32 } else { 0u32 })
+            match limits {
+                .None => put_word(mut out,0)
+                .Some(r) => {
+                    put_word(mut out,1)
+                    put_word(mut out,r.minimum.to_bits())
+                    put_word(mut out,r.maximum.to_bits())
+                }
+            }
+            match motor {
+                .Off => put_word(mut out,0)
+                .Velocity { speed, gain, maximum } => {
+                    put_word(mut out,1)
+                    put_word(mut out,speed.to_bits())
+                    put_word(mut out,gain.to_bits())
+                    put_word(mut out,maximum.to_bits())
+                }
+                .Position { target, stiffness, damping, maximum } => {
+                    put_word(mut out,2)
+                    put_word(mut out,target.to_bits())
+                    put_word(mut out,stiffness.to_bits())
+                    put_word(mut out,damping.to_bits())
+                    put_word(mut out,maximum.to_bits())
+                }
+            }
+        }
+    }
+}
+
+pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
+    if !valid_graph(s) { return .None }
+    let out = Vec.with_capacity<u8>(48 + 76*s.bodies.len() + 40*s.joints.len())
+    put_word(mut out,0x43535042)
+    put_word(mut out,2)
+    put_word(mut out,s.bodies.len().to_u32())
+    put_vec(mut out,s.gravity)
+    put_word(mut out,s.joints.len().to_u32())
+    put_word(mut out,s.settings.iterations)
+    put_word(mut out,s.settings.pgs_iterations)
+    put_word(mut out,s.settings.stabilization_iterations)
+    put_word(mut out,s.settings.extra_friction_iterations)
+    put_word(mut out,s.settings.max_ccd_substeps)
+    for i in 0u64..s.bodies.len() {
+        let b = s.bodies[i]
+        let d = b.description
+        put_word(mut out,b.key)
+        put_word(mut out,match d.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32, .PositionKinematic => 3u32 })
+        let sensor = if d.sensor { 1u32 } else { 0u32 }
+        let ccd = if d.ccd { 2u32 } else { 0u32 }
+        let kg = match d.material.mass { .Kilograms { .. } => 4u32, .Density { .. } => 0u32 }
+        put_word(mut out,sensor | ccd | kg)
+        put_word(mut out,d.membership)
+        put_word(mut out,d.mask)
+        put_word(mut out,b.solver.membership)
+        put_word(mut out,b.solver.mask)
+        put_word(mut out,d.material.friction.to_bits())
+        put_word(mut out,d.material.restitution.to_bits())
+        let amount = match d.material.mass { .Kilograms { value } => value, .Density { value } => value }
+        put_word(mut out,amount.to_bits())
+        put_vec(mut out,d.position)
+        put_q(mut out,b.rotation)
+        put_shape(mut out,d.shape)
+    }
+    for i in 0u64..s.joints.len() {
+        let j = s.joints[i]
+        put_word(mut out,j.key)
+        put_word(mut out,j.first)
+        put_word(mut out,j.second)
+        put_link(mut out,j.link)
+    }
+    .Some(move out)
+}

@@ -1,0 +1,113 @@
+# BPSC 2 scene graphs
+
+Use `SceneGraph` for authored mechanisms and terrain. Keep
+[Scene](SCENE.md) for compact version 1 primitive scenes. Both encoders
+and decoders are pure Blood. Each decoder accepts its own version only.
+Choose by the little-endian word at byte 4 after checking length and magic.
+Version 2 does not embed a backend checkpoint or require a particular solver
+build. Compatible engines may still simulate the same scene differently.
+
+## Build, inspect and simulate
+
+1. Assign strictly increasing nonzero keys separately to GraphBody and
+   GraphJoint records. Supply each body's Description, initial quaternion
+   and solver groups. Reference body keys from each joint. Graphs may cycle.
+2. Call `graph.encode()` and store the returned bytes in the application.
+   Call `physics.SceneGraph.decode(data)` to inspect the same typed arrays
+   before allocating a world. Invalid inputs return None.
+3. Call `graph.instantiate()` with the Solver capability. This creates a
+   configured world with one primary collider per body, zero velocities
+   and the requested joints. Failure closes any partial world. Convex
+   hull construction can still fail on coplanar or degenerate input.
+4. Map keys to live handles with `body_at(i)` and `joint_at(i)` immediately.
+   Indices follow the two arrays independently. Removing objects can change
+   ordinals. Keep the original graph for editing and future recreation.
+
+[rig.blood](../../examples/physics/rig.blood) shows a compound fixed frame,
+a hinged arm and a sliding carriage. Run `examples/physics/verify.sh --web`
+and serve the output as described in the package README. The browser loads
+the native writer's mechanism.bpsc, inspects the limit, runs the configured
+motors and reverses them at frames 45 and 135. Change the hinge limit,
+scrub the results and use **Save mechanism** or **Open mechanism**.
+The viewer accepts its own three-body preset layout with a symmetric limit
+of 0.2–0.7 rad. This preserves the wireframe layout and calibration checks.
+The SDK accepts the full graph format below.
+
+## Canonical representation
+
+Integers are little-endian u32 and floats are little-endian IEEE binary32.
+A vector is XYZ and a quaternion is XYZW. Distances use meters, angles use
+radians and time uses seconds. Store fields in the listed order without
+padding or trailing bytes. Each shape and joint tag selects exactly one
+payload. Writers reject unsorted and duplicate keys. Vertex, triangle and
+part order and finite float bit patterns, including signed zero, are part
+of the authored data. No sorting, quaternion sign changes or geometry
+simplification occur in the codec. Equivalent physical arrangements can
+have different authored data.
+
+All floats must be finite and have magnitude at most 1,000,000. Quaternion
+squared length must be within 0.0001 of one. Dimensions are in [0.001,10000].
+Limit files to 5 MiB, with at most 1,048,576 words total for shapes including
+tags. Apply your own workload limits before instantiation. A structurally
+valid scene can still be expensive or physically unstable. There is no
+checksum or authentication.
+
+| Header offset | Value |
+| ---: | --- |
+| 0 | ASCII BPSC |
+| 4 | Version 2 |
+| 8 | Body count, 0–4096 |
+| 12 | Gravity vector |
+| 24 | Joint count, 0–4096 |
+| 28 | Solver iterations, 1–64 |
+| 32 | PGS iterations, 1–32 |
+| 36 | Stabilization iterations, 0–32 |
+| 40 | Extra friction iterations, 0–32 |
+| 44 | Maximum CCD substeps, 1–32 |
+
+Bodies follow the 48-byte header. Each has a 68-byte prefix and one shape.
+
+| Body offset | Value |
+| ---: | --- |
+| 0 | Body key |
+| 4 | Motion, 0 fixed, 1 dynamic, 2 velocity kinematic, 3 position kinematic |
+| 8 | Flags, bit 0 sensor, bit 1 CCD, bit 2 explicit kilograms. Other bits zero |
+| 12, 16 | Collision membership and mask |
+| 20, 24 | Solver membership and mask |
+| 28, 32 | Friction [0,100] and restitution [0,1], both floats |
+| 36 | Mass in kg or density in kg/m³, float in [0.000001,1000000] |
+| 40, 52 | World position vector and rotation quaternion |
+
+| Shape tag | Payload following tag |
+| ---: | --- |
+| 0 | Ball radius |
+| 1 | Box half extents vector |
+| 2 | Capsule radius and Y half segment |
+| 3 | Convex point count (4–4096), then local vectors |
+| 4 | Fixed mesh vertex count (3–65536), triangle count (1–65536), vertices then zero-based index triples. Squared cross product must be at least 1e-16 |
+| 5 | Fixed heightfield row count, column count (both at least 2), scale vector, then row-major float samples (at most 262144). Rows span Z, columns span X |
+| 6 | Compound part count (1–1024), then local parts |
+
+Each part starts with its own tag and a local center vector. Tag 0 adds a
+ball radius, 1 adds box half extents, 2 adds box half extents and rotation,
+and 3 adds capsule radius, half segment and rotation. Parts share material
+and filters. Separate child colliders are outside version 2.
+
+After all bodies write each joint key, first and second body keys, joint tag
+and two local anchor vectors. Endpoints must exist and differ, and at least
+one must be dynamic. Fixed (0) and spherical (1) records end here. Hinge
+(2) and slider (3) records continue with the following fields.
+
+1. Local axis vector of length greater than 1e-8 and contacts flag (0 or 1).
+2. Limit flag. Zero omits limits. One adds minimum and maximum floats in
+   ascending order, allowing equality.
+3. Motor tag. Zero disables the drive. One adds speed, gain and maximum.
+   Two adds target, stiffness, damping and maximum. Gain, stiffness and
+   maximum must be positive. Damping must be nonnegative. Hinge limits
+   and position targets must lie in [−π,π].
+
+The native [verification script](../../examples/physics/graph_test.py)
+includes an independent Python writer for a mesh and a heightfield with
+two falling bodies. The browser and native readers re-encode those bytes
+and verify the resulting contacts. The separate mechanism test compares
+all single-bit mutation verdicts between the two targets.
