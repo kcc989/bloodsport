@@ -8,13 +8,25 @@ export async function trial(guarded,batch=null){
   // completed steps, without re-entering the suspended WASM instance.
   let observe,submit,interrupted=false,checks=0,last=0,longest=0;
   let probe=false;
+  const options=batch?.options;
+  const witnessed=[];
+  let clockCalls=0;
   const callbacks=batch?{
+    lockgate_elapsed:()=>{
+      ++clockCalls;
+      return Math.min(0xffffffff,Math.ceil((performance.now()-last)*1000));
+    },
     lockgate_checkpoint:new WebAssembly.Suspending(async(tick,ptr,n)=>{
       longest=Math.max(longest,performance.now()-last);
       if(globalThis.scheduler?.yield)await scheduler.yield();
       else await new Promise(resolve=>setTimeout(resolve,0));
-      if(n!==3 || tick!==++checks*batch.stride ||
-         !result().every(value=>value===-1))return 0;
+      ++checks;
+      if(n!==3 || !result().every(value=>value===-1))return 0;
+      if(options){
+        const steps=tick-(witnessed.at(-1)??0);
+        if(steps<options[0] || steps>options[1] || !traceView().every(t=>t===0xffffffff))return 0;
+        witnessed.push(tick);
+      }else if(tick!==checks*batch.stride)return 0;
       if(!probe)batch.onCheckpoint?.(tick);
       if(probe?checks===2:batch.signal?.aborted){
         interrupted=true;
@@ -29,7 +41,7 @@ export async function trial(guarded,batch=null){
     lockgate_topup:n=>{
       if(!probe && !submit(n))return 0;
       last=performance.now();
-      return 1;
+      return 1+(probe?3840:stream.stats().pending);
     }
   }:{};
   const engine=await create(callbacks);
@@ -38,7 +50,15 @@ export async function trial(guarded,batch=null){
   const state=()=>new Uint32Array(api.memory.buffer,budget,2);
   state().set([3840,0]);
   const result=()=>new Float32Array(api.memory.buffer,stats,18);
-  const run=batch?WebAssembly.promising(api.lockgate_batch):null;
+  const config=options?alloc(options.length):0, output=options?alloc(1000):0;
+  const traceView=()=>new Uint32Array(api.memory.buffer,output,1000);
+  if(options){
+    new Uint32Array(api.memory.buffer,config,options.length).set(options);
+    traceView().fill(0xffffffff);
+  }
+  const run=()=>options
+    ?WebAssembly.promising(api.lockgate_timed)(key,batch.count,budget,2,config,options.length,output,1000,stats,18)
+    :WebAssembly.promising(api.lockgate_batch)(key,batch.count,batch.stride,budget,2,stats,18);
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
   let stream,sink,timeout;
   try {
@@ -65,11 +85,13 @@ export async function trial(guarded,batch=null){
       if(batch.stride){
         // Exercise cancellation after at least one successful suspension.
         probe=true;
-        check(!await run(key,batch.count,batch.stride,budget,2,stats,18));
+        check(!await run());
         check(interrupted && checks===2 && result().every(x=>x===-1) &&
           state()[0]===3840 && state()[1]===0);
         probe=interrupted=false;
-        longest=checks=0;
+        if(options)check(traceView().every(t=>t===0xffffffff));
+        witnessed.length=0;
+        longest=checks=clockCalls=0;
       }
     }
     observe=()=>{
@@ -102,9 +124,10 @@ export async function trial(guarded,batch=null){
       if(busy && batch){
         const start=performance.now();
         last=start;
-        const ok=await run(key,batch.count,batch.stride,budget,2,stats,18);
+        const ok=await run();
         if(interrupted){
           check(!ok && result().every(x=>x===-1) && await stream.reset());
+          if(options)check(traceView().every(t=>t===0xffffffff));
           const stopped=stream.stats();
           check(!stopped.pending && stopped.consumed+stopped.discarded===(i+1)*960);
           return {cancelled:true,checks,...stopped};
@@ -131,6 +154,13 @@ export async function trial(guarded,batch=null){
       s.underruns===observed.silence && h.firstGapAt===observed.first && h.lastGapAt===observed.last &&
       !s.pending && h.gaps===h.resumed && peak<=7680);
     const detail=batch?{checks,longest,summary:[...result()],totalMs:performance.now()-started}:{};
+    if(options){
+      const ticks=traceView();
+      check(ticks[0]===result()[2] && witnessed.length===checks &&
+        witnessed.every((v,j)=>v===ticks[j+1]) && ticks.subarray(checks+1).every(t=>t===0));
+      check(options.length>5?clockCalls===0:clockCalls>0);
+      detail.schedule=[...ticks.subarray(0,checks+1)];
+    }
     return {...detail,jobs,runs:batch?1:runs,meanMs:sum/7200,peak,...s,...h};
   }finally{
     clearTimeout(timeout);

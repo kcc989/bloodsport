@@ -267,6 +267,97 @@ throughput fell on both hosts at that size. One sliced SDL trial still
 had a 256-frame gap. Whole-step checkpoints cannot prevent every stall.
 The measurements concern queue delivery and virtual sinks only.
 
+### Time budget and schedule replay
+
+Run these from the repository root after building. The first command
+compares fixed, measured and replayed checkpoints on both hosts. The
+second reads the last successful pair of recorded schedules from disk.
+
+```sh
+python3 examples/lockgate/load.py --slices 16 --budget-us 22000 --bodies 200 --repeat 3
+python3 examples/lockgate/load.py --replay target/lockgate/checkpoints.json
+```
+
+The fixed case services audio every 16 simulation ticks. The guided
+case uses [CheckpointPolicy](../../packages/audio/README.md#measuring-when-to-yield)
+after each complete step from the minimum onward. It estimates the next
+step from the current batch average. Refill when another step would reach
+the smaller of the time budget and the usable queued audio duration.
+The caller sets all bounds.
+
+| Option | Units | Range | Value in this run |
+| --- | --- | --- | --- |
+| `--minimum` | completed steps | 1 through maximum | 2 |
+| `--slices` | maximum steps | 1–32 | 16 |
+| `--budget-us` | microseconds | 1–1,000,000 | 22,000 |
+| `--reserve` | frames held back | 0–2,880 | 1,920 |
+| `--spike` | extra queries per burst tick | 0–2,048 | 1,024 |
+
+The 1,920-frame reserve at 48 kHz leaves 40 ms of margin at the
+start of a full 80 ms queue. It does not change queue capacity or
+raise the target. If two steps already exceed the budget, audio waits
+for both to complete. Browser timing starts after the prior worklet
+synchronization and refill. The queue can drain while a report travels
+back to the producer.
+
+To vary actual load, ticks 48–51 in every 96-tick period run additional
+Detour routes around the wall at 17 positions along the Z axis. Set
+`--spike 0` to remove that work. The bursts leave the physics inputs,
+route targets and retained corridors unchanged. Every trial compares
+the same 18 solver values and verifies the same PCM and transient IDs.
+
+Each host records its own terminal tick and increasing checkpoint ticks.
+Replay uses only those ticks to decide when to yield. The browser check
+requires zero calls to the scheduling clock during replay. The sink
+still consumes audio asynchronously. Expect identical solver outputs
+and checkpoint order on a matching build, with potentially different
+queue depth, gaps and timings. Replay neither restores a world nor
+records the audio clock.
+
+The `lockgate_timed` export accepts five unsigned words (minimum,
+maximum, reserve, budget, spike). Append the terminal tick and unpadded
+checkpoint ticks to request replay. The 1,000-word output holds the
+terminal tick first, then checkpoints and zero padding. The hosts stage
+the schedule and metrics privately. The test checks cancellation with
+untouched output buffers, rejects malformed schedules, and compares the
+replayed ticks and solver values. The harness replaces checkpoints.json
+only after all trials pass. Preserve the file before starting another
+recording if needed.
+
+For the recorded 200-body case run
+`python3 examples/lockgate/load.py --replay examples/lockgate/checkpoints-200.json`.
+This captures the last guided schedules from the following experiment
+with Blood 0.0.25 on Linux x86-64 and Chromium 156. The harness also
+checks host-specific physics outputs. Re-record after intentional
+simulation changes.
+
+Across three trials per mode, each native job performed 37,774 agent
+route updates and 20,480 extra wall probes. Each Chromium job performed
+42,408 updates and 26,624 probes. Throughput counts agent updates per
+second of full job time, including probes and checkpoint overhead.
+The table reports medians except for the worst uninterrupted batch
+and individual missing-frame counts. Queued ms estimates producer depth
+after submission. It excludes hardware latency.
+
+| Host | Mode | Checks | Job ms | Agent updates/s | Worst batch ms | Queued ms | Missing frames |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| SDL disk | Fixed | 32 | 920 | 41,057 | 126 | 129 | 0 / 0 / 0 |
+| SDL disk | Guided | 55 | 1,037 | 36,425 | 142 | 74 | 2,880 / 0 / 0 |
+| SDL disk | Replay | 55 | 952 | 39,693 | 115 | 103 | 0 / 832 / 0 |
+| Chromium | Fixed | 39 | 1,929 | 21,984 | 182 | 122 | 3,840 / 448 / 0 |
+| Chromium | Guided | 102 | 2,084 | 20,353 | 119 | 74 | 0 / 0 / 0 |
+| Chromium | Replay | 102 | 1,848 | 22,951 | 42 | 100 | 0 / 0 / 0 |
+
+Guided intervals ranged from 2 to 16 ticks on both hosts. They lowered
+median queue depth and throughput. The fixed native runs provided more
+headroom and had fewer missed frames. The guided Chromium runs had
+fewer missed frames. Even with a 22 ms budget, the longest measured
+guided batch took 142 ms. Treat this as a scheduling hint. A smaller
+reserve, a larger minimum, thread contention or an unexpectedly expensive
+step can exhaust the available audio. A separate replay from the checked-in
+file during a concurrent crowd test reproduced all checkpoints and solver
+outputs but missed 1,984 frames in Chromium.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution

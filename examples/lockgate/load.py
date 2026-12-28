@@ -4,6 +4,7 @@ from array import array
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,37 @@ parser=ArgumentParser()
 parser.add_argument("--repeat",type=int,default=2)
 parser.add_argument("--slices",type=int,metavar="TICKS",help="compare a single covered job with this checkpoint stride")
 parser.add_argument("--bodies",type=int,default=100)
+parser.add_argument("--budget-us",type=int,help="compare fixed, guided and replay with --slices as the maximum")
+parser.add_argument("--minimum",type=int,default=2)
+parser.add_argument("--reserve",type=int,default=1920,help="queued frames to protect")
+parser.add_argument("--spike",type=int,default=1024,help="extra Detour queries per tick during bursts")
+parser.add_argument("--replay",type=Path,help="verify saved schedules on both hosts")
 args=parser.parse_args()
+saved={}
+if args.replay:
+    saved=json.loads(args.replay.read_text())
+    try:
+        args.bodies=saved["bodies"]
+        args.minimum,args.slices,args.reserve,args.budget_us,args.spike=saved["policy"]
+        if not all(type(v) is int for v in [args.bodies,*saved["policy"]]):
+            parser.error("invalid checkpoint configuration")
+        for host in ("native","browser"):
+            t=saved[host]["ticks"]
+            if not (isinstance(t,list) and 2<=len(t)<=1000 and
+                    all(type(v) is int and 0<v<1000 for v in t) and
+                    all(args.minimum<=b-a<=args.slices for a,b in zip([0]+t[1:],t[1:])) and
+                    0<=t[0]-t[-1]<args.slices and len(saved[host]["summary"])==18 and
+                    t[0]==saved[host]["summary"][2]):
+                parser.error("invalid replay for "+host)
+    except (KeyError,TypeError,ValueError):
+        parser.error("incomplete replay")
+if args.budget_us is not None:
+    if not (args.slices and 1<=args.minimum<=args.slices and 0<=args.reserve<=2880 and
+            0<args.budget_us<=1000000 and 0<=args.spike<=2048):
+        parser.error("require 1 <= minimum <= slices, 0–2880 reserve, 1–1000000 us and 0–2048 spike queries")
+    policy=[args.minimum,args.slices,args.reserve,args.budget_us,args.spike]
+    if not args.replay:
+        saved=dict(bodies=args.bodies,policy=policy)
 if args.slices is not None and not (1<=args.slices<=32 and 50<=args.bodies<=200):
     parser.error("use a stride of 1–32 ticks and 50–200 bodies")
 if args.repeat<1:
@@ -36,11 +67,38 @@ cases=[False,True]*args.repeat
 if args.slices:
     cases=[mode for i in range(args.repeat) for mode in ([0,args.slices] if i%2==0 else [args.slices,0])]
 
-def compare(report,case,oracle):
+if args.budget_us:
+    cases=["replay"] if args.replay else [
+        mode for i in range(args.repeat) for mode in
+        (["fixed","guided","replay"] if i%2==0 else ["guided","replay","fixed"])]
+
+def options(host,case):
+    if case=="fixed":
+        return [args.slices,*policy[1:]]
+    if case=="replay":
+        return [*policy,*saved[host]["ticks"]]
+    return policy
+
+def compare(report,case,oracle,host):
     summary=report.pop("summary")
     assert summary[0]==summary[17]==args.bodies and summary[5]>0 and summary[9]>0
     assert not oracle or summary==oracle, (summary,oracle)
-    assert report["checks"]==(int(summary[2])//case if case else 0)
+    if args.budget_us:
+        ticks=report.pop("schedule")
+        terminal=ticks[0]
+        lengths=[b-a for a,b in zip([0]+ticks[1:],ticks[1:])]
+        assert terminal==summary[2] and len(lengths)==report["checks"]
+        assert min(lengths)>=options(host,case)[0] and max(lengths)<=args.slices
+        assert 0<=terminal-ticks[-1]<args.slices
+        if case=="guided":
+            saved[host]=dict(ticks=ticks,summary=summary)
+        if case=="replay":
+            assert saved[host]==dict(ticks=ticks,summary=summary)
+        report["minSteps"]=min(lengths)
+        report["maxSteps"]=max(lengths)
+        report["probes"]=args.spike*sum(48<=t%96<52 for t in range(terminal+1))
+    else:
+        assert report["checks"]==(int(summary[2])//case if case else 0)
     report["queries"]=summary[9]
     report["jobQps"]=round(summary[9]*1000/report["jobs"][0])
     return summary
@@ -59,16 +117,38 @@ def native():
             run.argtypes=[c.c_uint32]*3+[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
             run.restype=c.c_bool
             stage=(c.c_float*23)(*([-1]*23))
-            assert not run(args.bodies,args.slices,args.slices*2,pcm.buffer_info()[0],len(pcm),stage,23)
+            if args.budget_us:
+                run=lib.lockgate_timed
+                run.argtypes=[c.c_uint32]*2+[c.c_void_p,c.c_size_t]*4
+                run.restype=c.c_bool
+                ticks=(c.c_uint32*1000)()
+                def timed(config,cancel):
+                    c.memset(ticks,255,c.sizeof(ticks))
+                    values=(c.c_uint32*len(config))(*config)
+                    return run(args.bodies,cancel,pcm.buffer_info()[0],len(pcm),values,len(values),
+                               ticks,len(ticks),stage,23)
+                for config,cancel in [([*policy,500,4,4],0),([*policy,999],0),
+                                      (options("native","replay" if args.replay else "guided"),1)]:
+                    assert not timed(config,cancel)
+                    assert list(ticks)==[0xffffffff]*1000 and list(stage)==[-1]*23
+            else:
+                assert not run(args.bodies,args.slices,args.slices*2,pcm.buffer_info()[0],len(pcm),stage,23)
             assert list(stage)==[-1]*23
             disk.unlink()
         for guard in cases:
             if args.slices:
                 start=perf_counter()
-                assert run(args.bodies,guard,0,pcm.buffer_info()[0],len(pcm),stage,23)
+                if args.budget_us:
+                    assert timed(options("native",guard),0)
+                else:
+                    assert run(args.bodies,guard,0,pcm.buffer_info()[0],len(pcm),stage,23)
                 report=dict(summary=list(stage[:18]),meanMs=stage[18],peak=stage[19],jobs=[stage[20]],
                             longest=stage[21],checks=stage[22],totalMs=(perf_counter()-start)*1000)
-                oracle=compare(report,guard,oracle)
+                if args.budget_us:
+                    end=1+int(stage[22])
+                    report["schedule"]=list(ticks[:end])
+                    assert not any(ticks[end:])
+                oracle=compare(report,guard,oracle,"native")
                 assert stage[19]<=7680
             else:
                 metrics=(c.c_float*8)()
@@ -100,24 +180,30 @@ def web():
         page.goto(f"http://127.0.0.1:{server.server_port}/live.html")
         oracle=None
         if args.slices:
-            cancelled=page.evaluate("""async ([count,stride])=>{
-                const abort=new AbortController();
+            cancelled=page.evaluate("""async ([count,stride,options])=>{
+                const abort=new AbortController();let seen=0;
                 return (await import('./load.mjs')).trial(false,{
-                    count,stride,signal:abort.signal,
-                    onCheckpoint(tick){if(tick===2*stride)abort.abort()}
+                    count,stride,options,signal:abort.signal,
+                    onCheckpoint(){if(++seen===2)abort.abort()}
                 });
-            }""",[args.bodies,args.slices])
+            }""",[args.bodies,args.slices,options("browser","replay" if args.replay else "guided") if args.budget_us else None])
             assert cancelled["cancelled"] and cancelled["checks"]==2 and not cancelled["pending"]
             print("Browser cancellation",cancelled,flush=True)
         for guard in cases:
             batch=dict(stride=guard,count=args.bodies) if args.slices else None
+            if args.budget_us:
+                batch=dict(stride=args.slices,count=args.bodies,options=options("browser",guard))
             report=page.evaluate("async ([g,b])=>(await import('./load.mjs')).trial(g,b)",
                                  [guard==0 if batch else guard,batch])
             if batch:
-                oracle=compare(report,guard,oracle)
+                oracle=compare(report,guard,oracle,"browser")
             print(browser.version,guard,report,flush=True)
         browser.close()
         server.shutdown()
 
 native()
 web()
+if args.budget_us and not args.replay:
+    temp=folder/"checkpoints.json.tmp"
+    temp.write_text(json.dumps(saved,indent=2))
+    temp.replace(folder/"checkpoints.json")
