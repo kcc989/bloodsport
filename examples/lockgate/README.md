@@ -1530,6 +1530,95 @@ completion for fewer contacts here. No scheduling rule is built into
 navigation. The shared-case physics interval includes the application's
 steering, proximity checks, contact sampling and removal.
 
+## Route length, overlap and edit location
+
+After the Lockgate build, run `python3 examples/lockgate/coverage.py`.
+Use `--pairs 1` for a smoke test. The default is eight alternating pairs
+per case. The same command runs after the [installed kit build](#running-with-the-source-kit).
+The example takes about a minute or more depending on the machine.
+
+The application supplies 200 pairs of X coordinates on two 128 × 8 m
+decks, with 32 strips and 64 tile columns. Before editing, it reads the
+actual polygon count of every Detour corridor. After a one-metre step
+appears on the lower deck, both strategies patch six columns. One plans
+all routes again. The other verifies and claims eligible routes and
+replans every miss. Both must match an independent full bake for all
+projected endpoints, held bodies, final poses and contact counts. Every
+claim must agree with the expected affected columns on these straight
+routes. No new policy is installed in the SDK.
+
+For common routes, the groups occupy the same X interval with a small
+offset between same-deck groups. Spread routes start in different columns.
+X seams count distinct requested crossings by floor, row and boundary
+over all such crossings. This measures spatial overlap, not actual cache
+hits. The mixed case sends half the bodies through the edit. Early and
+late place the edit near the start and end of the same long routes.
+Each of those edits invalidates every corridor, even on the unchanged
+floor. A failed claim requires a fresh search, which can still succeed.
+
+### Navigation cost on 200 routes
+
+Each cell in the last two columns gives the median paired time difference
+in milliseconds for selective transfer minus replanning, then how often
+transfer was faster out of eight pairs. Negative values favor transfer.
+Timing includes the height patch, candidate verification, handle checks,
+claims, remaining searches and funnel reads. It excludes initial loading,
+planning, diagnostic polygon counts and physics. The runner prints both
+absolute medians, paired ranges and the separate physics interval.
+
+| X span and layout | Median polygons | X seams | Kept | Linux | Chromium 156 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 m common | 3 | 4/200 | 200 | +0.432 (2/8) | -0.799 (5/8) |
+| 4 m spread | 3 | 108/200 | 200 | +0.207 (1/8) | -0.451 (5/8) |
+| 12 m common | 7 | 12/600 | 200 | +0.555 (3/8) | -1.150 (8/8) |
+| 12 m spread | 7 | 108/600 | 200 | -0.111 (4/8) | +2.099 (2/8) |
+| 52 m common | 27 | 52/2600 | 200 | -0.128 (7/8) | -1.349 (6/8) |
+| 52 m spread | 27 | 108/2600 | 200 | -0.627 (7/8) | -0.300 (6/8) |
+| 108 m common | 54 | 108/5400 | 200 | -0.774 (8/8) | +0.050 (4/8) |
+| 52 m mixed | 27 | 104/2600 | 100 | -0.227 (6/8) | -0.300 (5/8) |
+| 108 m early | 55 | 108/5400 | 0 | +0.469 (4/8) | +0.500 (2/8) |
+| 108 m late | 55 | 108/5400 | 0 | +0.341 (3/8) | -0.400 (5/8) |
+
+**Choose from measurements on the target host.** On native, both 52 m
+layouts favored transfer in seven pairs, while both 4 m layouts favored
+replanning in at least six. In Chromium the 12 m common and spread cases
+had opposite results despite identical lengths and claim counts. Try
+selective transfer first for many reusable long corridors. Measure both
+paths on a representative edit trace before committing to a strategy.
+When all routes cross dirty columns, no claim can save a search. Use an
+ordinary patch and replan if the application already knows this. Small
+timing differences here are noisy. In particular, a single 4 m common
+Chromium pair took 45 ms longer with transfer. These trials do not
+support a universal length threshold or an automatic selector.
+
+### A physical doorway after planning
+
+The same 50-body exit group starts 8 or 12 metres from its destination.
+Two optional fixed Rapier boxes leave a 0.32 m opening half a metre
+before the goal. They are added after navigation planning and do not
+modify the navmesh. Every run transferred 100 of 200 corridors in
+selective mode, replanned 50 successfully and held the other 50.
+All 50 exit bodies arrived. Both hosts agreed on the samples below.
+
+| Approach | Opening | Release | Last arrival | Worst travel | Body pairs | Post contacts |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 12 m | Open | Together | 3.12 s | 3.12 s | 5,891 | 0 |
+| 12 m | Open | Metered | 5.04 s | 3.08 s | 0 | 0 |
+| 12 m | Narrow | Together | 3.24 s | 3.24 s | 5,778 | 50 |
+| 12 m | Narrow | Metered | 5.04 s | 3.08 s | 0 | 6 |
+| 8 m | Open | Together | 2.16 s | 2.16 s | 3,852 | 0 |
+| 8 m | Open | Metered | 4.08 s | 2.12 s | 0 | 0 |
+| 8 m | Narrow | Together | 2.30 s | 2.30 s | 3,741 | 72 |
+| 8 m | Narrow | Metered | 4.18 s | 2.26 s | 94 | 45 |
+
+Release together has zero admission wait. Metering waits up to 1.96 s.
+Travel starts at release. Contacts are sampled per pair after each 20 ms
+step, including persistent contact on successive steps. The balls move
+under zero gravity. A valid ground corridor alone does not establish
+physical clearance through a newly introduced obstacle. These results
+also do not establish route optimality. Replan when the application
+requires the best current path or changes its preferences.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
