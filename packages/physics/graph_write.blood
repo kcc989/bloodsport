@@ -166,7 +166,8 @@ pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
         let ccd = if d.ccd { 2u32 } else { 0u32 }
         let kg = match d.material.mass { .Kilograms { .. } => 4u32, .Density { .. } => 0u32 }
         let children = if b.children.len() > 0 { 8u32 } else { 0u32 }
-        put_word(mut out,sensor | ccd | kg | children)
+        let bake = if b.bake_inertia { 16u32 } else { 0u32 }
+        put_word(mut out,sensor | ccd | kg | children | bake)
         put_word(mut out,d.membership)
         put_word(mut out,d.mask)
         put_word(mut out,b.solver.membership)

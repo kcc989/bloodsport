@@ -1,0 +1,98 @@
+namespace drop_demo
+
+// Exhaustive consumer outside the physics package, also built from the source kit.
+priv fn link_kind(link:physics.Link) -> u32 {
+    match link {
+        .Fixed { .. } => 1
+        .Spherical { .. } => 2
+        .Axis { joint,.. } => match joint.kind { .Hinge => 3u32,.Slider => 4u32 }
+        .Spring { .. } => 5
+        .Rope { .. } => 6
+    }
+}
+
+priv fn block_shape(x:f32) -> physics.Shape {
+    .Box { half:physics.Vector { x,y:0.5,z:0.5 } }
+}
+
+priv fn assembly(x:f32) -> physics.SceneGraph {
+    physics.SceneGraph {
+        gravity:physics.Vector { y:-10.0 }
+        bodies:[
+            physics.GraphBody { key:1,description:physics.Description {
+                motion:.Fixed,position:physics.Vector { y:3.0 },shape:.Ball { radius:0.1 } } },
+            physics.GraphBody { key:2,bake_inertia:true,description:physics.Description {
+                motion:.Dynamic,shape:block_shape(0.5),material:physics.Material { mass:.Kilograms { value:1.0 } } },
+                children:[physics.GraphChild { key:7,attachment:physics.Attachment {
+                    shape:block_shape(x),offset:physics.Vector { x:2.0 },
+                    rotation:physics.Rotation { x:0.0,y:0.0,z:0.38268343,w:0.92387953 },
+                    material:physics.Material { mass:.Density { value:1.0 } } } }] }
+        ]
+        joints:[
+            physics.GraphJoint { key:3,first:1,second:2,link:.Spring { joint:physics.SpringJoint {
+                spring:physics.Spring { rest_length:2.0,stiffness:12.0,damping:1.0,maximum_force:50.0 } } } },
+            physics.GraphJoint { key:4,first:1,second:2,link:.Rope { joint:physics.RopeJoint { maximum_length:3.5 } } }
+        ]
+    }
+}
+
+@export("recipe_write")
+pub fn recipe_write(mut out:[u8]) -> u32 {
+    try {
+        let bytes = assembly(1.0).encode().get()?
+        if bytes.len()>out.len() { return 0 }
+        for i in 0u64..bytes.len() { out[i]=bytes[i] }
+        bytes.len().to_u32()
+    } catch { _ => 0u32 }
+}
+
+priv fn compare_recipe(live:physics.World,fresh:physics.World,graph:physics.SceneGraph,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let a = live.body_at(1).get()?
+    let b = fresh.body_at(1).get()?
+    let primary = live.collider_at(a,0).get()?
+    let child = live.collider_at(a,1).get()?
+    let authored = graph.bodies[1]
+    let part = authored.children[0].attachment
+    let next = live.store_shape(part.shape).get()?
+    if !live.replace_shape(child,next) || !live.release_shape(next) || live.mass(a).get()?!=2.0 { return false }
+    let first = live.mass_entry(primary,authored.description.material.mass).get()?
+    let second = live.mass_entry(child,part.material.mass).get()?
+    if !live.rebake_inertia(a,[first,second],.KeepVelocity) { return false }
+    let props = fresh.mass_properties(b).get()?
+    rows[0]=props.mass
+    rows[1]=props.center.x
+    for i in 0u32..2u32 {
+        if fresh.collider_mass(fresh.collider_at(b,i).get()?).get()?!=0.0 ||
+            link_kind(fresh.joint_info(fresh.joint_at(i).get()?).get()?.link)!=5+i { return false }
+    }
+    if !live.apply_torque_impulse(a,physics.Vector { z:1.0 }) ||
+        !fresh.apply_torque_impulse(b,physics.Vector { z:1.0 }) { return false }
+    rows[2]=fresh.angular_velocity(b).get()?.z
+    for i in 0u64..180u64 {
+        if !live.step(1.0/120.0,1) || !fresh.step(1.0/120.0,1) { return false }
+        let p = live.position(a).get()?
+        let q = fresh.position(b).get()?
+        rows[3+3*i]=q.y
+        rows[4+3*i]=fresh.rotation(b).get()?.z
+        rows[5+3*i]=std.f32.abs(p.x-q.x)+std.f32.abs(p.y-q.y)+std.f32.abs(p.z-q.z)
+    }
+    true
+}
+
+@export("recipe_load")
+pub fn recipe_load(bytes:[u8],mut rows:[f32]) -> u32 {
+    if rows.len()!=543 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let graph = physics.SceneGraph.decode(bytes).get()?
+            let expected = assembly(1.0).encode().get()?
+            if expected.len()!=bytes.len() { return 0 }
+            for i in 0u64..bytes.len() { if bytes[i]!=expected[i] { return 0 } }
+            let fresh = graph.instantiate().get()?
+            let .Some(live) = assembly(0.5).instantiate() else { let _ = fresh.close(); return 0 }
+            let ok = try { compare_recipe(live,fresh,graph,mut rows)? } catch { _ => false }
+            let closed = live.close()
+            if fresh.close() && closed && ok { 1u32 } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}

@@ -14,6 +14,7 @@ from inertia import browser as verify_inertia
 from spring import browser as verify_spring
 from rope import browser as verify_rope
 from radial import browser as verify_radial
+from recipe import browser as verify_recipe
 from network import browser as verify_network
 from timeline import browser as verify_timeline
 
@@ -39,6 +40,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             verify_spring(page, web.parent / "sandbox" / "drop.so")
             verify_rope(page, web.parent / "sandbox" / "drop.so")
             verify_radial(page, web.parent / "sandbox" / "drop.so")
+            verify_recipe(page, web.parent / "sandbox" / "drop.so")
             print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")
