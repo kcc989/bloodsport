@@ -1,6 +1,7 @@
 """Use a local Playwright route. No HTTP server or browser network access."""
 from pathlib import Path
 import shutil
+import struct
 import ctypes as c
 import os
 from playwright.sync_api import sync_playwright
@@ -35,6 +36,7 @@ def serve(route):
 
 
 recipes = []
+reference = []
 if library := os.environ.get("BS_NAV_RECIPE_LIB"):
     build = c.CDLL(library).bs_nav_recipe
     build.argtypes = [c.c_uint32, c.POINTER(c.c_uint8), c.c_size_t]
@@ -44,11 +46,18 @@ if library := os.environ.get("BS_NAV_RECIPE_LIB"):
         size = build(blocked, buf, len(buf))
         assert size == (232, 256, 376)[blocked]
         recipes.append(buf[:size])
+        lines = c.CDLL(library).bs_nav_lines
+        lines.argtypes = [c.c_void_p,c.c_size_t,c.c_uint16,c.c_void_p,c.c_size_t]
+        output = (c.c_uint32*(1024*8))()
+        for mask in (65535,1,4):
+            count = lines(buf,size,mask,output,1024)
+            assert count >= 0
+            reference.append(list(struct.iter_unpack("<6fII",bytes(output)[:32*count])))
 
 with sync_playwright() as runner:
     browser = runner.chromium.launch(executable_path=shutil.which("chromium"))
     page = browser.new_page()
     page.route("**/*", serve)
     page.goto("https://nav.test/")
-    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(r)", recipes))
+    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(...r)", [recipes,reference]))
     browser.close()

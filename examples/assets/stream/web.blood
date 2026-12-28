@@ -1,7 +1,7 @@
 namespace skin_demo
 
 /// Fixture client. The caller owns all output buffers and discards them on error.
-priv fn decode(manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[u8],
+priv fn decode(zlib:bool,manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[u8],
     mut vertices:[gfx.Vertex], mut indices:[u32], mut rgba:[u8]) -> u32
     fails { bloodshot.Error,animation.SkinError } {
     if vertices.len != 20560 || indices.len != 61440 || rgba.len != 256 { return 0 }
@@ -11,7 +11,9 @@ priv fn decode(manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[
     let view = assets.load_texture(texture)?
     if view.width != 64 || view.height != 1 || view.length != rgba.len { return 0 }
     for i in 0..rgba.len { rgba[i] = texture[view.offset+i] }
-    let rig = assets.load_manifest_skin(manifest,mesh,clip)?
+    if m.mesh_bytes+m.clip_bytes > 2097152 { return 0 }
+    let rig = if zlib { assets.load_compressed_skin(manifest,mesh,clip,2097152)? }
+        else { assets.load_manifest_skin(manifest,mesh,clip)? }
     if rig.mesh.positions.len() != 10280 || rig.mesh.indices.len() != indices.len ||
         rig.nodes.len() != 18 || rig.joints.len() != 17 { return 0 }
     for i in 0..indices.len { indices[i] = rig.mesh.indices[i] }
@@ -28,8 +30,8 @@ priv fn decode(manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[
 }
 
 @export("draw_cooked")
-pub fn draw(manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[u8],
+pub fn draw(compressed:u32,manifest:[u8], mesh:[u8], clip:[u8], tex_manifest:[u8], texture:[u8],
     mut vertices:[gfx.Vertex], mut indices:[u32], mut rgba:[u8]) -> u32 {
-    try { decode(manifest,mesh,clip,tex_manifest,texture,mut vertices,mut indices,mut rgba)? }
+    try { decode(compressed == 1,manifest,mesh,clip,tex_manifest,texture,mut vertices,mut indices,mut rgba)? }
         catch { _ => 0u32 }
 }

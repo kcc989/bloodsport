@@ -92,6 +92,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             print("Live sandbox controls and load failure recovery passed")
             page.goto(f"http://127.0.0.1:{server.server_port}/lab.html?replay")
             page.wait_for_function("document.body.dataset.replayed === '271'")
+            print("8960 browser positions, maximum coordinate error",page.locator("body").get_attribute("data-slide"),"m")
             page.locator("#mode").select_option("1")
             page.locator("#run").click()
             page.wait_for_function("Number(document.querySelector('#state').textContent.split(' ')[1]) >= 20")

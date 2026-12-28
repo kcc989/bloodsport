@@ -1,0 +1,5 @@
+{
+  "name": "pilot",
+  "profile": "steering",
+  "packages": ["bloodsport.nav", "physics"]
+}

@@ -13,7 +13,11 @@ Path("truncated").write_bytes(mesh[:-1])
 Path("oversize").write_bytes(mesh+b"x")
 Path("damaged").write_bytes(mesh[:-1]+bytes([mesh[-1]^1]))
 for _ in range(max(1,trials)):
-    subprocess.run(["../sample"],check=True)
+    subprocess.run(["../sample"],input=b"raw",check=True)
+
+import asyncio
+import jobs
+asyncio.run(jobs.check(Path.cwd(),trials))
 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -28,33 +32,73 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
         "--enable-unsafe-webgpu", "--enable-features=Vulkan",
         "--use-vulkan=swiftshader", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
     ])
-    samples = []
+    modes = ("raw","zlib","worker")
+    samples = {mode:[] for mode in modes}
+    reference = None
     for i in range(trials+1):
-        page = browser.new_page()
-        page.goto(f"http://127.0.0.1:{http.server_port}/")
-        page.locator("input").set_input_files(["manifest.json","mesh.bmas","clip.bmas",
-                                              "material.json","texture.bmas"])
-        result = page.evaluate("""async verify => (await import('./draw.js')).prepare(
-            document.querySelector('input').files,document.querySelector('canvas'),verify)""", i == trials)
-        if i == trials:
-            del result["metrics"]  # Includes deliberate corruption
-            print(browser.version,result)
-            break
-        print("browser",result["metrics"])
-        samples.append(result["metrics"])
-        page.evaluate("release()")
-        page.close()
-    if samples:
-        print("median", {k:median(x[k] for x in samples) for k in samples[0]})
-    shots = []
-    for pose in (0,1,0):
-        page.evaluate("i => draw(i)",pose)
-        shot = Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
-        assert sum(g > 100 and g > 1.5*r for r,g,b in shot.get_flattened_data()) > 5000
-        shots.append(shot)
-    changed = sum(max(rgb)>20 for rgb in ImageChops.difference(*shots[:2]).get_flattened_data())
-    assert changed > 20000 and ImageChops.difference(shots[0],shots[2]).getbbox() is None
-    print("changed pixels",changed,"exact replay")
-    page.evaluate("release()")
+        for mode in modes:
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{http.server_port}/")
+            suffix = "" if mode == "raw" else ".zlib"
+            page.locator("input").set_input_files(["manifest.json","mesh.bmas"+suffix,
+                "clip.bmas"+suffix,"material.json","texture.bmas"])
+            result = page.evaluate("""async ([verify,mode]) => (await import('./draw.js')).prepare(
+                document.querySelector('input').files,document.querySelector('canvas'),verify,mode)""",
+                [i == trials,mode])
+            if i < trials:
+                print(mode,result["metrics"])
+                samples[mode].append(result["metrics"])
+            else:
+                del result["metrics"]
+                print(browser.version,mode,result)
+                shots = []
+                for pose in (0,1,0):
+                    page.evaluate("i => draw(i)",pose)
+                    shot = Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
+                    assert sum(g > 100 and g > 1.5*r for r,g,b in shot.get_flattened_data()) > 5000
+                    shots.append(shot)
+                changed = sum(max(rgb)>20 for rgb in ImageChops.difference(*shots[:2]).get_flattened_data())
+                assert changed > 20000 and ImageChops.difference(shots[0],shots[2]).getbbox() is None
+                if reference is None:
+                    reference = shots
+                assert all(ImageChops.difference(a,b).getbbox() is None for a,b in zip(reference,shots))
+                print(mode,"changed pixels",changed,"exact replay")
+                if mode == "worker":
+                    page.evaluate("""async () => {
+                      const {decodeQueue} = await import("./queue.js");
+                      const module = await WebAssembly.compileStreaming(fetch("scene.wasm"));
+                      const jobs = decodeQueue(module);
+                      const files = Array.from(document.querySelector("input").files);
+                      const abort = async job => {
+                        try { await job.result; } catch (e) {
+                          if (e.name === "AbortError") return;
+                          throw e;
+                        }
+                        throw Error("published cancelled work");
+                      };
+                      const a = jobs.load(files);
+                      const first = abort(a);
+                      const b = jobs.load(files,() => b.cancel());
+                      await Promise.all([first,abort(b)]);
+                      const broken = files.slice();
+                      broken[2] = new File([files[2].slice(0,-1)],"short");
+                      const rejected = await jobs.load(broken).result.then(() => false,() => true);
+                      if (!rejected) throw Error("accepted truncated clip");
+                      const replacement = jobs.load(files);
+                      b.cancel();
+                      const {buffers} = await replacement.result;
+                      if (buffers[0].byteLength !== 10280*64) throw Error("replacement failed");
+                      const last = jobs.load(files);
+                      const pending = abort(last);
+                      jobs.close();
+                      await pending;
+                      try { jobs.load(files); } catch { return; }
+                      throw Error("accepted load after close");
+                    }""")
+            page.evaluate("release()")
+            page.close()
+    for mode,rows in samples.items():
+        if rows:
+            print(mode,"median", {k:median(x[k] for x in rows) for k in rows[0]})
     browser.close()
     http.shutdown()

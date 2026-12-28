@@ -49,7 +49,7 @@ if [[ ${1:-} == --web ]]; then
   mkdir -p "$CARGO_TARGET_DIR/web"
   cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
   cp "$demo/table.html" "$CARGO_TARGET_DIR/web/"
-  cp "$demo/lab.html" "$CARGO_TARGET_DIR/sandbox/lab.json" "$CARGO_TARGET_DIR/web/"
+  cp "$demo/lab.html" "$CARGO_TARGET_DIR/sandbox/lab.json" "$CARGO_TARGET_DIR/sandbox/slide.bin" "$CARGO_TARGET_DIR/web/"
   cp "$demo/sandbox.html" "$CARGO_TARGET_DIR/sandbox/"*.bpsc "$CARGO_TARGET_DIR/sandbox/mechanism.checks" "$CARGO_TARGET_DIR/web/"
   python3 "$demo/scene_test.py" "$stage/drop.so" "$CARGO_TARGET_DIR/web"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"

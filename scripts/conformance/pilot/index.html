@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilot · Steering traces</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#10191f;color:#f6f3e9;font:16px system-ui}
+main{max-width:740px;margin:8vh auto;padding:0 16px}
+h1{font-size:clamp(32px,6vw,52px);letter-spacing:-.045em;margin:8px 0 24px}
+small,output{font:14px monospace;letter-spacing:.06em;color:#adc1c8}
+canvas{display:block;width:100%;background:#182932;border-radius:12px;margin:18px 0}
+label{display:flex;gap:14px;align-items:center}input{flex:1;accent-color:#80e0c6}
+p{display:flex;gap:28px;flex-wrap:wrap}b{color:#ffb283}b+b{color:#80e0c6}
+</style>
+<main>
+<small>PILOT / DETOUR + RAPIER</small>
+<h1>Approach a fixed obstacle</h1>
+<p><b>Direct · <span>…</span></b><b>Steered · <span>…</span></b></p>
+<canvas width="740" height="320" aria-label="Top view of the two recorded paths"></canvas>
+<label>Step <input type="range" min="1" max="180" value="180"><output>Loading</output></label>
+</main>
+<script type="module">
+import {steeringHost} from "./steering.mjs";
+const solver = (await WebAssembly.instantiateStreaming(fetch("solver.wasm"))).instance.exports;
+const host = await steeringHost(await (await fetch("avoid.wasm")).arrayBuffer(), () => app.memory);
+const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"), {env:{...solver,...host.imports}});
+const app = instance.exports;
+app.__wasm_call_ctors?.();
+if (app.pilot_abi() >>> 16 !== 1) throw Error("Unsupported pilot ABI");
+const ptr = app.blood_alloc(2176,16) >>> 0;
+if (!ptr) throw Error("Allocation failed");
+function run(mode, capacity=540) {
+  new Uint8Array(app.memory.buffer,ptr,2176).fill(165);
+  const count = app.pilot_run(ptr,capacity,mode);
+  if ((count !== 0 && count !== 180) ||
+      new Uint8Array(app.memory.buffer,ptr,2176).subarray(count*12).some(n => n!==165))
+    throw Error("Invalid output extent");
+  return Array.from(new Float32Array(app.memory.buffer,ptr,count*3));
+}
+const traces = [run(0),run(1)];
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const slider = document.querySelector("input"), output = document.querySelector("output");
+const X = x => 320+100*x, Y = z => 180+100*z;
+function disc(x,y,r,color) {
+  ctx.fillStyle=color;
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+}
+function show() {
+  const n = Number(slider.value);
+  ctx.clearRect(0,0,740,320);
+  ctx.fillStyle="#29434c";
+  for(let x=20;x<740;x+=50) for(let y=30;y<320;y+=50) ctx.fillRect(x,y,2,2);
+  disc(X(0),Y(.15),45,"#78919a");
+  traces.forEach((points,i) => {
+    const color = i ? "#80e0c6" : "#ffb283";
+    ctx.strokeStyle=color; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.moveTo(X(-2.5),Y(0));
+    let contacts=0;
+    for(let j=0;j<3*n;j+=3) {
+      ctx.lineTo(X(points[j]),Y(points[j+1]));
+      contacts+=points[j+2];
+    }
+    ctx.stroke();
+    disc(X(points[3*n-3]),Y(points[3*n-2]),20,color);
+    document.querySelectorAll("span")[i].textContent=contacts+" contact steps";
+  });
+  output.value=n+" / 180";
+}
+slider.oninput=show;
+show();
+window.pilot={traces,run};
+addEventListener("pagehide", e => {
+  if (!e.persisted) { app.blood_free(ptr,2176); host.close(); }
+});
+</script>
+</html>

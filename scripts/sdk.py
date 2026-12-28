@@ -29,6 +29,10 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
             "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch"]
 
 
+NATIVE_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav"}
+NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
+       "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
+NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
 SOLVER = "backends/physics-rapier"
 TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
             "backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h",
@@ -36,6 +40,7 @@ TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
            "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
+READBACK = "backends/gfx-web/readback.js"
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
@@ -49,8 +54,20 @@ def hosts(files):
     for family in (INDEXED, COMMANDS):
         if any(p in files for p in family):
             graphics.extend(family)
+    groups = {"gfx": graphics, "physics": rust}
+    if "packages/nav/package.blood" in files or any(p in files for p in NAV):
+        groups["bloodsport.nav"] = NAV
+    if READBACK in files:
+        graphics.append(READBACK)
+    # Check sibling ES imports against the explicit source list, including
+    # archives made before command readback was a separate module.
+    for path in graphics:
+        if path.endswith(".js"):
+            for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
+                if "backends/gfx-web/" + source not in graphics:
+                    raise ValueError(f"unpackaged graphics import: {path} requires {source}")
     return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
-            for key, paths in (("gfx", graphics), ("physics", rust))}
+            for key, paths in groups.items()}
 
 
 def git(*args):
@@ -75,7 +92,7 @@ def describe(files, packages=PACKAGES):
             [blood, "--json", "pkg", "info", name], cwd=stage)) for name in packages)
         check(graph)
         for name, expected in packages.items():
-            if graph[name]["path"] != expected or graph[name]["allow_ffi"] != (name == "physics"):
+            if graph[name]["path"] != expected or graph[name]["allow_ffi"] != (name in NATIVE_PACKAGES):
                 raise ValueError(f"unexpected source or FFI requirement for {name}")
         return graph
 
@@ -112,7 +129,9 @@ def install(archive, dest, names):
     if lock["format"] == 2:
         if not names:
             raise ValueError("host kits require explicit --package selection")
-        packages["physics"] = "packages/physics"
+        for name, path in NATIVE_PACKAGES.items():
+            if name == "physics" or path + "/package.blood" in files:
+                packages[name] = path
         if lock.get("hosts") != hosts(files):
             raise ValueError("host source lock mismatch")
     if (lock.get("toolchain") != VERSION
@@ -125,7 +144,7 @@ def install(archive, dest, names):
         raise ValueError("kit graph differs from compiler metadata")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - graph.keys():
-        raise ValueError("package unavailable in this kit (physics requires --with-hosts)")
+        raise ValueError("package unavailable in this kit (physics and bloodsport.nav require a compatible --with-hosts archive)")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
@@ -176,8 +195,8 @@ def pack(output, with_hosts=False):
     packages = PACKAGES.copy()
     adapters = []
     if with_hosts:
-        packages["physics"] = "packages/physics"
-        adapters = [*TRIANGLE, *INDEXED, *COMMANDS, *RUST, SOLVER + "/src"]
+        packages.update(NATIVE_PACKAGES)
+        adapters = [*NAV, *TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -215,8 +234,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | {"physics"}))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier and graphics adapter sources")
+    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(NATIVE_PACKAGES)))
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour and graphics adapter sources")
     args = parser.parse_args()
     if args.with_hosts and (args.install or args.audit):
         parser.error("--with-hosts is a packing option")

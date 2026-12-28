@@ -6,7 +6,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test(recipes = []) {
+export async function test(recipes = [],reference = []) {
   await init();
   const host = navigationHost(() => api.memory);
   const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
@@ -16,6 +16,7 @@ export async function test(recipes = []) {
   const out = api.blood_alloc(384, 16) >>> 0;
   check(input && out, "Blood allocation");
   try {
+    if (reference.length) await verifyLines(host,api,recipes,reference);
     // Authored U and disconnected island. One world unit is four Recast cells.
     const vertices = [], triangles = [];
     function rect(x, z, x2, z2) {
@@ -269,7 +270,13 @@ function layers(host, api, input, out, cache, bytes) {
     check(detail(0,1,2) >= 3 && dst[5] >= 8, "flag exclusion");
     src.set([2,5.5,4, 14,8.5,4]);
     check(detail(2) >= 2 && data[1] === 2 && dst[1] > 5 && dst[4] > 6, "ramp");
-    src[1] = 0;
+    src.set([7.9,7,4, 8.4,0,4]);
+    const slide = mask => api.bs_web_nav_slide_query(key,mask,0,.5,input,6,out,3);
+    check(slide(4) === 1 && Math.abs(dst[0]-8.4)<.01 && dst[1]>7, "stay on rising ramp");
+    src.set([5.5,0,4, 6.5,0,4]);
+    check(slide(1) === 1 && dst[0]<=6.25, "excluded strip");
+    check(slide(3) === 1 && dst[0]===6.5, "passable strip");
+    src.set([2,0,4, 14,8.5,4]);
     const n = -10000-detail(0);
     check(n > 0 && dst[3*n-2] < 1 && simple() === 0, "clamped partial");
     const changed = bytes.slice();
@@ -286,4 +293,33 @@ function layers(host, api, input, out, cache, bytes) {
     api.blood_free(meta, 384);
     api.blood_free(costs, 8);
   }
+}
+
+async function verifyLines(host,api,recipes,reference){
+  const { bakeRecipe } = await import("./recipe.mjs");
+  const ptr = api.blood_alloc(32768,16);
+  const f = new Float32Array(api.memory.buffer,ptr,8192);
+  const u = new Uint32Array(api.memory.buffer,ptr,8192);
+  let index=0;
+  try {
+    for(const recipe of recipes){
+      const id=host.adopt(bakeRecipe(Uint8Array.from(recipe)));
+      for(const mask of [65535,1,4]){
+        const expected=reference[index++];
+        const count=api.bs_web_nav_lines(id,mask,0,ptr,1024);
+        check(count===expected.length,"line count "+count+" vs "+expected.length);
+        for(let i=0;i<count;i++){
+          const line=[...f.slice(8*i,8*i+6),u[8*i+6],u[8*i+7]];
+          const match=expected.findIndex(other=>line.every((v,k)=>Math.abs(v-other[k])<1e-4));
+          check(match>=0,"unmatched debug line "+line);
+          expected.splice(match,1);
+        }
+        if(count){
+          u[0]=99;
+          check(api.bs_web_nav_lines(id,mask,0,ptr,count-1)===-2 && u[0]===99,"atomic bounds");
+        }
+      }
+      check(api.bs_web_nav_close(id) && api.bs_web_nav_lines(id,1,0,ptr,1024)===-4,"stale lines");
+    }
+  } finally { api.blood_free(ptr,32768); }
 }

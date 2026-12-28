@@ -374,3 +374,30 @@ extern "C" int32_t bs_detour_debug(uint64_t key, uint16_t include, uint16_t excl
     int count = collect(nullptr);
     return count > 0 ? collect(out) : count;
 }
+
+extern "C" int32_t bs_detour_slide(uint64_t key, uint16_t include, uint16_t exclude,
+    float radius, const Position* start, const Position* goal, Position* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    if (!capacity) return -2;
+    if (!out || !start || !goal) return -1;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(include);
+    filter.setExcludeFlags(exclude);
+    auto& mesh = *slot->mesh;
+    dtPolyRef first;
+    float source[3], result[3], surface[3];
+    const float dest[] = {goal->x, goal->y, goal->z};
+    for (float v : dest) if (!(std::abs(v) <= 131070)) return -1;
+    const int hit = project(mesh,filter,*start,radius,first,source);
+    if (hit != 1) return hit;
+    dtPolyRef visited[64];
+    int count = 0;
+    const auto status = mesh.query.moveAlongSurface(first,source,dest,&filter,result,visited,&count,64);
+    if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK) || !count) return -3;
+    // Keep the reached polygon. A fresh nearest query could jump a gap or floor.
+    if (dtStatusFailed(mesh.query.closestPointOnPoly(visited[count-1],result,surface,nullptr))) return -3;
+    out[0] = {surface[0],surface[1],surface[2]};
+    return 1;
+}

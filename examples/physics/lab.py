@@ -60,3 +60,17 @@ else:
     assert stairs[101][4]==1 and stairs[-1][4]==0 and stairs[-1][3]==.75
     print("271 controller frames passed on native")
     Path(sys.argv[2]).write_text(json.dumps(cases,allow_nan=False))
+    lib.slide_trace.argtypes = [c.c_void_p,c.c_size_t]
+    trace = (c.c_float*26880)()
+    assert not lib.slide_trace(trace,len(trace)-1)
+    assert lib.slide_trace(trace,len(trace)) == 8960
+    maximum = 0
+    for sample in range(8960):
+        frame, actor = divmod(sample,128)
+        row, column = divmod(actor,16)
+        x,y,z = trace[3*sample:3*sample+3]
+        error = max(abs(x-(column-8+.03*(frame+1))),abs(y-1.01),abs(z-row*2))
+        assert error < .00005, (frame,actor,x,y,z)
+        maximum = max(maximum,error)
+    Path(sys.argv[2]).with_name("slide.bin").write_bytes(bytes(trace))
+    print(f"8960 supported positions, maximum coordinate error {maximum:.9f} m")

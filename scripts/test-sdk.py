@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import hashes
+from sdk import hashes, hosts
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -48,14 +48,23 @@ assert extended.read_bytes() == repeat.read_bytes()
 install(extended, "implicit", [], "require explicit")
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
+install(archive, "no-nav", ["bloodsport.nav"], "package unavailable")
+install(extended, "detour", ["bloodsport.nav"])
+nav = stage / "detour"
+assert (nav / "packages/nav/detour.cpp").is_file()
+assert (nav / "backends/nav-web/steering.mjs").is_file()
+assert not (nav / "backends/physics-rapier").exists()
+assert set(json.loads((nav / "sdk.lock.json").read_text())["hosts"]) == {"bloodsport.nav"}
 install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
 assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
 assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
 assert not (scene / "packages/audio").exists()
+assert not (scene / "packages/nav").exists()
 assert (scene / "backends/gfx-wgpu/list.h").is_file()
 assert (scene / "backends/gfx-wgpu/commands.h").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
+assert (scene / "backends/gfx-web/readback.js").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
          "--package", "physics", "--package", "gfx"]
 assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())
@@ -72,6 +81,14 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+partial = changed.copy()
+partial.pop("backends/gfx-web/readback.js")
+try:
+    hosts(partial)
+except ValueError as error:
+    assert "unpackaged graphics import" in str(error)
+else:
+    raise AssertionError("missing readback adapter accepted")
 changed["backends/physics-rapier/Cargo.lock"] += b"# drift"
 changed["SHA256SUMS"] = hashes(changed)
 with tarfile.open(repeat, "w:gz") as tar:

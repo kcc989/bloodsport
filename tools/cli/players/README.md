@@ -160,3 +160,38 @@ shared adapter code, generated HTML and runtime versions. Provenance describes
 the run and does not prevent replay on a different build. A custom adapter
 may supply a JSON object named `provenance` on its first step, up to 16 KiB
 in canonical JSON. Use public build metadata and file digests only.
+
+## Compare all solver contact points
+
+Rebuild the terrain probe before using the v2 suite. Each command with
+`"full":true` emits `contact.manifolds` as an array of nonempty groups.
+Each point has position `x,y,z`, normal `nx,ny,nz`, signed separation,
+friction and restitution. Points are sorted by those fields in that order,
+then groups by their sorted contents. The scalar summaries use the first
+sorted point. Existing v1 inputs without `full` retain solver-order
+summaries for exact replay.
+
+```sh
+"$cli" play --adapter "$p/terrain-native" --suite "$p/terrain-web.json" \
+  --scenario landing --evidence target/landing-native
+"$cli" manifolds target/landing-native/trace.json target/landing/trace.json \
+  --graph terrain.bpsc --output target/contacts
+```
+
+The graph digest under `provenance.sha256`, application, schema and inputs
+must match. The fixed terrain graph and body/surface indices identify the
+same primary collider pair within this scenario. The backend enumerates
+manifolds afresh, so the reader uses those numbers only to group points at
+one instant. This comparison cannot track a point across frames.
+
+The comparator checks `sim.frame`, `contact.count` and `contact.manifolds`
+for up to 64 observations of 64 points each. It ignores ordering and
+preserves group membership and multiplicity. Exact comparison is the
+default. Use `--atol 0.000001` only when the same absolute bound is
+appropriate for **each** of the nine fields. Matching is one-to-one at both
+levels, including ambiguous matches. Frame and counts remain exact. Pose,
+other streams and hashes are checked separately by replay.
+
+Open `timeline.html` for the first failed input and the expected and
+observed contact groups. `comparison.json` retains trace digests, build
+provenance, exact versus accepted status and the selected tolerance.
