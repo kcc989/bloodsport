@@ -304,3 +304,12 @@ priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, par
     }
     SkinAsset { duration, order: move order, tangents: move tangents, mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
 }
+
+/// Use the same binding and accessor checks as read_skin with one named
+/// external buffer. No URI resolution or file access occurs here.
+pub fn external_skin(json:[u8], uri:str, bin:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> SkinAsset fails { Error } {
+    let doc = external_doc(json,uri,bin)?
+    let meta = binding_root(json)?
+    selected_skin(doc,meta,bin[0..doc.buffers[0].byteLength],node,part,clip)?
+}

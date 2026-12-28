@@ -77,3 +77,9 @@ test "BMAS RGBA8 checks payload, size and format" {
         bytes[i] = bytes[i]^1u8
     }
 }
+
+/// Read .gltf skin and TRS animation with a caller-supplied buffer.
+pub fn load_external_skin(json:[u8], uri:str, bin:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> bloodshot.SkinAsset fails { bloodshot.Error } {
+    bloodshot.external_skin(json,uri,bin,node,part,clip)?
+}

@@ -51,8 +51,8 @@ before parsing.
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
 | Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
-| Skin | GLB, inverse binds, interleaved joints and normalized or float weights | Up to four influences, one selected primitive per result |
-| Animation | GLB translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, no morph tracks |
+| Skin | GLB and external JSON + one BIN, inverse binds, interleaved joints and normalized or float weights | Up to four influences, one selected primitive per result |
+| Animation | GLB and external JSON + one BIN, translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, no morph tracks |
 | Unsupported | Multiple buffers, compression extensions, morph targets | No general glTF validation or extension fallback |
 
 ## Sources and validation
@@ -156,3 +156,20 @@ See [the offline texture adapter](../../packages/assets/TEXTURES.md)
 for PNG and JPEG decode, BMAS v1 artifacts, typed dependency manifests,
 and native and WASM verification. The cooker operates on supplied bytes
 or a local file and never fetches the samples.
+
+### External animated skins
+
+`assets.load_external_skin(json,uri,bin,node,part,clip)` reads one skin
+from caller-supplied bytes. Provide the exact buffer URI from the glTF
+document and its content. The application chooses how to resolve and
+limit that reference. The loader performs no file or network I/O and
+uses the declared buffer length, even when the supplied slice is larger.
+The result owns its mesh, binds and optional animation tracks.
+
+Run `examples/animation/inspector.sh` with its three pinned GLBs to compare
+their original and split representations. The [fixture splitter](../animation/inspector/split.py)
+only handles these already verified files. The test checks 61 world-space
+skeleton samples from each of five clips on native and WASM targets.
+It also submits truncated JSON, mismatched URIs and short buffers to
+the native loader. Texture resolution is separate. This does not cover
+multiple buffers, sparse skin attributes or morph channels.
