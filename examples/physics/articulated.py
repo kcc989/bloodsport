@@ -25,8 +25,7 @@ def inspect(args, data):
         assert peak[3+i]*hz*iterations <= cap+.001
     assert abs(peak[3]*hz*iterations-80) < .001
     assert all(i >= 0 for i in columns[10])
-    # A step of 1/120 s is too long for the hit on the stop: the anchor opens for a moment.
-    assert peak[9] > 0 and (peak[10] > 0 or threshold) and peak[11] < (.3 if hz*iterations == 120 else .12)
+    assert peak[9] > 0 and (peak[10] > 0 or threshold) and peak[11] < (.02 if hz == 30 else .01)
     violation = max(peak[0]-.7, peak[1]-.55, peak[2]-.55, 0)
     assert violation < .28 and max(peak[6:9]) > 0
     if threshold:

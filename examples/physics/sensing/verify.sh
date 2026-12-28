@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target="$PWD/target/physics"
+mkdir -p "$target"
 stage=$(mktemp -d "$target/sensing.XXXXXXXX")
 [[ -n ${KEEP:-} ]] || trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage"/{examples/physics,packages/physics,extras}

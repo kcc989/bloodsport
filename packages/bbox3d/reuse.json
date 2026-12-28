@@ -25,6 +25,7 @@
     "A character that walks, climbs steps and slopes, stays on the ground and pushes bodies",
     "Round shapes go over the joints between hulls without a hop or a stop, and do not sink when they roll",
     "Friction acts at the right arm on bodies that turn, and the bias of stiff joints has a limit",
+    "Bodies on the joints of a fast body wait with it when a wall stops it, so the joints stay closed",
     "World.joint_impulses, CharacterHit.applied and rays that meet triangles from both sides"
   ],
   "tests": "blood test packages/bbox3d"

@@ -141,7 +141,8 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
         let closest=n
         let senior=n
         let oldest:u64=100000
-        let expired=recovering && ticket!=n && tick-granted>=(if fast {10u64} else {18u64})
+        // The crowd can push the holder past the entrance. Then the turn goes to the closest one.
+        let expired=crossing && ticket!=n && tick-granted>=(if fast {10u64} else {18u64})
         if expired {
             ticket=n
             expiries+=1

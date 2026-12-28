@@ -34,23 +34,24 @@ dissipate energy, so constant mechanical energy is not expected.
 
 | Tip kg | Hz | Iterations | Peak anchor error (mm) | Peak excess angle (rad) | Peak energy (J) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 30 | 4 | 259.11 | 0.0356 | 94.04 |
-| 1 | 30 | 12 | 54.86 | 0.0079 | 95.79 |
-| 1 | 60 | 4 | 26.20 | 0.0131 | 94.78 |
-| 1 | 60 | 12 | 79.58 | 0.0055 | 96.74 |
-| 1 | 120 | 4 | 40.11 | 0.0061 | 96.27 |
-| 1 | 120 | 12 | 16.93 | 0.0065 | 97.23 |
-| 8 | 30 | 4 | 66.16 | 0.0384 | 146.05 |
-| 8 | 30 | 12 | 102.33 | 0.0162 | 149.96 |
-| 8 | 60 | 4 | 50.69 | 0.0247 | 149.22 |
-| 8 | 60 | 12 | 36.95 | 0.0075 | 151.10 |
-| 8 | 120 | 4 | 31.90 | 0.0126 | 150.84 |
-| 8 | 120 | 12 | 16.25 | 0.0072 | 150.81 |
+| 1 | 30 | 4 | 8.75 | 0.0356 | 94.22 |
+| 1 | 30 | 12 | 6.53 | 0.0077 | 95.79 |
+| 1 | 60 | 4 | 5.16 | 0.0132 | 94.78 |
+| 1 | 60 | 12 | 5.13 | 0.0056 | 96.74 |
+| 1 | 120 | 4 | 5.07 | 0.0061 | 96.27 |
+| 1 | 120 | 12 | 5.00 | 0.0065 | 97.23 |
+| 8 | 30 | 4 | 13.79 | 0.0381 | 145.83 |
+| 8 | 30 | 12 | 6.53 | 0.0162 | 149.96 |
+| 8 | 60 | 4 | 7.49 | 0.0247 | 149.20 |
+| 8 | 60 | 12 | 5.22 | 0.0075 | 151.11 |
+| 8 | 120 | 4 | 4.96 | 0.0126 | 150.84 |
+| 8 | 120 | 12 | 5.01 | 0.0072 | 150.84 |
 
-Peak anchor errors are short: they occur when the tip hits the stop. More
-iterations did not always reduce them. Twelve iterations at 120 Hz gave the
-smallest error. The root motor saturated in each run. At 60 Hz with four iterations
-the 8 kg case peaked at 17.86 N·s in the stop contact cache. See
+The peaks occur when the tip hits the stop. The sweep then stops the tip
+in the middle of the step, and the other links wait for it. Each hinge may
+open by 5 mm for this. At 30 Hz the solver adds some error of its own.
+The root motor saturated in each run. At 60 Hz with four iterations
+the 8 kg case peaked at 17.97 N·s in the stop contact cache. See
 [constraint load semantics](../../packages/physics/README.md#reading-constraint-loads)
 before comparing cached readings across schedules. Limits are iterative
 and this test measures only tick endpoints.
