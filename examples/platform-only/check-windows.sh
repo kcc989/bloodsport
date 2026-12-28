@@ -36,6 +36,12 @@ done
 flags=(-target x86_64-windows-gnu -O2 -std=c23 -Wall -Werror -I"$sdl/include" -Iplatform-native)
 "$zig" cc "${flags[@]}" -c platform-native/window.c -o window.obj
 "$zig" cc "${flags[@]}" -c platform-native/files.c -o files.obj
+"$zig" cc "${flags[@]}" platform-only/tests/windows_files.c files.obj -o "$out/files.exe"
+file "$out/files.exe"
+objdump -p "$out/files.exe" > "$out/files.exe.imports"
+for symbol in GetFileInformationByHandle MultiByteToWideChar ReadFile DuplicateHandle; do
+    grep -wq "$symbol" "$out/files.exe.imports"
+done
 "$zig" cc -target x86_64-windows-gnu ir/*.ll.obj window.obj files.obj "$sdl/lib/libSDL2.dll.a" \
     -lws2_32 sync.lib -o "$out/probe.exe"
 "$zig" cc "${flags[@]}" -I"$gpu/include" -I"$root/backends/gfx-wgpu" \

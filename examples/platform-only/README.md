@@ -311,7 +311,7 @@ ResizeObserver disabled and verifies cleanup with a real mouse press.
 ## Experimental Windows x64 cross-link
 
 Windows runtime support is **unverified**. The optional Linux check produces
-two PE32+ console executables. It uses Blood 0.0.25, Clang 19, Zig 0.14.1,
+three PE32+ console executables. It uses Blood 0.0.25, Clang 19, Zig 0.14.1,
 GNU objdump and file. Obtain the two release archives listed with SHA-256
 digests and licenses in [reuse.json](reuse.json). Extract them locally and
 point SDL_WIN to the x64 prefix containing include/SDL2 and lib/libSDL2.dll.a.
@@ -335,7 +335,7 @@ Windows consumers with SDL2 headers and matching import libraries. The
 Blood entry point calls the host, which uses SDL_SetMainReady instead of
 SDL2main. SDL supplies the borrowed HWND and HINSTANCE for the wgpu surface.
 
-To smoke test on Windows 10 or 11 x64, put both executables from
+To smoke test the window and graphics paths on Windows 10 or 11 x64, put probe.exe and present.exe from
 `target/platform-win64` beside `SDL_WIN/bin/SDL2.dll` and
 `WGPU_WIN/lib/wgpu_native.dll` in one test directory. Run these in PowerShell.
 
@@ -425,7 +425,7 @@ A probe with an empty slice and a later read are independent operations.
 Keep files stable while loading. Call `close_assets(move root)` once on all
 exit paths.
 
-The native adapter allows 32 concurrent roots. It pins each root with
+The native adapter allows 32 concurrent roots. On POSIX it pins each root with
 a directory descriptor and resolves each component with no-follow openat.
 Absolute paths, dot components, empty components, NULs, backslashes, colons,
 keys longer than 4096 bytes and components longer than 255 bytes are rejected.
@@ -433,8 +433,14 @@ Only regular files are read. Choose a trusted root and trusted parent path.
 The service does not isolate hostile mounts, hard links or concurrent changes
 to the directory tree. It does not expose write or directory listing calls.
 The [source ledger](reuse.json) identifies the exact Bloodshot helpers.
-Linux x86-64 was tested. The C adapter compiled for macOS arm64. Windows
-returns Unsupported for this service.
+Linux x86-64 was tested. The C adapter compiled for macOS arm64.
+
+**Windows x64 (experimental, cross-linked only).** The same AssetFiles
+entry points use Windows directory handles. The Windows implementation
+and test executable were compiled and linked in Linux. The Windows API
+behavior has **not** been verified at runtime. See the
+[Windows file smoke test](WINDOWS-FILES.md) for mount restrictions,
+reparse handling and local reproduction steps.
 
 **Browser.** `readSelected(file, capacity)` accepts a File from the caller
 and returns a promise. The application owns the resulting Uint8Array.
@@ -464,10 +470,10 @@ request, closes the root immediately and polls from Blood. It stages up to
 16 MiB and sleeps on Pending. A frame loop can instead poll once per frame.
 
 1. Call `platform_native.begin_read(root, key, limit)` on the main thread.
-   Started owns a copy of the key and a duplicate directory descriptor.
+   Started owns a copy of the key and a duplicate directory handle.
    Rejected creates no request. The same path restrictions as synchronous
    access apply. Eight slots each hold at most 64 KiB of file data, a
-   4096-byte key and one worker thread. Slot exhaustion returns Failed.
+   key of at most 4096 UTF-8 bytes and one worker thread. Slot exhaustion returns Failed.
 2. Call `poll_read(request, mut dst)` with a nonempty buffer. Poll doesn't
    wait for disk I/O. Consume only the prefix reported by Chunk. The worker
    waits until the application drains that chunk before reading more.

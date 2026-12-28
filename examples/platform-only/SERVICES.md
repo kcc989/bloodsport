@@ -10,7 +10,7 @@ Open only the effects your application needs. See the standalone
 | Keyboard and text | `poll_any`, or `poll_entry` for commits | Physical keys on canvas and `attachText` on an app-owned field | BSIR for physical events |
 | Controllers | `controllers` and routed events | `pollPads` then `controllers`, standard mapping only | Assign logical slots and replay |
 | Clipboard | Separate `Clipboard` effect on a live focused window | Secure context, explicit trusted action, asynchronous Clipboard API | Caller-owned byte slices |
-| Local asset reads | Separate `AssetFiles`, explicit rooted token | App-selected File, capped reads or staged chunks | Supply application bytes |
+| Local asset reads | Separate `AssetFiles`, explicit rooted token, [Windows cross-link only](WINDOWS-FILES.md) | App-selected File, capped reads or staged chunks | Supply application bytes |
 
 ## Run the clipboard example
 

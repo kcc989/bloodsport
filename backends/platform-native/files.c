@@ -238,6 +238,8 @@ int32_t bs_files_release(uint32_t token) {
     s->token = 0;
     return 1;
 }
+#elif defined(_WIN32)
+#include "files_windows.h"
 #else
 int64_t bs_files_root(const uint8_t *path, size_t len) {
     (void)path; (void)len; return -6;
