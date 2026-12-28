@@ -6,7 +6,7 @@ priv fn center(lane: u64) -> bloodsport.nav.Point {
     bloodsport.nav.Point { x: 8.0 + (lane%8).to_f32()*16.0, z: 6.0 + (lane/8).to_f32()*12.0 }
 }
 
-priv fn scaling(count: u64) needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn scaling(count: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let start = std.perf.now_ns()
     let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,60.0, 128.0,0.0,60.0, 128.0,0.0,0.0]
     let links: Vec<bloodsport.nav.Link> = []

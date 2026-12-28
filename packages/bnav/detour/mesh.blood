@@ -97,6 +97,14 @@ pub fn Tile.poly_info(tile: Tile, index: u64) -> Option<PolyInfo> {
     .Some(PolyInfo { area: p.area, region_id: p.reg, flags: p.flags })
 }
 
+/// Change the area and flags of a ground polygon before the tile goes into a mesh.
+pub fn Tile.set_poly(mut tile: Tile, index: u64, area: u8, flags: u16) -> bool {
+    if index >= tile.ground || area > WALKABLE_AREA { return false }
+    tile.polys[index].area = area
+    tile.polys[index].flags = flags
+    true
+}
+
 priv struct TileSlot {
     coord: TileCoord
     salt: u32
@@ -160,6 +168,20 @@ pub fn NavMesh.set_poly_area(mut mesh: NavMesh, id: PolyRef, area: u8) -> bool {
     if !mesh.is_valid(id) || area > WALKABLE_AREA { return false }
     mesh.tiles[id.tile.to_u64()].data.polys[id.index()].area = area
     true
+}
+
+/// Every ground polygon, in the order that the tiles were added.
+pub fn NavMesh.ground(mesh: NavMesh) -> Vec<PolyRef> {
+    let result: Vec<PolyRef> = []
+    for slot in mesh.locations.values_view() {
+        for i in 0..mesh.tiles[slot].data.ground { result.push(poly_id(slot, mesh.tiles[slot].salt, i)) }
+    }
+    result
+}
+
+/// True if the filter allows travel on this polygon.
+pub fn NavMesh.passes(mesh: NavMesh, id: PolyRef, filter: QueryFilter) -> bool {
+    mesh.is_valid(id) && pass_filter(filter, poly_at(mesh, id))
 }
 
 priv fn poly_at(mesh: NavMesh, id: PolyRef) -> view Poly from { mesh } {

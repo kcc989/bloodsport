@@ -1,7 +1,7 @@
 namespace nav_demo
 
 /// This application owns the waiting list, service time and acknowledgements.
-priv fn crossing_queue() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys.IoError } {
+priv fn crossing_queue() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let xyz: Vec<f32> = [
         0.0,0.0,0.0,0.0,0.0,4.0,14.0,0.0,4.0,14.0,0.0,0.0,
         18.0,0.0,0.0,18.0,0.0,4.0,24.0,0.0,4.0,24.0,0.0,0.0,

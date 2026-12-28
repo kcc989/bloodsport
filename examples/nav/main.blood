@@ -1,36 +1,34 @@
 namespace nav_demo
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    provide { bloodsport.nav.Detour } {
-        authored()?
-        tiled()?
-        updates()?
-        steering()?
-        scaling(50)?
-        scaling(200)?
-        replan()?
-        retained()?
-        bursts()?
-        crossing_queue()?
-        let grid = bloodsport.nav.Grid { width: 3, height: 2 }
-        let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
-        let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
-        let corners = Vec.filled(8, start)
-        let flags: Vec<u16> = [1, 0, 1, 1, 1, 1]
-        let t = std.perf.now_ns()
-        for _ in 0..1000 {
-            assert bloodsport.nav.path(grid, flags, start, goal, mut corners) is .Found(4)
-            assert corners[1].x == 1.0 && corners[1].z == 1.0
-            assert corners[2].x == 2.0 && corners[2].z == 1.0
-            assert corners[3].x == goal.x && corners[3].z == goal.z
-        }
-        let ns = (std.perf.now_ns() - t) / 1000
-        std.sys.Stdio.write_out("Detour mean ${ns} ns\n")?
+    authored()?
+    tiled()?
+    updates()?
+    steering()?
+    scaling(50)?
+    scaling(200)?
+    replan()?
+    retained()?
+    bursts()?
+    crossing_queue()?
+    let grid = bloodsport.nav.Grid { width: 3, height: 2 }
+    let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
+    let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
+    let corners = Vec.filled(8, start)
+    let flags: Vec<u16> = [1, 0, 1, 1, 1, 1]
+    let t = std.perf.now_ns()
+    for _ in 0..1000 {
+        assert bloodsport.nav.path(grid, flags, start, goal, mut corners) is .Found(4)
+        assert corners[1].x == 1.0 && corners[1].z == 1.0
+        assert corners[2].x == 2.0 && corners[2].z == 1.0
+        assert corners[3].x == goal.x && corners[3].z == goal.z
     }
+    let ns = (std.perf.now_ns() - t) / 1000
+    std.sys.Stdio.write_out("Detour mean ${ns} ns\n")?
 }
 
 /// Ten inclined triangles surround an open notch between x=1 and x=2.
-priv fn authored() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn authored() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let xyz: Vec<u16> = [
         0,0,0, 1,0,0, 2,0,0, 3,0,0,
         0,1,1, 1,1,1, 2,1,1, 3,1,1,
@@ -65,7 +63,7 @@ priv fn authored() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sy
     std.sys.Stdio.write_out("Inclined mesh build ${build_ns} ns, mean route ${mean_ns} ns\n")?
 }
 
-priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn tiled() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let positions: Vec<f32> = [
         0.0,0.0,0.0, 0.0,0.0,4.0, 14.0,0.0,4.0, 14.0,0.0,0.0,
         18.0,0.0,0.0, 18.0,0.0,4.0, 24.0,0.0,4.0, 24.0,0.0,0.0,
@@ -136,7 +134,7 @@ priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.I
 }
 
 /// Both queries see the same snapshot. The application applies movement.
-priv fn steering() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn steering() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let east = bloodsport.nav.Point { x: 1.0, z: 0.0 }
     let west = bloodsport.nav.Point { x: -1.0, z: 0.0 }
     let settings = bloodsport.nav.Avoidance { speed: 1.0 }
@@ -171,7 +169,7 @@ priv fn steering() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sy
     std.sys.Stdio.write_out("Two-disc avoidance and integration, mean step ${mean} ns\n")?
 }
 
-priv fn retained() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys.IoError } {
+priv fn retained() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let xyz: Vec<f32> = [0.0,0.0,0.0,0.0,0.0,12.0,16.0,0.0,12.0,16.0,0.0,0.0]
     let links: Vec<bloodsport.nav.Link> = []
     let .Some(m)=bloodsport.nav.bake(bloodsport.nav.Bake {},xyz,[0,1,2,0,2,3],links) else { assert false; return }

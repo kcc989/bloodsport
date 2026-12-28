@@ -1,68 +1,64 @@
 namespace bloodsport.nav
 
 test "Tiled rebuild is atomic, retires aliases and snapshots retain blockers" {
-    provide { Detour } {
-        let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,4.0, 16.0,0.0,4.0, 16.0,0.0,0.0]
-        let tris: Vec<u32> = [0,1,2, 0,2,3]
-        let links: Vec<Link> = []
-        let a = Position { x: 2.0, y: 0.0, z: 2.0 }
-        let b = Position { x: 14.0, y: 0.0, z: 2.0 }
-        let f = Filter { radius: 0.25 }
-        let out = Vec.filled(8, a)
-        let .Some(mesh) = bake(Bake {}, xyz, tris, links) else { assert false; return }
-        let .Some(saved) = mesh.snapshot() else { assert false; return }
-        assert saved.len() == 120
-        assert restore(saved[0..119]) is .None
-        saved[3] = 50
-        assert restore(saved) is .None
-        saved[3] = 49
-        saved[96] = 99
-        assert restore(saved) is .None
-        saved[96] = 0
-        let low = Position { x: 7.0, y: -1.0, z: -1.0 }
-        let high = Position { x: 9.0, y: 1.0, z: 5.0 }
-        let wall = Blocker { low, high }
-        let gone = Blocker { low: Position { x: -1.0, y: -1.0, z: -1.0 },
-            high: Position { x: 17.0, y: 1.0, z: 5.0 } }
-        let many = Vec.filled(257, wall)
-        assert mesh.obstacles(many) is .None
-        assert mesh.obstacles([Blocker { low: high, high: low }]) is .None
-        assert mesh.obstacles([gone]) is .None
-        assert mesh.route(f, a, b, mut out) is .Found(2)
-        let clear: Vec<Blocker> = []
-        let .Some(split) = mesh.obstacles([wall]) else { assert false; return }
-        assert mesh.route(f, a, b, mut out) is .Closed
-        assert mesh.snapshot() is .None && mesh.obstacles(clear) is .None && !mesh.close()
-        assert split.route(f, a, b, mut out) is .Unreachable
-        let .Some(bytes) = split.snapshot() else { assert false; return }
-        assert split.close()
-        let .Some(copy) = restore(bytes) else { assert false; return }
-        assert copy.route(f, a, b, mut out) is .Unreachable
-        let .Some(opened) = copy.obstacles(clear) else { assert false; return }
-        assert !copy.close() && opened.route(f, a, b, mut out) is .Found(2)
-        assert opened.close()
-        let .Some(original) = restore(saved) else { assert false; return }
-        assert original.route(f, a, b, mut out) is .Found(2)
-        assert original.close()
-    }
+    let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,4.0, 16.0,0.0,4.0, 16.0,0.0,0.0]
+    let tris: Vec<u32> = [0,1,2, 0,2,3]
+    let links: Vec<Link> = []
+    let a = Position { x: 2.0, y: 0.0, z: 2.0 }
+    let b = Position { x: 14.0, y: 0.0, z: 2.0 }
+    let f = Filter { radius: 0.25 }
+    let out = Vec.filled(8, a)
+    let .Some(mesh) = bake(Bake {}, xyz, tris, links) else { assert false; return }
+    let .Some(saved) = mesh.snapshot() else { assert false; return }
+    assert saved.len() == 120
+    assert restore(saved[0..119]) is .None
+    saved[3] = 50
+    assert restore(saved) is .None
+    saved[3] = 49
+    saved[96] = 99
+    assert restore(saved) is .None
+    saved[96] = 0
+    let low = Position { x: 7.0, y: -1.0, z: -1.0 }
+    let high = Position { x: 9.0, y: 1.0, z: 5.0 }
+    let wall = Blocker { low, high }
+    let gone = Blocker { low: Position { x: -1.0, y: -1.0, z: -1.0 },
+        high: Position { x: 17.0, y: 1.0, z: 5.0 } }
+    let many = Vec.filled(257, wall)
+    assert mesh.obstacles(many) is .None
+    assert mesh.obstacles([Blocker { low: high, high: low }]) is .None
+    assert mesh.obstacles([gone]) is .None
+    assert mesh.route(f, a, b, mut out) is .Found(2)
+    let clear: Vec<Blocker> = []
+    let .Some(split) = mesh.obstacles([wall]) else { assert false; return }
+    assert mesh.route(f, a, b, mut out) is .Closed
+    assert mesh.snapshot() is .None && mesh.obstacles(clear) is .None && !mesh.close()
+    assert split.route(f, a, b, mut out) is .Unreachable
+    let .Some(bytes) = split.snapshot() else { assert false; return }
+    assert split.close()
+    let .Some(copy) = restore(bytes) else { assert false; return }
+    assert copy.route(f, a, b, mut out) is .Unreachable
+    let .Some(opened) = copy.obstacles(clear) else { assert false; return }
+    assert !copy.close() && opened.route(f, a, b, mut out) is .Found(2)
+    assert opened.close()
+    let .Some(original) = restore(saved) else { assert false; return }
+    assert original.route(f, a, b, mut out) is .Found(2)
+    assert original.close()
 }
 
 test "empty tiles, redundant masks and removal reuse unchanged geometry" {
-    provide { Detour } {
-        let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,4.0, 32.0,0.0,4.0, 32.0,0.0,0.0]
-        let links: Vec<Link> = []
-        let .Some(mesh) = bake(Bake {}, xyz, [0,1,2,0,2,3], links) else { assert false; return }
-        let low = Position { x: 7.5, y: -1.0, z: -1.0 }
-        let high = Position { x: 16.5, y: 1.0, z: 5.0 }
-        let box = Blocker { low, high }
-        let clear: Vec<Blocker> = []
-        assert mesh.rasterized() == 4
-        let .Some(split) = mesh.obstacles([box]) else { assert false; return }
-        assert mesh.rasterized() == 0 && split.rasterized() == 3 && split.tiles() == 3
-        let .Some(same) = split.obstacles([box,box]) else { assert false; return }
-        assert same.rasterized() == 0 && same.tiles() == 3
-        let .Some(joined) = same.obstacles(clear) else { assert false; return }
-        assert joined.rasterized() == 3 && joined.tiles() == 4
-        assert joined.close()
-    }
+    let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,4.0, 32.0,0.0,4.0, 32.0,0.0,0.0]
+    let links: Vec<Link> = []
+    let .Some(mesh) = bake(Bake {}, xyz, [0,1,2,0,2,3], links) else { assert false; return }
+    let low = Position { x: 7.5, y: -1.0, z: -1.0 }
+    let high = Position { x: 16.5, y: 1.0, z: 5.0 }
+    let box = Blocker { low, high }
+    let clear: Vec<Blocker> = []
+    assert mesh.rasterized() == 4
+    let .Some(split) = mesh.obstacles([box]) else { assert false; return }
+    assert mesh.rasterized() == 0 && split.rasterized() == 3 && split.tiles() == 3
+    let .Some(same) = split.obstacles([box,box]) else { assert false; return }
+    assert same.rasterized() == 0 && same.tiles() == 3
+    let .Some(joined) = same.obstacles(clear) else { assert false; return }
+    assert joined.rasterized() == 3 && joined.tiles() == 4
+    assert joined.close()
 }

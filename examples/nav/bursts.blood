@@ -1,7 +1,7 @@
 namespace nav_demo
 
 /// Measure route request batches, without imposing a motion or queue model.
-priv fn bursts() needs {bloodsport.nav.Detour,std.sys.Stdio} fails {std.sys.IoError} {
+priv fn bursts() needs {std.sys.Stdio} fails {std.sys.IoError} {
     let bytes=Vec.filled(512,0u8)
     let size=recipe(2,mut bytes)
     let .Some(mesh)=bloodsport.nav.restore(bytes[0..size.to_u64()]) else {assert false; return}

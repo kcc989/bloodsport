@@ -2,7 +2,7 @@ namespace nav_demo
 
 /// Produce public BSN1 bytes for the browser parity fixture.
 @export("bs_nav_recipe")
-pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
+pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 {
     if blocked == 2 { return layered(45.0,mut bytes) }
     if blocked == 3 { return layered(13.0,mut bytes) }
     if blocked == 4 { return layered(15.0,mut bytes) }
@@ -31,7 +31,7 @@ pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detou
     saved.len().to_u32()
 }
 
-priv fn layered(slope: f32,mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
+priv fn layered(slope: f32,mut bytes: [u8]) -> u32 {
     // Three contiguous floor strips, an alternate path behind them,
     // and an overlapping elevated ramp that rises four units.
     let xyz: Vec<f32> = [
@@ -55,7 +55,7 @@ priv fn layered(slope: f32,mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour
 }
 
 @export("bs_nav_lines")
-pub fn native_lines(bytes: [u8], mask: u16, mut lines: [bloodsport.nav.DebugLine]) -> i32 needs { bloodsport.nav.Detour } {
+pub fn native_lines(bytes: [u8], mask: u16, mut lines: [bloodsport.nav.DebugLine]) -> i32 {
     let .Some(mesh) = bloodsport.nav.restore(bytes) else { return -1 }
     defer { let _ = mesh.close() }
     let .Found(n) = mesh.debug(bloodsport.nav.Filter { include_flags:mask },mut lines) else { return -2 }
@@ -64,7 +64,7 @@ pub fn native_lines(bytes: [u8], mask: u16, mut lines: [bloodsport.nav.DebugLine
 
 /// Sample both storeys at identical XZ, including the tile seam at X=8.
 @export("bs_nav_profile")
-pub fn profile(bytes: [u8], mut heights: [f32]) -> bool needs { bloodsport.nav.Detour } {
+pub fn profile(bytes: [u8], mut heights: [f32]) -> bool {
     if heights.len()!=98 { return false }
     let .Some(mesh)=bloodsport.nav.restore(bytes) else { return false }
     defer { let _=mesh.close() }
@@ -85,7 +85,7 @@ pub fn profile(bytes: [u8], mut heights: [f32]) -> bool needs { bloodsport.nav.D
 
 /// Replay the same 1,000 live area changes timed by the browser proof.
 @export("bs_nav_access")
-pub fn access(bytes:[u8]) -> u64 needs {bloodsport.nav.Detour} {
+pub fn access(bytes:[u8]) -> u64 {
     let .Some(mesh)=bloodsport.nav.restore(bytes) else {return 0}
     defer {let _=mesh.close()}
     let .Some(first)=mesh.closed_areas([1,2]) else {return 0}
@@ -113,7 +113,7 @@ pub fn access(bytes:[u8]) -> u64 needs {bloodsport.nav.Detour} {
 /// Load one row of a 4 by 3 stacked recipe. Report each floor's reachable
 /// frontier and compare restored endpoints with a separately built oracle.
 @export("bs_nav_stream")
-pub fn stream(bytes:[u8],mut stats:[f32]) -> bool needs {bloodsport.nav.Detour} {
+pub fn stream(bytes:[u8],mut stats:[f32]) -> bool {
     if stats.len()!=14 {return false}
     let a=bloodsport.nav.TileCoord {x:0,z:0}
     let b=bloodsport.nav.TileCoord {x:1,z:0}

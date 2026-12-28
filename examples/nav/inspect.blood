@@ -3,7 +3,7 @@ namespace nav_demo
 /// The sample app owns the handle, actor buffer and line list. Commands
 /// 0 initialize, 1 advance, 2 place barrier, 3 remove barrier, 4 close.
 @export("bs_inspect")
-pub fn inspect_step(command: u32, blocked: u32, mut handle: [bloodsport.nav.Mesh], mut actors: [bloodsport.nav.Motion], mut lines: [bloodsport.nav.DebugLine]) -> i32 needs { bloodsport.nav.Detour } {
+pub fn inspect_step(command: u32, blocked: u32, mut handle: [bloodsport.nav.Mesh], mut actors: [bloodsport.nav.Motion], mut lines: [bloodsport.nav.DebugLine]) -> i32 {
     if handle.len() != 1 || actors.len() != 16 || command > 4 { return -1 }
     if command == 4 { return if handle[0].close() { 0 } else { -4 } }
     let scene = intersection()

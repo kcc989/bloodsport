@@ -41,6 +41,12 @@ pub fn Query.new(max_nodes: u64) -> Query fails { QueryError } {
     Query { max_nodes, lookup: Map.new() }
 }
 
+/// Change the node budget and keep the storage.
+pub fn Query.set_limit(mut q: Query, max_nodes: u64) fails { QueryError } {
+    if max_nodes == 0 || max_nodes > 65535 { fail .InvalidLimit }
+    q.max_nodes = max_nodes
+}
+
 /// A path can finish at the nearest reachable polygon. Check complete before treating it as success.
 /// out_of_nodes records whether the budget prevented any expansion, even on a complete path.
 pub struct Corridor {

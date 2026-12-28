@@ -17,39 +17,6 @@ pub struct Grid {
 /// Supported input is one flat tile of unit squares, up to 64 by 64.
 pub const MAX_SIDE: u32 = 64
 
-pub extern service Detour {
-    fn keep_heights(key:u64,bytes:[u8],budget:u32) -> u64 = "bs_detour_keep_heights"
-    fn heights(key:u64,bytes:[u8],budget:u32) -> u64 = "bs_detour_heights"
-    fn window(key:u64,bytes:[u8],cells:[TileCoord],changes:u32) -> u64 = "bs_detour_window"
-    fn areas(key:u64,closed:[u32]) -> u64 = "bs_detour_areas"
-    fn passage(key: u64, id: i32, mut out: [Passage]) -> i32 = "bs_detour_passage"
-    fn ack(key: u64, id: i32, link: u32, tolerance: f32) -> i32 = "bs_detour_ack"
-    fn retarget(key: u64, id: i32, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_retarget"
-    fn plan(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_plan"
-    fn journey(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_journey"
-    fn follow(key: u64, id: i32, proposed: [Position], mut out: [Position]) -> i32 = "bs_detour_follow"
-    fn forget(key: u64, id: i32) -> i32 = "bs_detour_forget"
-    fn slide(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, mut out: [Position]) -> i32 = "bs_detour_slide"
-    fn debug(key: u64, include_mask: u16, exclude_mask: u16, mut out: [DebugLine]) -> i32 = "bs_detour_debug"
-    fn surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> u64 = "bs_detour_surfaces"
-    fn detail(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, crossings: i32, costs: [f32], mut out: [Corner]) -> i32 = "bs_detour_detail"
-    fn snapshot(key: u64, mut bytes: [u8]) -> u32 = "bs_detour_snapshot"
-    fn restore(bytes: [u8]) -> u64 = "bs_detour_restore"
-    fn carry(key: u64, parent: u64, id: i32) -> i32 = "bs_detour_carry"
-    fn selective(key: u64, boxes: [Blocker], budget: u32) -> u64 = "bs_detour_selective"
-    fn limited(key: u64, boxes: [Blocker], budget: u32) -> u64 = "bs_detour_limited"
-    fn obstacles(key: u64, boxes: [Blocker]) -> u64 = "bs_detour_obstacles"
-    fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance, mut result: Point) -> i32 = "bs_detour_avoid"
-    fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> u64 = "bs_detour_bake"
-    fn rasterized(key: u64) -> i32 = "bs_detour_rasterized"
-    fn tiles(key: u64) -> i32 = "bs_detour_tiles"
-    fn create(xyz: [u16], triangles: [u16], flags: [u16]) -> u64 = "bs_detour_create"
-    fn destroy(key: u64) -> i32 = "bs_detour_destroy"
-    fn search(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, route: i32, mut out: [Position]) -> i32 = "bs_detour_search"
-    fn marked(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, route: i32, mut out: [Position], mut marks: [u32]) -> i32 = "bs_detour_marked"
-    fn query(w: u32, h: u32, flags: [u16], include_mask: u16, exclude_mask: u16, start: Point, goal: Point, mut corners: [Point]) -> i32 = "bs_detour_path"
-}
-
 pub enum Path {
     Found(u64),
     Invalid,
@@ -59,21 +26,9 @@ pub enum Path {
     Closed,
 }
 
-/// Row-major unit cells. Only Found writes to corners. No native state survives this call.
-pub fn path(grid: Grid, flags: [u16], start: Point, goal: Point, mut corners: [Point]) -> Path needs { Detour } {
-    let n = Detour.query(grid.width, grid.height, flags, grid.include_flags, grid.exclude_flags, start, goal, mut corners)
-    result_of(n)
-}
-
-priv fn result_of(n: i32) -> Path {
-    if n > 0 { return .Found(n.to_u64()) }
-    match n {
-        0 => .Unreachable,
-        -1 => .Invalid,
-        -2 => .BufferTooSmall,
-        -4 => .Closed,
-        _ => .BackendError,
-    }
+/// Row-major unit cells. Only Found writes to corners. The mesh lasts for this call only.
+pub fn path(grid: Grid, flags: [u16], start: Point, goal: Point, mut corners: [Point]) -> Path {
+    grid_path(grid, flags, start, goal, mut corners)
 }
 
 @repr(C) @derive(Copy)
@@ -97,22 +52,28 @@ pub struct Mesh {
 }
 
 /// Build from packed XYZ triples, clockwise XZ triangle indices and one flag per triangle.
-pub fn build(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<Mesh> needs { Detour } {
-    let key = Detour.create(xyz, triangles, flags)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn build(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<Mesh> {
+    let .Some(s) = polygon_state(xyz, triangles, flags) else { return .None }
+    .Some(Mesh { key: std.hot.box_new<State>(move s) })
 }
 
-pub fn Mesh.close(m: Mesh) -> bool needs { Detour } {
-    Detour.destroy(m.key) == 1
+pub fn Mesh.close(m: Mesh) -> bool {
+    std.hot.try_box_drop<State>(m.key)
 }
 
 /// Writes one projected point into out[0] on success.
-pub fn Mesh.nearest(m: Mesh, f: Filter, point: Position, mut out: [Position]) -> Path needs { Detour } {
-    result_of(Detour.search(m.key, f.include_flags, f.exclude_flags, f.radius, point, point, 0, mut out))
+pub fn Mesh.nearest(m: Mesh, f: Filter, point: Position, mut out: [Position]) -> Path {
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = nearest_in(mut open.state, f, point, mut out)
+    close_state(move open)
+    result
 }
 
-pub fn Mesh.route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
-    result_of(Detour.search(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out))
+pub fn Mesh.route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path {
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = route_in(mut open.state, f, start, goal, mut out)
+    close_state(move open)
+    result
 }
 
 /// Horizontal cell size, vertical cell height and maximum slope in degrees.
@@ -138,20 +99,22 @@ pub struct Link {
     pub id: u32
 }
 
-pub fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> Option<Mesh> needs { Detour } {
-    let key = Detour.bake(config, xyz, indices, links)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> Option<Mesh> {
+    bake_recipe(Recipe { config, xyz: xyz.to_vec(), indices: indices.to_vec(), links: links.to_vec() })
 }
 
-/// Tiles sent through Recast in this generation, including empty cells.
-pub fn Mesh.rasterized(m: Mesh) -> i32 needs { Detour } { Detour.rasterized(m.key) }
+/// Tiles baked in this generation, including empty cells.
+pub fn Mesh.rasterized(m: Mesh) -> i32 { std.hot.try_with_box<State, i32>(m.key, { s => s.rasterized }) ?? 0 }
 
-pub fn Mesh.tiles(m: Mesh) -> i32 needs { Detour } { Detour.tiles(m.key) }
+pub fn Mesh.tiles(m: Mesh) -> i32 { std.hot.try_with_box<State, i32>(m.key, { s => s.tiles }) ?? 0 }
 
 /// Marks[i] is zero for ground or the authored ID at a connection departure.
-pub fn Mesh.marked_route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position], mut marks: [u32]) -> Path needs { Detour } {
+pub fn Mesh.marked_route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position], mut marks: [u32]) -> Path {
     if marks.len() == 0 { return .BufferTooSmall }
-    result_of(Detour.marked(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out, mut marks))
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = marked_in(mut open.state, f, start, goal, mut out, mut marks)
+    close_state(move open)
+    result
 }
 
 @repr(C) @derive(Copy)
@@ -161,43 +124,35 @@ pub struct Blocker {
 }
 
 /// Replace all blockers. Only success retires this mesh and all aliases.
-pub fn Mesh.obstacles(m: Mesh, boxes: [Blocker]) -> Option<Mesh> needs { Detour } {
-    let key = Detour.obstacles(m.key, boxes)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn Mesh.obstacles(m: Mesh, boxes: [Blocker]) -> Option<Mesh> {
+    m.obstacles_bounded(boxes, 64)
 }
 
 /// Refuse an update before rasterizing more than budget tiles (0..64).
 /// Failure leaves this generation live, including all retained corridors.
-pub fn Mesh.obstacles_bounded(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> needs { Detour } {
-    let key = Detour.limited(m.key, boxes, budget)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn Mesh.obstacles_bounded(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> {
+    replace_boxes(m, boxes, budget, false)
 }
 
 /// Close the old generation but retain verified direct ground candidates for carry().
-pub fn Mesh.obstacles_selective(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> needs { Detour } {
-    let key = Detour.selective(m.key, boxes, budget)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn Mesh.obstacles_selective(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> {
+    replace_boxes(m, boxes, budget, true)
 }
 
 /// Consume a verified candidate once. None requires a fresh plan.
-pub fn Mesh.carry(m: Mesh, old: Corridor) -> Option<Corridor> needs { Detour } {
-    let id = Detour.carry(m.key,old.mesh.key,old.id)
-    if id>0 { .Some(Corridor {mesh:m,id}) } else { .None }
+pub fn Mesh.carry(m: Mesh, old: Corridor) -> Option<Corridor> {
+    let id = std.hot.try_with_box_mut<State, i32>(m.key, { mut s => carry_in(mut s, old.mesh.key, old.id) }) ?? 0
+    if id > 0 { .Some(Corridor { mesh: m, id }) } else { .None }
 }
 
 /// Serialize a tiled bake recipe, including links and active obstacles.
-pub fn Mesh.snapshot(m: Mesh) -> Option<Vec<u8>> needs { Detour } {
-    let empty: Vec<u8> = []
-    let size = Detour.snapshot(m.key, mut empty)
-    if size == 0 { return .None }
-    let bytes: Vec<u8> = Vec.filled(size.to_u64(), 0)
-    if Detour.snapshot(m.key, mut bytes) != size { return .None }
-    .Some(move bytes)
+pub fn Mesh.snapshot(m: Mesh) -> Option<Vec<u8>> {
+    std.hot.try_with_box<State, Option<Vec<u8>>>(m.key, { s => snapshot_of(s) }) ?? .None
 }
 
-pub fn restore(bytes: [u8]) -> Option<Mesh> needs { Detour } {
-    let key = Detour.restore(bytes)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn restore(bytes: [u8]) -> Option<Mesh> {
+    let .Some(recipe) = decode(bytes) else { return .None }
+    bake_recipe(move recipe)
 }
 
 /// One surface per triangle. Every occurrence of an area must share its flags.
@@ -207,9 +162,11 @@ pub struct Surface {
     pub flags: u16 = 1
 }
 
-pub fn bake_surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> Option<Mesh> needs { Detour } {
-    let key = Detour.surfaces(config, xyz, indices, links, surfaces)
-    if key == 0 { .None } else { .Some(Mesh { key }) }
+pub fn bake_surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> Option<Mesh> {
+    if surfaces.len() == 0 { return .None }
+    bake_recipe(Recipe {
+        config, xyz: xyz.to_vec(), indices: indices.to_vec(), links: links.to_vec(), surfaces: surfaces.to_vec()
+    })
 }
 
 @derive(Copy)
@@ -233,22 +190,14 @@ pub enum Route {
     Closed,
 }
 
-/// A partial route ends on the final polygon reached by Detour.
+/// A partial route ends on the last polygon that the search reached.
 /// Costs are indexed by area. Unspecified entries default to one.
 pub fn Mesh.detail(m: Mesh, filter: Filter, start: Position, goal: Position,
-    crossings: Crossings, costs: [f32], mut out: [Corner]) -> Route needs { Detour } {
-    let mode: i32 = match crossings { .Turns => 0, .Areas => 1, .All => 2 }
-    let n = Detour.detail(m.key, filter.include_flags, filter.exclude_flags, filter.radius,
-        start, goal, mode, costs, mut out)
-    if n > 0 { return .Complete(n.to_u64()) }
-    if n < -10000 { return .Partial((-10000-n).to_u64()) }
-    match n {
-        0 => .Unreachable,
-        -1 => .Invalid,
-        -2 => .BufferTooSmall,
-        -4 => .Closed,
-        _ => .BackendError,
-    }
+    crossings: Crossings, costs: [f32], mut out: [Corner]) -> Route {
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = detail_in(mut open.state, filter, start, goal, crossings, costs, mut out)
+    close_state(move open)
+    result
 }
 
 /// World-space edge, ready for a caller-owned line list.
@@ -262,10 +211,11 @@ pub struct DebugLine {
 }
 
 /// Ground edges of matching polygons. Shared portals appear from both sides.
-pub fn Mesh.debug(m: Mesh, f: Filter, mut out: [DebugLine]) -> Path needs { Detour } {
-    let count = Detour.debug(m.key,f.include_flags,f.exclude_flags,mut out)
-    if count == 0 { return .Found(0) }
-    result_of(count)
+pub fn Mesh.debug(m: Mesh, f: Filter, mut out: [DebugLine]) -> Path {
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = debug_in(open.state, f, mut out)
+    close_state(move open)
+    result
 }
 
 /// Append consecutive route segments to a supplied slice. No allocation.
@@ -279,8 +229,11 @@ pub fn debug_route(points: [Position], tag: u32, mut out: [DebugLine]) -> Path {
 
 /// Constrain a short proposed XZ move to reachable ground, sampling height
 /// on the final polygon. Radius controls start projection only.
-pub fn Mesh.slide(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
-    result_of(Detour.slide(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,mut out))
+pub fn Mesh.slide(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path {
+    let .Some(open) = open_state(m.key) else { return .Closed }
+    let result = slide_in(mut open.state, f, start, goal, mut out)
+    close_state(move open)
+    result
 }
 
 /// A retained ground path tied to exactly one mesh generation.
@@ -300,33 +253,37 @@ pub enum Planning {
     BackendError,
 }
 
-priv fn planning(m: Mesh, id: i32) -> Planning {
-    if id>0 { return .Ready(Corridor {mesh:m,id}) }
-    match id {
-        0 => .Unreachable,
-        -1 => .Invalid,
-        -4 => .Closed,
-        -5 => .Full,
+priv fn start_plan(m: Mesh, jumps: bool, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning {
+    let planned = std.hot.try_with_box_mut<State, LanePlan>(m.key, { mut s => plan_in(mut s, jumps, 0, f, start, goal, costs) })
+    match planned ?? .Closed {
+        .Ready(id) => .Ready(Corridor { mesh: m, id }),
+        .Unreachable => .Unreachable,
+        .Invalid => .Invalid,
+        .Closed => .Closed,
+        .Full => .Full,
         _ => .BackendError,
     }
 }
 
-pub fn Mesh.try_plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning needs { Detour } {
-    planning(m,Detour.plan(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs))
+pub fn Mesh.try_plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning {
+    start_plan(m, false, f, start, goal, costs)
 }
 
-pub fn Mesh.plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
+pub fn Mesh.plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> {
     let .Ready(c)=m.try_plan(f,start,goal,costs) else { return .None }
     .Some(c)
 }
 
 /// Empty input inspects the current funnel. One XYZ requests a local move.
-pub fn Corridor.follow(c: Corridor, proposed: [Position], mut out: [Position]) -> Path needs { Detour } {
-    result_of(Detour.follow(c.mesh.key,c.id,proposed,mut out))
+pub fn Corridor.follow(c: Corridor, proposed: [Position], mut out: [Position]) -> Path {
+    let .Some(open) = open_state(c.mesh.key) else { return .Closed }
+    let result = follow_in(mut open.state, c.id, proposed, mut out)
+    close_state(move open)
+    result
 }
 
-pub fn Corridor.close(c: Corridor) -> bool needs { Detour } {
-    Detour.forget(c.mesh.key,c.id) == 1
+pub fn Corridor.close(c: Corridor) -> bool {
+    std.hot.try_with_box_mut<State, bool>(c.mesh.key, { mut s => forget_in(mut s, c.id) }) ?? false
 }
 
 @derive(Copy)
@@ -370,26 +327,32 @@ pub struct Passage {
 }
 
 /// Opt in to links. Follow returns only the current ground leg.
-pub fn Mesh.try_journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning needs { Detour } {
-    planning(m,Detour.journey(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs))
+pub fn Mesh.try_journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning {
+    start_plan(m, true, f, start, goal, costs)
 }
 
-pub fn Mesh.journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
+pub fn Mesh.journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> {
     let .Ready(c)=m.try_journey(f,start,goal,costs) else { return .None }
     .Some(c)
 }
 
-pub fn Corridor.passage(c: Corridor, mut out: [Passage]) -> Path needs { Detour } {
-    result_of(Detour.passage(c.mesh.key,c.id,mut out))
+pub fn Corridor.passage(c: Corridor, mut out: [Passage]) -> Path {
+    let .Some(open) = open_state(c.mesh.key) else { return .Closed }
+    let result = passage_in(open.state, c.id, mut out)
+    close_state(move open)
+    result
 }
 
 /// Call only after the application completes the authored traversal.
-pub fn Corridor.acknowledge(c: Corridor, link: u32, tolerance: f32) -> Path needs { Detour } {
-    result_of(Detour.ack(c.mesh.key,c.id,link,tolerance))
+pub fn Corridor.acknowledge(c: Corridor, link: u32, tolerance: f32) -> Path {
+    let .Some(open) = open_state(c.mesh.key) else { return .Closed }
+    let result = acknowledge_in(mut open.state, c.id, link, tolerance)
+    close_state(move open)
+    result
 }
 
 /// Replan from an authoritative application pose. Failure preserves a live route.
-pub fn Corridor.recover_journey(c: Corridor, mesh: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
+pub fn Corridor.recover_journey(c: Corridor, mesh: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> {
     let .Some(next)=mesh.journey(f,start,goal,costs) else { return .None }
     let _=c.close()
     .Some(next)
@@ -406,14 +369,14 @@ pub enum Retarget {
 
 /// Replace the ground path in this slot from a caller-confirmed pose.
 /// All aliases see the new path on success. Failure preserves the old path.
-pub fn Corridor.retarget(c: Corridor, f: Filter, start: Position, goal: Position, costs: [f32]) -> Retarget needs { Detour } {
-    let id=Detour.retarget(c.mesh.key,c.id,f.include_flags,f.exclude_flags,f.radius,start,goal,costs)
-    if id>0 { return .Updated }
-    match id {
-        0 => .Unreachable,
-        -1 => .Invalid,
-        -4 => .Closed,
-        -6 => .PendingPassage,
+pub fn Corridor.retarget(c: Corridor, f: Filter, start: Position, goal: Position, costs: [f32]) -> Retarget {
+    let planned = std.hot.try_with_box_mut<State, LanePlan>(c.mesh.key, { mut s => plan_in(mut s, false, c.id, f, start, goal, costs) })
+    match planned ?? .Closed {
+        .Ready(_) => .Updated,
+        .Unreachable => .Unreachable,
+        .Invalid => .Invalid,
+        .Closed => .Closed,
+        .PendingPassage => .PendingPassage,
         _ => .BackendError,
     }
 }
@@ -579,10 +542,8 @@ pub fn RestLeg.velocity(leg:RestLeg,tick:u32) -> Option<f32> {
 
 /// Replace the temporary closure set for ground areas 0..62. Submit an
 /// empty list to restore authored flags. Success retires all old handles.
-pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> needs {Detour} {
-    let key=Detour.areas(m.key,closed)
-    if key==0 {return .None}
-    .Some(Mesh {key})
+pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> {
+    close_areas(m, closed)
 }
 
 /// Stable XZ coordinates relative to the baked recipe's minimum corner.
@@ -590,33 +551,25 @@ pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> needs {Detour} {
 pub struct TileCoord { pub x:u32, pub z:u32 }
 
 /// Rasterize only the requested grid cells from a complete BSN recipe.
-pub fn restore_tiles(bytes:[u8],cells:[TileCoord],changes:u32) -> Option<Mesh> needs {Detour} {
-    let key=Detour.window(0,bytes,cells,changes)
-    if key==0 {return .None}
-    .Some(Mesh {key})
+pub fn restore_tiles(bytes:[u8],cells:[TileCoord],changes:u32) -> Option<Mesh> {
+    let .Some(recipe) = decode(bytes) else { return .None }
+    bake_window(move recipe, cells, changes)
 }
 
 /// Replace the complete active set. Count activations and evictions against
 /// changes. Success publishes a new generation and retires all corridors.
-pub fn Mesh.stream(m:Mesh,cells:[TileCoord],changes:u32) -> Option<Mesh> needs {Detour} {
-    let empty:Vec<u8>=[]
-    let key=Detour.window(m.key,empty,cells,changes)
-    if key==0 {return .None}
-    .Some(Mesh {key})
+pub fn Mesh.stream(m:Mesh,cells:[TileCoord],changes:u32) -> Option<Mesh> {
+    move_window(m, cells, changes)
 }
 
 /// Replace vertex heights in a fully resident BSN2 recipe. The grid, global
 /// bounds, indices and tags must match. Success retires every old corridor.
-pub fn Mesh.replace_heights(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> needs {Detour} {
-    let key=Detour.heights(m.key,bytes,budget)
-    if key==0 {return .None}
-    .Some(Mesh {key})
+pub fn Mesh.replace_heights(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> {
+    change_heights(m, bytes, budget, false)
 }
 
 /// Retain only verified direct ground candidates on unchanged columns.
 /// Claim once with carry(). Replan for new goals, filters or optimality.
-pub fn Mesh.replace_heights_selective(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> needs {Detour} {
-    let key=Detour.keep_heights(m.key,bytes,budget)
-    if key==0 {return .None}
-    .Some(Mesh {key})
+pub fn Mesh.replace_heights_selective(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> {
+    change_heights(m, bytes, budget, true)
 }

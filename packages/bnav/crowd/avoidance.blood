@@ -43,6 +43,8 @@ pub struct Avoidance {
     priv pattern: Vec<(f32, f32)> = []
 }
 
+pub fn Avoidance.new() -> Avoidance { Avoidance {} }
+
 // The sampling pattern has two rings of seven points. These are the cosine and sine of
 // one seventh and one fourteenth of a turn. Fixed values give the same result on all systems.
 priv const SEVENTH: (f32, f32) = (0.623489738, 0.781831503)

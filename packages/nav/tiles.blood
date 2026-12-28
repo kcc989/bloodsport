@@ -1,0 +1,221 @@
+namespace bloodsport.nav
+
+priv const MAX_POLYGONS: u64 = 4096
+
+// The voxels that one blocker covers in a padded tile. Two sets of blockers with the same
+// voxels bake the same tile, whatever their order.
+@derive(Copy, Eq)
+priv struct Mask {
+    x0: i32
+    x1: i32
+    z0: i32
+    z1: i32
+    y0: i32
+    y1: i32
+}
+
+// A baked tile before it is connected to a mesh. A cell without ground stays resident.
+priv struct BakedCell {
+    mask: Vec<Mask>
+    tile: Option<bnav.Tile>
+}
+
+priv enum NextCell {
+    Vacant,
+    Keep,
+    Fresh(BakedCell),
+}
+
+priv struct Assembly {
+    mesh: bnav.NavMesh
+    cells: Vec<NextCell>
+    rasterized: i32 = 0
+}
+
+// What to do with each cell of the grid.
+@derive(Copy)
+priv struct CellPlan {
+    active: [bool; 64] = [false; 64]
+    // Cells with changed geometry must be baked again.
+    stale: [bool; 64] = [false; 64]
+}
+
+priv fn mask_order(a: Mask, b: Mask) -> std.Ordering {
+    if a.x0 != b.x0 { return a.x0.cmp(b.x0) }
+    if a.x1 != b.x1 { return a.x1.cmp(b.x1) }
+    if a.z0 != b.z0 { return a.z0.cmp(b.z0) }
+    if a.z1 != b.z1 { return a.z1.cmp(b.z1) }
+    if a.y0 != b.y0 { return a.y0.cmp(b.y0) }
+    a.y1.cmp(b.y1)
+}
+
+priv fn blocker_mask(c: Bake, boxes: [Blocker], origin: bnav.Pos) -> Vec<Mask> {
+    let last = (c.tile + 2 * (c.radius + 3)).to_i32() - 1
+    let mask: Vec<Mask> = []
+    for b in boxes {
+        let x0 = std.num.max(0, ((b.low.x - origin.x) / c.cell).to_i32())
+        let x1 = std.num.min(last, ((b.high.x - origin.x) / c.cell).to_i32())
+        let z0 = std.num.max(0, ((b.low.z - origin.z) / c.cell).to_i32())
+        let z1 = std.num.min(last, ((b.high.z - origin.z) / c.cell).to_i32())
+        if x0 > x1 || z0 > z1 { continue }
+        mask.push(Mask {
+            x0, x1, z0, z1,
+            y0: ((b.low.y - origin.y) / c.height).to_i32(), y1: ((b.high.y - origin.y) / c.height).to_i32()
+        })
+    }
+    mask.sort_by { a, b => mask_order(a, b) }
+    mask.dedup()
+    mask
+}
+
+priv fn same_mask(a: [Mask], b: [Mask]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn tile_bounds(c: Bake, layout: Layout, x: u64, z: u64) -> bnav.Bounds {
+    let border = (c.radius + 3).to_f32()
+    let side = (c.tile + 2 * (c.radius + 3)).to_f32()
+    let min = bnav.Pos.new(layout.low.x + x.to_f32() * layout.side - border * c.cell, layout.low.y,
+                           layout.low.z + z.to_f32() * layout.side - border * c.cell)
+    bnav.Bounds { min, max: bnav.Pos.new(min.x + side * c.cell, layout.high.y + c.height, min.z + side * c.cell) }
+}
+
+priv fn bake_config(c: Bake, bounds: bnav.Bounds) -> bnav.BuildConfig {
+    bnav.BuildConfig {
+        cell_size: c.cell, cell_height: c.height, walkable_slope_angle: c.slope,
+        walkable_height: c.clearance.to_i32(), walkable_climb: c.climb.to_i32(), walkable_radius: c.radius.to_i32(),
+        max_edge_len: 12, max_simplification_error: 0.1, border_size: (c.radius + 3).to_i32(),
+        detail_sample_distance: 6.0 * c.cell, detail_max_error: c.height, bounds: .Some(bounds)
+    }
+}
+
+// Only triangles that can touch the padded tile. Order matters for equal heights.
+priv fn nearby_triangles(r: Recipe, box: bnav.Bounds) -> Vec<bnav.Triangle> {
+    let result: Vec<bnav.Triangle> = []
+    let margin = r.config.cell
+    for i in 0..r.indices.len() / 3 {
+        let a = vertex_at(r.xyz, r.indices[3 * i])
+        let b = vertex_at(r.xyz, r.indices[3 * i + 1])
+        let c = vertex_at(r.xyz, r.indices[3 * i + 2])
+        if a.x.min(b.x).min(c.x) > box.max.x + margin || a.x.max(b.x).max(c.x) < box.min.x - margin ||
+           a.z.min(b.z).min(c.z) > box.max.z + margin || a.z.max(b.z).max(c.z) < box.min.z - margin { continue }
+        // Zero means solid to the bake, so area zero uses the walkable area until the end.
+        let area = if r.surfaces.is_empty() || r.surfaces[i].area == 0 { bnav.WALKABLE_AREA } else { r.surfaces[i].area.to_u8() }
+        result.push(bnav.Triangle { a: world(a), b: world(b), c: world(c), area })
+    }
+    result
+}
+
+priv fn bake_cell(r: Recipe, boxes: [Blocker], layout: Layout, box: bnav.Bounds) -> Option<bnav.Tile>
+        fails { bnav.BuildError } {
+    let blocked: Vec<bnav.Bounds> = []
+    for b in boxes { blocked.push(bnav.Bounds { min: world(b.low), max: world(b.high) }) }
+    let tile = bnav.Tile.build_blocked(nearby_triangles(r, box), blocked, bake_config(r.config, box))?
+    if tile.poly_count() == 0 { return .None }
+    for i in 0..tile.poly_count() {
+        let area = 0u8
+        if tile.poly_info(i) is .Some(info) && info.area != bnav.WALKABLE_AREA { area = info.area }
+        let _ = tile.set_poly(i, area, layout.flags[area.to_u64()])
+    }
+    let jumps: Vec<bnav.Jump> = []
+    for l in r.links {
+        jumps.push(bnav.Jump {
+            entry: world(l.entry), exit: world(l.exit), radius: l.radius, flags: l.flags.to_u16(),
+            both_ways: l.bidirectional == 1, id: l.id
+        })
+    }
+    let _ = tile.add_jumps(jumps)?
+    .Some(move tile)
+}
+
+// Build the next mesh and leave the previous cells as they are. Unchanged cells are not
+// baked again. None means that the request is over a limit or that a link has no ground.
+priv fn assemble(r: Recipe, boxes: [Blocker], layout: Layout, prior: [Option<BakedCell>], plan: CellPlan, budget: u32)
+        -> Option<Assembly> {
+    try { assemble_cells(r, boxes, layout, prior, plan, budget)? } catch { _ => .None }
+}
+
+priv fn assemble_cells(r: Recipe, boxes: [Blocker], layout: Layout, prior: [Option<BakedCell>], plan: CellPlan, budget: u32)
+        -> Option<Assembly> fails { bnav.BuildError, bnav.TileError } {
+    let next = Assembly { mesh: bnav.NavMesh.tiled(world(layout.low), layout.side, layout.side)?, cells: [] }
+    let polygons = 0u64
+    for i in 0..layout.width * layout.depth {
+        if !plan.active[i] {
+            next.cells.push(.Vacant)
+            continue
+        }
+        let x = i % layout.width
+        let z = i / layout.width
+        let coord = bnav.TileCoord { x: x.to_i32(), z: z.to_i32() }
+        let box = tile_bounds(r.config, layout, x, z)
+        let mask = blocker_mask(r.config, boxes, box.min)
+        let live: Option<bnav.Tile> = .None
+        if i < prior.len() && !plan.stale[i] && prior[i] is .Some(old) && same_mask(old.mask, mask) {
+            live = old.tile.clone()
+            next.cells.push(.Keep)
+        } else {
+            if next.rasterized.to_u32() >= budget { return .None }
+            next.rasterized += 1
+            let tile = bake_cell(r, boxes, layout, box)?
+            live = tile.clone()
+            next.cells.push(.Fresh(BakedCell { mask: move mask, tile: move tile }))
+        }
+        let .Some(tile) = move live else { continue }
+        polygons += tile.poly_count()
+        if polygons + r.links.len() > MAX_POLYGONS { return .None }
+        next.mesh.add_tile(coord, move tile)?
+    }
+    let jumps = next.mesh.jumps()
+    if polygons == 0 || jumps.len() != r.links.len() { return .None }
+    for id in jumps { if !next.mesh.jump_connected(id) { return .None } }
+    .Some(move next)
+}
+
+// Compare two recipes that differ only in vertex heights and mark the tiles near a change.
+// The grid, the height range and all other values must be equal.
+priv fn mark_heights(before: Recipe, after: Recipe, layout: Layout, mut plan: CellPlan, budget: u32) -> bool {
+    if !after.links.is_empty() || !after.boxes.is_empty() || !before.links.is_empty() || !before.boxes.is_empty() ||
+       after.surfaces.is_empty() || before.surfaces.len() != after.surfaces.len() || before.xyz.len() != after.xyz.len() ||
+       before.indices.len() != after.indices.len() || !same_config(before.config, after.config) { return false }
+    for i in 0..after.indices.len() { if before.indices[i] != after.indices[i] { return false } }
+    for i in 0..after.surfaces.len() {
+        if before.surfaces[i].area != after.surfaces[i].area || before.surfaces[i].flags != after.surfaces[i].flags { return false }
+    }
+    for i in 0..after.xyz.len() {
+        if i % 3 != 1 && before.xyz[i].to_bits() != after.xyz[i].to_bits() { return false }
+    }
+    let side = after.config.cell.to_f64() * after.config.tile.to_f64()
+    let pad = after.config.cell.to_f64() * (after.config.radius + 5).to_f64()
+    let used = 0u32
+    for i in 0..after.indices.len() / 3 {
+        let corners: [Position; 3] = [Position { x: 0.0, y: 0.0, z: 0.0 }; 3]
+        let changed = false
+        for j in 0..3 {
+            let v = after.indices[3 * i + j]
+            corners[j] = vertex_at(after.xyz, v)
+            if before.xyz[3 * v.to_u64() + 1].to_bits() != corners[j].y.to_bits() { changed = true }
+        }
+        if !changed { continue }
+        let min_x = corners[0].x.min(corners[1].x).min(corners[2].x).to_f64() - layout.low.x.to_f64()
+        let max_x = corners[0].x.max(corners[1].x).max(corners[2].x).to_f64() - layout.low.x.to_f64()
+        let min_z = corners[0].z.min(corners[1].z).min(corners[2].z).to_f64() - layout.low.z.to_f64()
+        let max_z = corners[0].z.max(corners[1].z).max(corners[2].z).to_f64() - layout.low.z.to_f64()
+        for cell in 0..layout.width * layout.depth {
+            let x = (cell % layout.width).to_f64() * side
+            let z = (cell / layout.width).to_f64() * side
+            if plan.stale[cell] || max_x < x - pad || min_x > x + side + pad || max_z < z - pad || min_z > z + side + pad { continue }
+            used += 1
+            if used > budget { return false }
+            plan.stale[cell] = true
+        }
+    }
+    true
+}
+
+priv fn same_config(a: Bake, b: Bake) -> bool {
+    a.cell.to_bits() == b.cell.to_bits() && a.height.to_bits() == b.height.to_bits() &&
+    a.slope.to_bits() == b.slope.to_bits() && a.tile == b.tile && a.clearance == b.clearance &&
+    a.climb == b.climb && a.radius == b.radius
+}

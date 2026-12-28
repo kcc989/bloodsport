@@ -127,6 +127,16 @@ priv fn connect_jump_ends(mut mesh: NavMesh, land: u64, source: u64, side: u8) {
     }
 }
 
+/// Every jump in the mesh, connected or not.
+pub fn NavMesh.jumps(mesh: NavMesh) -> Vec<PolyRef> {
+    let result: Vec<PolyRef> = []
+    for slot in mesh.locations.values_view() {
+        let tile = mesh.tiles[slot].data
+        for i in tile.ground..tile.polys.len() { result.push(poly_id(slot, mesh.tiles[slot].salt, i)) }
+    }
+    result
+}
+
 /// The jump that a reference names, or None for ground.
 pub fn NavMesh.jump(mesh: NavMesh, id: PolyRef) -> Option<Jump> {
     if !mesh.is_valid(id) { return .None }

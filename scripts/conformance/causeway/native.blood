@@ -7,21 +7,21 @@ priv fn cell(index:u32) -> bloodsport.nav.TileCoord {
 }
 
 priv fn plan(m:bloodsport.nav.Mesh,start:bloodsport.nav.Position,end:bloodsport.nav.Position)
-    -> Option<bloodsport.nav.Corridor> needs { bloodsport.nav.Detour } {
+    -> Option<bloodsport.nav.Corridor> {
     let costs:Vec<f32>=[]
     m.plan(bloodsport.nav.Filter {radius:0.6},start,end,costs)
 }
 
 
 priv fn window(current:Option<bloodsport.nav.Mesh>,recipe:[u8],left:u32,changes:u32)
-    -> Option<bloodsport.nav.Mesh> needs { bloodsport.nav.Detour } {
+    -> Option<bloodsport.nav.Mesh> {
     let cells=[cell(left),cell(left+1)]
     let .Some(m)=current else {return bloodsport.nav.restore_tiles(recipe,cells,changes)}
     m.stream(cells,changes)
 }
 
 priv fn advance(path:bloodsport.nav.Corridor,here:bloodsport.nav.Position,mut out:[bloodsport.nav.Position])
-    -> i32 needs { bloodsport.nav.Detour } {
+    -> i32 {
     match path.follow([here],mut out) {
         .Found(2) => 2, .Closed => -4, _ => -1
     }
