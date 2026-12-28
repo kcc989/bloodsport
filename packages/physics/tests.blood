@@ -2258,3 +2258,39 @@ test "BPSC 5 bake flag is explicit, dynamic only and cannot be silently downgrad
         assert graph.encode().get()?[4]==2
     }
 }
+
+test "batch removal validates late entries and preserves unrelated rules and joints" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let other = World.create(Vector {}).get()?
+        let foreign = other.add(Description { motion:.Fixed,shape:.Ball { radius:0.25 } }).get()?
+        let keep = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.25 } }).get()?
+        let live = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.25 } }).get()?
+        let a = w.collider_at(keep,0).get()?
+        let b = w.collider_at(live,0).get()?
+        let rule = ContactRule { friction:0.5,restitution:0.0 }
+        assert w.set_contact_rule(a,b,rule.clone())
+        let link = w.attach_rope(keep,live,RopeJoint { maximum_length:3.0 }).get()?
+        let bodies = Vec.with_capacity<Body>(9)
+        for i in 0u32..9u32 {
+            bodies.push(w.add(Description { motion:.Fixed,position:Vector { x:i.to_f32() },shape:.Ball { radius:0.5 } }).get()?)
+        }
+        let doomed = w.attach_rope(bodies[0],live,RopeJoint { maximum_length:3.0 }).get()?
+        assert w.set_contact_rule(w.collider_at(bodies[0],0).get()?,b,rule)
+        let last = bodies[8]
+        bodies[8]=bodies[0]
+        assert !w.remove_bodies(bodies)
+        bodies[8]=foreign
+        assert !w.remove_bodies(bodies)
+        bodies[8]=last
+        assert w.position(bodies[0]) is .Some && w.joint_info(doomed) is .Some
+        assert w.remove_bodies(bodies)
+        assert w.joint_info(doomed) is .None && w.joint_info(link) is .Some
+        assert !w.remove_bodies([keep,last]) && w.position(keep) is .Some
+        let data = w.save_bytes().get()?
+        let restored = World.load_bytes(data).get()?
+        assert w.clear_contact_rule(a,b) && restored.joint_at(0) is .Some
+        assert !w.remove_bodies([]) && w.remove_bodies([keep,live]) && w.body_at(0) is .None
+        assert w.close() && other.close() && restored.close()
+    }
+}

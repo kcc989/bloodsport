@@ -62,6 +62,9 @@ def browser(page,path):
 
 if __name__=='__main__':
     path=Path(sys.argv[1])
+    if "--stream" in sys.argv:
+        import stream
+        stream.native(path.resolve())
     raw,_=native(path)
     path.with_name('recipe.bpsc').write_bytes(raw)
     if '--web' in sys.argv:
@@ -75,4 +78,6 @@ if __name__=='__main__':
                     body=path.with_name(r.request.url.split('/')[-1]).read_bytes(),content_type='application/wasm'))
             page.goto('http://kit.test/')
             browser(page,path)
+            if "--stream" in sys.argv:
+                stream.browser(page,path.resolve())
             host.close()
