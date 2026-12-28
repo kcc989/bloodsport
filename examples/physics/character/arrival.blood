@@ -9,7 +9,8 @@ priv fn gap(p:physics.Vector,x:f32,a:f32) -> f32 {
 }
 
 priv fn predict(w:physics.World,wall:physics.Body,ball:physics.Body,hull:physics.Hull,
-    x:f32,a:f32,dx:f32,da:f32,dt:f32) -> physics.ImpactSplit needs { physics.Solver } fails { std.NotFound } {
+    x:f32,a:f32,dx:f32,da:f32,dt:f32,retry:bool,mut verdict:f32) -> physics.ImpactSplit needs { physics.Solver } fails { std.NotFound } {
+    verdict= -5.0
     let v = w.velocity(ball).get()?
     let d = physics.Vector { x:v.x*dt,y:v.y*dt,z:v.z*dt }
     if da==0.0 {
@@ -20,17 +21,29 @@ priv fn predict(w:physics.World,wall:physics.Body,ball:physics.Body,hull:physics
     }
     // Translate with the sphere. The query is now the rotating wall,
     // with the sphere stationary and the actual wall excluded.
-    let hits = w.cast_hull(hull,physics.Path { origin:physics.Vector { x },rotation:tilt(a),
+    let prefixes:Vec<f32> = if retry { [0.8,0.7] } else { [] }
+    let trial = w.retry_hull(hull,physics.Path { origin:physics.Vector { x },rotation:tilt(a),
         delta:physics.Vector { x:dx-d.x,y:-d.y,z:-d.z },spin:physics.Vector { z:da } },
-        physics.Filter { exclude:.Some(wall) }).get()?
-    if hits.len()==0 || hits[0].collider.owner()!=ball { fail std.NotFound {} }
-    physics.impact_split(dt,hits[0].fraction,hits[0].status).get()?
+        physics.Filter { exclude:.Some(wall) },prefixes).get()?
+    verdict= -4.0
+    if trial.hits.len()!=1 || trial.hits[0].collider.owner()!=ball { fail std.NotFound {} }
+    let hit = trial.hits[0]
+    verdict=match hit.status {
+        .Converged => trial.attempts.to_f32()
+        .InitialOverlap => -1.0f32
+        .OutOfIterations => -2.0f32
+        .Failed => -3.0f32
+    }
+    physics.impact_split(dt,hit.fraction,hit.status).get()?
 }
 
 // 9/10 translation, 11/12 constant X acceleration, 13/14 rotating wall.
-// Odd scenes budget every tick. Even scenes split known launch ticks.
+// 15 disables CCD after launch resolution for diagnosis only.
+// 16 budgets post-impact travel. 17 and 18 refine the reference.
+// 19 adds prefix retries to 16.
 priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
-    let split = scene%2==0
+    let split = scene==10 || scene==12 || scene==14 || scene==15 || scene==16 || scene==19
+    let refine = if scene==17 { 4u32 } else if scene==18 { 8u32 } else { 0u32 }
     let wall = w.add(physics.Description { motion:.PositionKinematic,
         shape:.Box { half:physics.Vector { x:0.01,y:5.0,z:2.0 } } }).get()?
     let ball = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
@@ -63,8 +76,10 @@ priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool ne
         let distance = 0.0f32
         let events = 0u64
         let ratio = 0.0f32
+        let verdict = 0.0f32
+        if scene==15 && launch && !w.set_ccd(ball,true) { return false }
         let plan:Option<physics.ImpactSplit> = if split && launch {
-            try { .Some(predict(w,wall,ball,hull,x,a,end-x,angle-a,dt)?) }
+            try { .Some(predict(w,wall,ball,hull,x,a,end-x,angle-a,dt,scene==19,mut verdict)?) }
             catch { std.NotFound {} => .None }
         } else { .None }
         let settle = 0.00001f32
@@ -99,10 +114,34 @@ priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool ne
             duration=dt-horizon
             extra=256.0
             calls=2.0
+        } else if refine>0 {
+            count=refine*6
+            if launch {
+                let horizon = 0.00625f32
+                let part = horizon/refine.to_f32()
+                for j in 1u32..(refine+1) {
+                    let f = part*j.to_f32()/dt
+                    let mx = x+f*(end-x)
+                    let ma = a+f*(angle-a)
+                    if !w.set_target(wall,physics.Vector { x:mx },tilt(ma)) || !w.step(part,256) { return false }
+                    let g = gap(w.position(ball).get()?,mx,ma)
+                    if g<distance { distance=g }
+                    events+=w.events().len()
+                }
+                duration=dt-horizon
+                extra=256.0*refine.to_f32()
+                calls=1.0+refine.to_f32()
+            }
         } else if !split {
             let v = w.velocity(ball).get()?
             let bound = std.f32.sqrt(2.0*kinetic(v))+if scene>=13 { 3.0f32 } else { 1.0f32 }
             count=physics.travel_substeps(dt,bound,0.02).get()?
+        }
+        if scene==15 && launch && !w.set_ccd(ball,false) { return false }
+        if scene==16 || scene>=19 {
+            let speed = std.f32.sqrt(2.0*kinetic(w.velocity(ball).get()?))
+            let bound = speed+3.0
+            count=physics.travel_substeps(duration,bound,0.04).get()?
         }
         if !w.set_target(wall,physics.Vector { x:end },tilt(angle)) || !w.step(duration,count) { return false }
         x=end
@@ -120,6 +159,26 @@ priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool ne
         // Reuse the planar fixture's zero Z fields for call accounting.
         out[k+2]=ratio
         out[k+5]=calls
+        if out.len()>24576 {
+            let j = 24576+4*i
+            out[j]=w.angular_velocity(ball).get()?.z
+            out[j+1]=a
+            out[j+2]=x
+            out[j+3]=verdict
+        }
     }
     w.release_hull(hull)
+}
+
+@export("rotation_audit")
+pub fn rotation_audit(scene:u32,mut out:[f32]) -> u32 {
+    if scene<13 || scene>19 || out.len()!=32768 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { arrival(w,scene,1,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
 }

@@ -31,6 +31,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 return app.root_trace();
             }""")
             browser_replay(page, lib)
+            if os.getenv("ROTATION_AUDIT") == "1":
+                from rotation import audit
+                audit(page, lib)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/?test")
