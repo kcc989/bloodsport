@@ -29,7 +29,8 @@ async function start() {
   app.__wasm_call_ctors?.();
   const params = new URLSearchParams(location.search);
   const shell = params.get("mesh") === "shell", gpu = params.get("skin") !== "cpu";
-  const studio = params.get("mesh") === "studio";
+  const cooked = params.get("mesh") === "cooked";
+  const studio = cooked || params.get("mesh") === "studio";
   if (studio && !gpu) throw Error("Studio needs compute skinning");
   const knight = studio || ["knight","knight-low"].includes(params.get("mesh"));
   const shadowSize = Number(params.get("shadow") ?? 1024);
@@ -37,9 +38,35 @@ async function start() {
   if (shell) document.querySelector("header").lastChild.textContent = "Flex study";
   if (knight) document.querySelector("header").lastChild.textContent = "KayKit / Run";
   const name = studio ? "knight" : knight ? params.get("mesh") : shell ? "shell" : "robot";
-  const glb = new Uint8Array(await (await fetch("./"+name+".glb")).arrayBuffer());
-  const atlas = knight ? {width: 1024, height: 1024,
-    rgba: new Uint8Array(await (await fetch("./knight.rgba")).arrayBuffer())} : undefined;
+  const bind = alloc(limit*48), poses = alloc(frames*64*48);
+  const indices = alloc(65536*4), counts = alloc(16), view = alloc(112);
+  const destination = [bind, limit, poses, frames*64, indices, 65536, counts, 4];
+  async function bytes(path, limit) {
+    const response = await fetch(path);
+    if (!response.ok) throw Error("Missing "+path);
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (!data.length || data.length>limit) throw Error("Invalid length "+path);
+    return data;
+  }
+  function stage(data) {
+    const ptr = alloc(data.length);
+    new Uint8Array(app.memory.buffer,ptr,data.length).set(data);
+    return [ptr,data.length];
+  }
+  let atlas, linear = studio;
+  if (cooked) {
+    const files = await Promise.all(["manifest.json","mesh.bmas","clip.bmas","texture.bmas","material.json"].map(
+      (file,i)=>bytes("./cooked/"+file,[4096,1<<20,1<<20,4194368,4096][i])));
+    const offset = app.rig_cooked(...files.flatMap(stage),...destination);
+    if (!offset) throw Error("Invalid cooked rig or texture");
+    linear = !!new Uint32Array(app.memory.buffer,counts,4)[3];
+    atlas = {width:1024,height:1024,rgba:files[3].subarray(offset)};
+  } else {
+    const args = [...stage(await bytes("./"+name+".glb",1<<20)), knight ? 50 : shell ? 0 : 11,...destination];
+    if (!(knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
+      throw Error("Rig load failed");
+    if (knight) atlas = {width:1024,height:1024,rgba:await bytes("./knight.rgba",4<<20)};
+  }
   if (studio && params.has("bgra")) {
     atlas.format = "bgra8unorm";
     const bytes = atlas.rgba;
@@ -49,12 +76,6 @@ async function start() {
       bytes[i+2] = red;
     }
   }
-  const src = alloc(glb.length), bind = alloc(limit*48), poses = alloc(frames*64*48);
-  const indices = alloc(65536*4), counts = alloc(12), view = alloc(112);
-  new Uint8Array(app.memory.buffer, src, glb.length).set(glb);
-  const args = [src, glb.length, knight ? 50 : shell ? 0 : 11, bind, limit, poses, frames*64, indices, 65536, counts, 3];
-  if (!(knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
-    throw Error("Rig load failed");
   if (shell && params.get("lod") === "1") {
     if (!app.rig_preview(bind, limit, indices, 65536, counts, 3)) throw Error("LOD rejected");
     document.querySelector("header").lastChild.textContent = "Flex study / LOD 1";
@@ -67,7 +88,7 @@ async function start() {
   const shader = await (await fetch("./lit.wgsl")).text();
   const open = initialLimit => litTarget(canvas, device, shader,
     new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
-      smooth: studio, filter: studio ? "linear" : "nearest",
+      smooth: studio, filter: linear ? "linear" : "nearest",
       cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
       address: params.has("bgra") ? "repeat" : "clamp-to-edge",
       overlay: params.has("overlay"),

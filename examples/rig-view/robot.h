@@ -11,6 +11,7 @@ static uint32_t indices[MaxIndices];
 
 static gfx_Joint joints[MaxInstances*64];
 static uint32_t nv, ni, nj, frames, shadow_size;
+static bool linear=true;
 static bool gpu, shell, knight, studio, coverage;
 static gfx_Lighting lights;
 static unsigned light_flags = 7;
@@ -24,8 +25,17 @@ static bool enabled(const char *key) {
   return value && !strcmp(value, "1");
 }
 
+static size_t read_asset(const char *path,unsigned char *data,size_t capacity) {
+  FILE *file=fopen(path,"rb");
+  CHECK(file);
+  size_t size=fread(data,1,capacity,file);
+  CHECK(size && fgetc(file)==EOF && !ferror(file) && !fclose(file));
+  return size;
+}
+
 static void load_rig(void) {
-  studio = enabled("RIG_STUDIO");
+  bool cooked=enabled("RIG_COOKED");
+  studio = cooked || enabled("RIG_STUDIO");
   knight = studio || enabled("RIG_KNIGHT");
   shell = !knight && enabled("RIG_SHELL");
   bool preview = (shell || knight) && enabled("RIG_LOD");
@@ -33,28 +43,39 @@ static void load_rig(void) {
   CHECK(!studio || gpu);
   frames = shell ? 240 : 120;
   shadow_size = enabled("RIG_LOW") ? 512 : 1024;
-  snprintf(prefix, sizeof prefix, "%s-%s-%u", studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
            gpu ? "gpu" : "cpu", shadow_size);
-  FILE *f = fopen(knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") : shell ? "web/shell.glb" : "web/robot.glb", "rb");
-  CHECK(f);
   static unsigned char bytes[1<<20];
-  size_t size = fread(bytes, 1, sizeof bytes, f);
-  CHECK(feof(f) && !ferror(f) && fclose(f) == 0);
-  uint32_t counts[3];
-  if (knight) {
-    f = fopen("web/knight.rgba", "rb");
-    CHECK(f && fread(pixels, 1, sizeof pixels, f) == sizeof pixels && fclose(f) == 0);
-    if (studio && enabled("RIG_BGRA")) {
-      for (size_t i=0; i<sizeof pixels; i+=4) {
-        unsigned char red = pixels[i];
-        pixels[i] = pixels[i+2];
-        pixels[i+2] = red;
-      }
+  uint32_t counts[4];
+  if (cooked) {
+    static unsigned char manifest[4096],material[4096],clip[1<<20],texture[64+sizeof pixels];
+    size_t mn=read_asset("web/cooked/manifest.json",manifest,sizeof manifest);
+    size_t bn=read_asset("web/cooked/mesh.bmas",bytes,sizeof bytes);
+    size_t cn=read_asset("web/cooked/clip.bmas",clip,sizeof clip);
+    size_t tn=read_asset("web/cooked/texture.bmas",texture,sizeof texture);
+    size_t an=read_asset("web/cooked/material.json",material,sizeof material);
+    unsigned offset=rig_cooked(manifest,mn,bytes,bn,clip,cn,texture,tn,material,an,
+                              bind_rows,Rows,poses,Samples,indices,MaxIndices,counts,4);
+    linear=counts[3]!=0;
+    CHECK(offset && offset+sizeof pixels==tn);
+    memcpy(pixels,texture+offset,sizeof pixels);
+  } else {
+    size_t size=read_asset(knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
+                           shell ? "web/shell.glb" : "web/robot.glb",bytes,sizeof bytes);
+    if (knight) {
+      CHECK(read_asset("web/knight.rgba",pixels,sizeof pixels)==sizeof pixels);
+      CHECK((studio ? rig_smooth : rig_textured)(bytes,size,50,bind_rows,Rows,poses,Samples,
+                                                indices,MaxIndices,counts,3,0.8f));
+    } else CHECK(rig_load(bytes,size,shell ? 0 : 11,bind_rows,Rows,poses,Samples,
+                           indices,MaxIndices,counts,3));
+  }
+  if (studio && enabled("RIG_BGRA")) {
+    for (size_t i=0; i<sizeof pixels; i+=4) {
+      unsigned char red = pixels[i];
+      pixels[i] = pixels[i+2];
+      pixels[i+2] = red;
     }
-    CHECK((studio ? rig_smooth : rig_textured)(bytes, size, 50, bind_rows, Rows, poses, Samples,
-                       indices, MaxIndices, counts, 3, 0.8f));
-  } else CHECK(rig_load(bytes, size, shell ? 0 : 11, bind_rows, Rows, poses, Samples,
-                 indices, MaxIndices, counts, 3));
+  }
   if (preview && shell) CHECK(rig_preview(bind_rows, Rows, indices, MaxIndices, counts, 3));
   nv = counts[0];
   ni = counts[1];
@@ -68,7 +89,7 @@ static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32
   atlas.coverage = coverage;
   if (studio) {
     atlas.smooth = true;
-    atlas.filter = LitLinear;
+    atlas.filter = linear ? LitLinear : LitNearest;
     if (enabled("RIG_BGRA")) {
       atlas.format = LitBGRA8;
       atlas.address = LitRepeat;
