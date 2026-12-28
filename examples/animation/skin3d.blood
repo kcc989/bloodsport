@@ -2,15 +2,23 @@ namespace demo
 
 /// A hinge at x=1 turns 180 degrees around Z as its parent moves along Z.
 /// Vertices follow the parent, the hinge and an equal blend respectively.
-priv fn hinge() -> Vec<u8> {
+priv fn hinge() -> Vec<u8> { hinge_variant(false,false) }
+
+priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
     let json = std.bytes.Bytes.new()
     json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":288}],")
-    json.push_str("\"nodes\":[{\"children\":[1]},{\"translation\":[1,0,0]},{\"mesh\":0,\"skin\":0}],")
-    json.push_str("\"skins\":[{\"joints\":[0,1],\"inverseBindMatrices\":3}],")
+    // Child comes before its parent. Preserve the original joint IDs.
+    json.push_str("\"nodes\":[{\"translation\":[1,0,0],\"scale\":[1,1,1]")
+    if cycle { json.push_str(",\"children\":[1]") }
+    json.push_str("},{\"children\":[0]},{\"mesh\":0,\"skin\":0}],")
+    json.push_str("\"skins\":[{\"joints\":[1,0],\"inverseBindMatrices\":3}],")
     json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],")
-    json.push_str("\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5},{\"input\":4,\"output\":6}],")
-    json.push_str("\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},")
-    json.push_str("{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}]}],")
+    json.push_str("\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5")
+    if scaled { json.push_str(",\"interpolation\":\"STEP\"") }
+    json.push_str("},{\"input\":4,\"output\":6}],\"channels\":[")
+    if scaled { json.push_str("{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"scale\"}},") }
+    else { json.push_str("{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},") }
+    json.push_str("{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}}]}],")
     json.push_str("\"bufferViews\":[")
     let offsets = [0u64,36,48,96,224,232,256,288]
     for i in 0..7 {
@@ -47,6 +55,14 @@ priv fn hinge() -> Vec<u8> {
         bytes.push_u32_le(x.to_bits())
     }
     let keys = [0.0f32,2.0, 0.0,0.0,0.0, 0.0,0.0,2.0, 0.0,0.0,0.0,1.0, 0.0,0.0,1.0,0.0]
+    if scaled {
+        keys[2] = 1.0
+        keys[3] = 1.0
+        keys[4] = 1.0
+        keys[5] = 2.0
+        keys[6] = 1.0
+        keys[7] = 1.0
+    }
     for x in keys { bytes.push_u32_le(x.to_bits()) }
     std.bytes.Bytes.into_vec(move bytes)
 }
@@ -128,4 +144,19 @@ test "bind-only load, short palette, invalid timestamp and invalid influence" {
         false
     } catch { animation.SkinError.Influence => true, _ => false }
     assert bad_index
+}
+
+test "parent after child, STEP scale boundary, rotation and cycle rejection" {
+    let bytes = hinge_variant(true,false)
+    let asset = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    animation.sample_skin(asset,1.0,mut world,mut palette)?
+    assert world[0].x.sub(bloodshot.v3(0.0,1.0,0.0)).length() < 0.00001
+    animation.sample_skin(asset,2.0,mut world,mut palette)?
+    assert world[0].x.x == -2.0 && world[1].x.x == 1.0
+    let cycle = hinge_variant(false,true)
+    let rejected = try { let _ = assets.load_skin(cycle.view_of(),2,0,.None)?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert rejected
 }
