@@ -14,8 +14,8 @@ repository root run
 
 ```sh
 scripts/bootstrap.sh
-examples/topple/build.sh
-python3 -m http.server 8096 --bind 127.0.0.1 --directory target/topple/web
+examples/topple/build.sh &&
+  python3 -m http.server 8096 --bind 127.0.0.1 --directory target/topple/web
 ```
 
 Open http://127.0.0.1:8096/ in a WebGPU browser. Add `?demo` to let the
