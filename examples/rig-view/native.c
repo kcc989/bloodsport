@@ -37,8 +37,10 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 }
 
 #include "timer.h"
+#include "compact.h"
 
 int main(int argc, char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");
   bool stream = argc == 2 && !strcmp(argv[1], "--stream");
   bool stages = argc == 2 && !strcmp(argv[1], "--stages");

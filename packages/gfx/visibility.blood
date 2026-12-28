@@ -1,0 +1,83 @@
+namespace gfx
+
+/// World-space sphere supplied by the application, in the same space as LitView.
+@repr(C)
+@derive(Copy)
+pub struct Sphere {
+    pub center:[f32;3]
+    pub radius:f32
+}
+
+/// Enclose a tightly packed XYZ stream about a caller-selected center.
+/// Use the final deformed positions, including animation and morph offsets.
+pub fn enclose_xyz(center:[f32;3], xyz:[f32], padding:f32) -> Option<Sphere> {
+    if xyz.len==0 || xyz.len%3!=0 || !(padding>=0.0) { return .None }
+    let peak=0.0f32
+    for i in 0..xyz.len/3 {
+        let x=xyz[i*3]-center[0]
+        let y=xyz[i*3+1]-center[1]
+        let z=xyz[i*3+2]-center[2]
+        let d=x*x+y*y+z*z
+        if !std.f32.is_finite(d) { return .None }
+        if d>peak { peak=d }
+    }
+    let radius=std.f32.sqrt(peak)+padding
+    if !std.f32.is_finite(radius) { return .None }
+    .Some(Sphere {center,radius})
+}
+
+/// Retain the camera frustum and the complete directional shadow volume.
+/// The latter is a rotated cube with half-side sun.w in lit.wgsl. Its
+/// circumsphere avoids rejecting off-camera casters at the cube corners.
+/// Unknown bounds fail open. Use valid orthonormal camera axes as for visible.
+pub fn lit_visible(view:LitView, sphere:Sphere) -> bool {
+    let c=sphere.center
+    let r=sphere.radius
+    if r<0.0 || !std.f32.is_finite(r) { return true }
+    for x in c { if !std.f32.is_finite(x) { return true } }
+    if visible(view.camera,c,r) { return true }
+    if view.shadows==0 { return false }
+    if !(view.sun[3]>0.0) { return true }
+    let x=c[0]-view.focus[0]
+    let y=c[1]-view.focus[1]
+    let z=c[2]-view.focus[2]
+    let extent=view.sun[3]*1.732051+r
+    !(x*x+y*y+z*z>extent*extent)
+}
+
+/// Stable source indices. Caller gathers palettes, weights and any other
+/// attributes using this same prefix. Never truncate on insufficient capacity.
+pub fn compact_visible(view:LitView, bounds:[Sphere], mut ids:[u32]) -> Option<u32> {
+    if ids.len<bounds.len || bounds.len>4294967295u64 { return .None }
+    let count=0u64
+    for i in 0..bounds.len {
+        if lit_visible(view,bounds[i]) {
+            ids[count]=i.to_u32()
+            count+=1
+        }
+    }
+    .Some(count.to_u32())
+}
+
+test "visibility keeps shadow casters, unknown bounds and stable source order" {
+    let camera=Camera {right:[1.0,0.0,0.0,1.0],up:[0.0,1.0,0.0,1.0],
+        forward:[0.0,0.0,-1.0,0.1],eye:[0.0,0.0,0.0,10.0]}
+    let view=LitView {camera,sun:[0.0,1.0,0.0,2.0],focus:[0.0;4],stride:1,instances:0,shadows:1}
+    let caster=Sphere {center:[2.0,2.0,2.0],radius:0.0}
+    let far=Sphere {center:[50.0,0.0,0.0],radius:1.0}
+    let near=Sphere {center:[0.0,0.0,-4.0],radius:0.1}
+    let unknown=Sphere {center:[std.f32.NAN;3],radius:0.0}
+    let ids=[99u32;4]
+    assert compact_visible(view,[caster,far],mut ids[0..1]) is .None
+    assert ids[0]==99
+    if compact_visible(view,[caster,far,near,unknown],mut ids) is .Some(n) {
+        assert n==3 && ids[0]==0 && ids[1]==2 && ids[2]==3 && ids[3]==99
+    } else { assert false }
+    view.shadows=0
+    assert !lit_visible(view,caster)
+    assert lit_visible(view,near)
+    assert enclose_xyz([0.0;3],[std.f32.NAN,0.0,0.0],0.0) is .None
+    if enclose_xyz([1.0,0.0,0.0],[1.0,1.0,0.0,4.0,4.0,0.0],0.5) is .Some(s) {
+        assert s.radius==5.5
+    } else { assert false }
+}
