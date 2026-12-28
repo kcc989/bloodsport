@@ -66,10 +66,6 @@ def error(err):
 def reproduce(args, project, *, pinned=False):
     """Reconstruct only known local arguments. Never copy an app message into argv."""
     cmd = [CLI, args.command]
-    if args.command == "replay":
-        if args.allow_tuning:
-            cmd.append("--allow-tuning")
-        cmd.extend([args.trace.absolute(), "--from-tick", str(args.from_tick)])
     if project:
         cmd.extend(["--project", project])
     elif args.command == "run":
@@ -130,7 +126,7 @@ def recovery(args, result):
     if code in ("runtime_unstable", "runtime_timeout", "runtime_unconfirmed", "runtime_diverged"):
         yield reproduce(args, project)
         return
-    if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "reduce"):
+    if runtime and args.command in ("run", "audit", "fuzz", "test", "reduce"):
         yield reproduce(args, project)
         return
     if code == "recorder_requires_minimal_kit" or (getattr(args, "recorder", False)
@@ -159,8 +155,6 @@ def recovery(args, result):
     elif code == "stale_artifact":
         yield [CLI, "build", *local, "--target", info["backend"], "--output",
                str(args.build.absolute()) + ".rebuilt"]
-    elif code == "replay_diverged" and args.command == "replay":
-        yield reproduce(args, project)
     elif code in ("invariant_failed", "replay_diverged") and info.get("case"):
         for operation in ("replay", "recheck"):
             yield [CLI, "audit", *local, "--backend", args.backend, "--" + operation, info["case"],
