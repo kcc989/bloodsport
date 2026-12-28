@@ -8,9 +8,24 @@
 #include "files.h"
 
 typedef struct {
+    animation_BindVertex bind[65536];
+    animation_JointMatrix poses[32768];
+    float xyz[196608];
+    uint32_t vertices, joints, ticks;
+} Clip;
+
+static bool sample(Clip *clip, uint32_t tick) {
+    return tick<clip->ticks && bs_local_deform(clip->bind,clip->vertices,
+        clip->poses+tick*clip->joints,clip->joints,clip->xyz,3*clip->vertices)==1;
+}
+
+typedef struct {
+    Clip *clip;
+    bool paused, report;
+    int32_t last_tick;
     uint32_t window, root, request;
     bool quit, reload, cancel, configured;
-    uint64_t epoch, frames, next;
+    uint64_t elapsed, previous, frames, next;
     Capture gpu;
     WGPUSurface surface;
     WGPUSurfaceConfiguration config;
@@ -29,7 +44,21 @@ static void pump(Viewer *v) {
         case SDL_SCANCODE_ESCAPE: v->quit=true; break;
         case SDL_SCANCODE_C: v->cancel=true; break;
         case SDL_SCANCODE_R: v->reload=true; break;
-        case SDL_SCANCODE_SPACE: v->epoch=bs_window_now_ns(); break;
+        case SDL_SCANCODE_SPACE:
+            v->elapsed=v->previous=0;
+            v->paused=false;
+            break;
+        case SDL_SCANCODE_P:
+            v->paused=!v->paused;
+            v->previous=0;
+            break;
+        case SDL_SCANCODE_1: case SDL_SCANCODE_2: case SDL_SCANCODE_3: case SDL_SCANCODE_4:
+            if (v->clip) {
+                uint32_t tick=v->clip->ticks*(words[1]-SDL_SCANCODE_1)/4;
+                v->elapsed=(tick*1000000000ull+59)/60;
+                v->paused=v->report=true;
+            }
+            break;
         }
     }
     if (v->quit) return;
@@ -37,6 +66,7 @@ static void pump(Viewer *v) {
     int w,h;
     SDL_GetWindowSizeInPixels(window,&w,&h);
     if (!v->mesh.count || w<=0 || h<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
+        v->previous=0;
         SDL_Delay(5);
         return;
     }
@@ -59,8 +89,22 @@ static void pump(Viewer *v) {
         gfx_DrawPass pass;
         gfx_Draw draw;
         gfx_Solid paint;
-        CHECK(bs_local_frame(bs_window_now_ns()-v->epoch,w,h,v->mesh.count,
-                             &pass,1,&draw,1,&paint,1)>=0 && !blood_last_trap_code());
+        uint64_t stamp=bs_window_now_ns();
+        if (!v->paused && v->previous) v->elapsed+=stamp-v->previous;
+        v->previous=stamp;
+        Clip *clip=v->clip;
+        int tick=bs_local_frame(v->elapsed,clip->ticks,w,h,v->mesh.count,&pass,1,&draw,1,&paint,1);
+        CHECK(tick>=0 && !blood_last_trap_code());
+        if (tick!=v->last_tick) {
+            CHECK(sample(clip,tick));
+            CHECK(dl_update(&v->mesh,clip->xyz,clip->vertices*3));
+            v->last_tick=tick;
+        }
+        if (v->report) {
+            printf("Phase %d Y %.9g\n",tick,clip->vertices>2560 ? clip->xyz[2560*3+1] : 0.0f);
+            fflush(stdout);
+            v->report=false;
+        }
         if (!v->paint.owner) CHECK(dl_material(&v->list,&v->paint,paint));
         WGPUTextureView color=wgpuTextureCreateView(texture.texture,NULL);
         WGPUCommandEncoder encoder=wgpuDeviceCreateCommandEncoder(v->gpu.device,NULL);
@@ -108,9 +152,10 @@ int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity)
 }
 
 static void load(Viewer *v) {
-    static float xyz[196608];
+    Clip *pending=malloc(sizeof *pending);
+    CHECK(pending);
     static uint32_t indices[196608];
-    uint32_t out[4]={0};
+    uint32_t out[5]={0};
     uint8_t manifest[4096];
     SDL_Window *window=bs_window_borrow(v->window);
     SDL_SetWindowTitle(window,"Loading | C cancel");
@@ -118,7 +163,8 @@ static void load(Viewer *v) {
     int64_t size=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,manifest,sizeof manifest);
     v->cancel=v->reload=false;
     loading=v;
-    int result=size>0 ? bs_local_preview(manifest,size,out,4,xyz,196608,indices,196608) : -2;
+    int result=size>0 ? bs_local_preview(manifest,size,out,5,
+        pending->bind,65536,pending->poses,32768,indices,196608) : -2;
     loading=NULL;
     if (v->request) {
         CHECK(bs_files_release(v->request)==1);
@@ -126,14 +172,22 @@ static void load(Viewer *v) {
     }
     if (result==1) {
         DrawMesh next={0};
-        CHECK(dl_mesh(&v->list,&next,xyz,out[0]*3,indices,out[3]));
+        pending->vertices=out[0];
+        pending->joints=out[1];
+        pending->ticks=out[4];
+        CHECK(sample(pending,0));
+        CHECK(dl_mesh(&v->list,&next,pending->xyz,out[0]*3,indices,out[3]));
         dl_mesh_close(&v->mesh);
         v->mesh=next;
-        v->epoch=bs_window_now_ns();
-    }
+        free(v->clip);
+        v->clip=pending;
+        v->last_tick=0;
+        v->elapsed=v->previous=0;
+        v->paused=v->report=false;
+    } else free(pending);
     const char *state=result==1 ? "Ready" : result==-8 ? "Cancelled" : "Rejected";
     char title[96];
-    snprintf(title,sizeof title,"%s | R reload | Space replay | Esc close",state);
+    snprintf(title,sizeof title,"%s | R reload | P pause | 1-4 seek | Space replay | Esc close",state);
     SDL_SetWindowTitle(window,title);
     printf("%s (%d) %u indices, %llu frames during load\n",state,result,v->mesh.count,
            (unsigned long long)(v->frames-before));
@@ -170,6 +224,7 @@ int main(void) {
         else pump(&v);
     }
     if (v.configured) wgpuSurfaceUnconfigure(v.surface);
+    free(v.clip);
     dl_mesh_close(&v.mesh);
     dl_material_close(&v.paint);
     dl_target_close(&v.depth);
