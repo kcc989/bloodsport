@@ -1,0 +1,131 @@
+namespace bloodsport.nav
+
+/// Trusted manifest entry. Byte length and CRC cover the complete BSC1 file.
+@repr(C) @derive(Copy)
+pub struct ChunkSpec {
+    pub id:u32
+    pub bytes:u32
+    pub crc:u32
+}
+
+pub enum ChunkResult {
+    Ready(u64), Stale, Invalid, Incompatible, Corrupt, Capacity
+}
+
+/// Join only the requested, sorted geometry chunks. Input is a concatenation
+/// of the corresponding BSC1 files in manifest order, independent of delivery
+/// order. All failure paths leave the caller's destination untouched.
+/// A ready recipe still requires a successful backend bake before publication.
+pub fn assemble_chunks(active:u64,delivery:u64,revision:u32,specs:[ChunkSpec],data:[u8],
+                       mut out:[u8]) -> ChunkResult {
+    if active==0 || delivery!=active {return .Stale}
+    if specs.len()==0 || specs.len()>64 || revision==0 {return .Invalid}
+    // 64 envelopes and headers plus the maximum BSN2 geometry and tags.
+    if data.len()>64*60+49152*8+16384*4 {return .Capacity}
+    let offset=0u64
+    let xyz=0u64
+    let indices=0u64
+    let previous=0u32
+    let flags=[0u32;63]
+    for spec in specs {
+        let size=spec.bytes.to_u64()
+        if spec.id<=previous || size<60 || offset+size>data.len() {return .Invalid}
+        previous=spec.id
+        let file=data[offset..offset+size]
+        if std.hash.crc32(file)!=spec.crc {return .Corrupt}
+        if std.bytes.load_u32_le(file,0)!=0x31435342u32 ||
+           std.bytes.load_u32_le(file,12)!=0x324e5342u32 ||
+           std.bytes.load_u32_le(file,24)!=0 || std.bytes.load_u32_le(file,28)!=0 {return .Incompatible}
+        if std.bytes.load_u32_le(file,4)!=revision {return .Stale}
+        if std.bytes.load_u32_le(file,8)!=spec.id {return .Invalid}
+        for i in 32..60 {if file[i]!=data[i] {return .Incompatible}}
+        let n=std.bytes.load_u32_le(file,16).to_u64()
+        let ni=std.bytes.load_u32_le(file,20).to_u64()
+        if n<9 || n%3!=0 || ni<3 || ni%3!=0 || size!=60+4*(n+ni+ni/3) {return .Invalid}
+        if xyz+n>49152 || indices+ni>49152 {return .Capacity}
+        for i in 0..n {
+            if !(std.f32.from_bits(std.bytes.load_u32_le(file,60+4*i)).abs()<=8192.0) {return .Invalid}
+        }
+        for i in 0..ni {
+            if std.bytes.load_u32_le(file,60+4*(n+i)).to_u64()>=n/3 {return .Invalid}
+        }
+        for i in 0..ni/3 {
+            let tag=std.bytes.load_u32_le(file,60+4*(n+ni+i))
+            let area=(tag & 65535).to_u64()
+            let mask=tag >> 16
+            if area>=63 || mask==0 {return .Invalid}
+            if flags[area]!=0 && flags[area]!=mask {return .Incompatible}
+            flags[area]=mask
+        }
+        xyz+=n
+        indices+=ni
+        offset+=size
+    }
+    if offset!=data.len() {return .Invalid}
+    let used=48+4*(xyz+indices+indices/3)
+    if out.len()<used {return .Capacity}
+    for i in 0..48 {out[i]=data[12+i]}
+    std.bytes.store_u32_le_slice(mut out,4,xyz.to_u32())
+    std.bytes.store_u32_le_slice(mut out,8,indices.to_u32())
+    offset=0
+    let base=0u64
+    let at=0u64
+    for spec in specs {
+        let n=std.bytes.load_u32_le(data,offset+16).to_u64()
+        let ni=std.bytes.load_u32_le(data,offset+20).to_u64()
+        for i in 0..4*n {out[48+4*base+i]=data[offset+60+i]}
+        for i in 0..ni {
+            let local=std.bytes.load_u32_le(data,offset+60+4*(n+i))
+            std.bytes.store_u32_le_slice(mut out,48+4*(xyz+at+i),local+(base/3).to_u32())
+        }
+        for i in 0..4*(ni/3) {out[48+4*(xyz+indices+at/3)+i]=data[offset+60+4*(n+ni)+i]}
+        base+=n
+        at+=ni
+        offset+=spec.bytes.to_u64()
+    }
+    .Ready(used)
+}
+
+test "chunk validation precedes writes and local indices are rebased" {
+    provide { Detour } {
+        let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 8.0,0.0,8.0, 8.0,0.0,0.0]
+        let tags=Vec.filled(2,Surface {area:2,flags:8})
+        let links:Vec<Link>=[]
+        let .Some(mesh)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],links,tags) else {assert false; return}
+        defer {let _=mesh.close()}
+        let .Some(data)=mesh.snapshot() else {assert false; return}
+        let files=Vec.filled(280,0u8)
+        let specs=Vec.filled(2,ChunkSpec {id:0,bytes:140,crc:0})
+        for i in 0..2 {
+            let at=i*140
+            std.bytes.store_u32_le_slice(mut files,at,0x31435342u32)
+            files[at+4]=7
+            files[at+8]=(i+1).to_u8()
+            for j in 0..data.len() {files[at+12+j]=data[j]}
+            specs[i].id=(i+1).to_u32()
+            specs[i].crc=std.hash.crc32(files[at..at+140])
+        }
+        let out=Vec.filled(208,99u8)
+        assert assemble_chunks(0,0,7,specs,files,mut out) is .Stale
+        assert assemble_chunks(2,1,7,specs,files,mut out) is .Stale
+        assert assemble_chunks(2,2,6,specs,files,mut out) is .Stale
+        assert assemble_chunks(2,2,7,specs,files,mut out[0..207]) is .Capacity
+        files[248]=4
+        assert assemble_chunks(2,2,7,specs,files,mut out) is .Corrupt
+        specs[1].crc=std.hash.crc32(files[140..280])
+        assert assemble_chunks(2,2,7,specs,files,mut out) is .Invalid
+        files[248]=0
+        files[279]=1
+        specs[1].crc=std.hash.crc32(files[140..280])
+        assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
+        files[279]=0
+        files[184]=64
+        specs[1].crc=std.hash.crc32(files[140..280])
+        assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
+        for v in out {assert v==99}
+        files[184]=files[44]
+        specs[1].crc=std.hash.crc32(files[140..280])
+        assert assemble_chunks(2,2,7,specs,files,mut out) is .Ready(208)
+        assert out[168]==4 && out[188]==7 && out[204]==2
+    }
+}

@@ -197,3 +197,14 @@ priv fn cancel_first(r:Routes) -> bool needs {nav_web.Browser} {
 priv fn retire(r:Routes,i:u64) -> bool needs {nav_web.Browser} {
     nav_web.Browser.forget(r.key,r.paths[i])==1
 }
+
+@export("lockgate_chunk_query")
+pub fn chunk_query(key:u32,upper:u32,mut path:[f32]) -> i32 needs {nav_web.Browser} {
+    let p:Vec<f32>=[2.0,if upper==1 {5.25} else {0.0},4.0,16.0,if upper==1 {7.0} else {0.0},4.0]
+    let costs:Vec<f32>=[]
+    let meta=Vec.filled(96,0u32)
+    nav_web.Browser.detail(key,65535,0,0.4,p,mut path,mut meta,0,costs)
+}
+
+@export("lockgate_chunk_close")
+pub fn chunk_close(key:u32) -> bool needs {nav_web.Browser} {nav_web.Browser.release(key)!=0}

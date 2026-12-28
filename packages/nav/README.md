@@ -510,6 +510,54 @@ a full scan. See [Junction](../../examples/lockgate/README.md#four-way-junction)
 for a Linux and browser application that defers creating bodies until
 their route requests are served.
 
+### Independently delivered geometry
+
+Use `assemble_chunks` when the complete source geometry is unavailable.
+The application supplies a trusted manifest, loads the requested files and
+chooses when to publish. No request occurs during a query. The native and
+browser hosts in [Lockgate](../../examples/lockgate/README.md#geometry-windows)
+use asynchronous files and HTTP respectively.
+
+1. Capture a fresh nonzero u64 request generation before dispatch. Cancel
+   by setting the active generation to zero or superseding it. Never reuse
+   a generation while an earlier response can arrive. Keep the asset
+   revision separate from the request generation.
+2. Select 1–64 `ChunkSpec {id,bytes,crc}` entries in strictly increasing
+   nonzero ID order. Bound total bytes and parallel requests before reading.
+   Concatenate the files in that order regardless of completion order.
+   Supply separate output space. For N files of total size B the exact
+   output length is B − 60N + 48 bytes.
+3. Call `bloodsport.nav.assemble_chunks(active,delivery,revision,specs,data,mut out)`.
+   Stale covers cancellation, generation mismatch and revision mismatch.
+   Corrupt indicates a CRC mismatch. Invalid covers malformed records.
+   Incompatible covers unsupported payloads, inconsistent grid parameters
+   and conflicting flags for one area. Capacity covers exhausted geometry
+   or output space. These failures leave the destination untouched.
+4. On `.Ready(n)`, bake `out[0..n]` with native `restore` or browser
+   `bakeRecipe` and adopt the resulting mesh. The backend still checks
+   geometry, grid ranges and the 64-tile bounding rectangle, including gaps.
+   Keep the old mesh until the candidate succeeds. Serialize publication
+   with generation changes, checking again if the bake was asynchronous.
+   Close rejected candidates. After swapping, close the old mesh and
+   replan all corridors. Reserve space for both meshes during the swap.
+
+BSC1 is a little-endian envelope containing four ASCII bytes `BSC1`,
+a nonzero u32 revision and u32 chunk ID followed by a standard tagged
+BSN2 recipe with local vertex indices, no links and no blockers. The u32
+CRC is IEEE CRC-32 over the entire file including the envelope. This checks
+accidental damage only. Authenticate the manifest and assets separately
+when needed. Use identical binary bake settings in every file. Across the
+selection allow at most 16,384 vertices and 16,384 triangles, or up to
+462,592 input bytes including headers. The assembler rebases indices and
+preserves triangle order and surface tags.
+
+Author adjoining edges in shared coordinates. Recast sees all selected
+triangles together and erodes exposed boundaries. A neighboring file can
+change the raster origin, heights and connectivity. Include neighboring
+geometry when border accuracy matters. This approach rebuilds the selected
+window on every change. For fixed geometry with a stable grid and cached
+tile activation use the following API.
+
 ### Streaming individual tiles
 
 Start from a complete BSN1 or BSN2 recipe. Pass the **entire desired

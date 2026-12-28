@@ -83,3 +83,10 @@ pub fn drive(radius:f32,height:f32,path:[f32],mut stats:[f32]) -> bool needs {ph
     stats[8]=roof_hits.to_f32()
     true
 }
+
+@export("lockgate_chunks")
+pub fn chunks(active:u32,delivery:u32,revision:u32,specs:[bloodsport.nav.ChunkSpec],data:[u8],mut out:[u8]) -> i32 {
+    match bloodsport.nav.assemble_chunks(active.to_u64(),delivery.to_u64(),revision,specs,data,mut out) {
+        .Ready(n)=>n.to_i32(), .Stale=> -1, .Invalid=> -2, .Incompatible=> -3, .Corrupt=> -4, .Capacity=> -5,
+    }
+}
