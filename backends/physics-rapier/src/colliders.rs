@@ -108,6 +108,7 @@ pub extern "C" fn bsp_remove_child(w: u32, key: u32, t: u64) -> u32 {
         s.shapes.remove(h, &mut s.islands, &mut s.bodies, true)?;
         s.removed.insert(h.into_raw_parts(), key);
         s.rules.forget(h);
+        s.revisions.remove(&t);
         s.bodies[parent].recompute_mass_properties_from_colliders(&s.shapes);
         s.dirty = true;
         Some(1)
