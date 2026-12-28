@@ -73,3 +73,57 @@ additional Blood heap allocations in the sampling loop. The check compares
 vertex 2560's Y component across hosts with a tolerance of 0.00001.
 This covers CPU skinning. It does not measure rendering or network
 streaming performance.
+
+## Optional base color
+
+Pass `--texture path/to/color.png` to the same command to cook a
+caller-selected PNG or JPEG with [Pillow](../../packages/assets/TEXTURES.md).
+This adds `texture.bmas`, `texture-manifest.json` (source, decoder and
+artifact dependencies), and `material.json` using the
+[rig viewer's single-atlas convention](../rig-view/COOKED.md).
+Select `--filter nearest` (default) or `--filter linear`. The caller
+chooses the image independently of the GLB. This does not import PBR graphs.
+
+Use `assets.read_material(bytes, skin_manifest.mesh_sha256)` to check
+the mesh binding and filter. Verify the texture payload against
+`texture_sha256` before use. Enforce the dimensions and sampler supported
+by the target renderer. The example below expects a 64 × 1 nearest atlas.
+The rig viewer expects a 1024 × 1024 atlas and its own character layout.
+
+## Bounded local delivery and drawing
+
+Run `examples/assets/stream.sh` on Linux with Blood 0.0.25, pthreads,
+Python 3, Pillow 12.1+, Playwright and Chromium at `/usr/bin/chromium`.
+This opt-in test generates the coil, cooks it with an explicit atlas,
+and exercises the [platform file services](../platform-only/README.md).
+Only the local test server provides the browser harness and reference
+outputs. The application has no remote asset lookup.
+
+* Native Blood mounts the temporary output directory and reads trusted
+  manifests. It stages each BMAS record into a catalog with 16 KiB polls
+  and a 2 MiB reservation limit. The platform worker has its own 64 KiB
+  buffer. The last chunk waits for successful EOF. The test cancels after
+  the first chunk, joins the worker, checks for stale delivery after reuse
+  and exercises missing, short, oversized and hash-mismatched files.
+  It takes the verified texture, decodes the rig and releases all raw
+  reservations before packing both poses with the skin example's code.
+* Chromium receives five explicitly selected local files. It cancels a
+  pending second read and then uses the platform's 64 KiB FileReader
+  chunks to fill caller-owned WASM allocations directly. The browser
+  path uses the typed manifest decoder without a second catalog copy.
+  It rejects a corrupt texture and releases inputs before upload. It
+  compares every vertex component, index and texel with native output,
+  releases CPU outputs after upload, draws with the indexed WebGPU host,
+  checks changed pixels and exact replay, then closes both targets.
+* Both clients retain entire cooked records during synchronous hash
+  verification and decode. Chunking bounds transport scratch space.
+  Linux wait4 reports peak RSS for the native child including failure
+  tests, decode, CPU skinning and output serialization. Catalog reservations
+  exclude worker buffers and all decoded arrays. The test does not measure
+  browser RSS or physical GPU performance.
+
+One Linux run with Chromium 156 and SwiftShader measured 10,060 KiB
+native child peak RSS and 1,072,572 raw bytes reserved, returning to zero.
+The five browser files took 20 chunks. Both poses matched native output
+exactly and 128,035 pixels changed by more than 20 levels in at least one
+channel between 1 and 3 seconds at 900 × 600. Replay matched exactly.
