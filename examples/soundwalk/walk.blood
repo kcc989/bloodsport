@@ -1,0 +1,80 @@
+namespace soundwalk
+
+priv fn span(a: bloodsport.nav.Position, b: bloodsport.nav.Position) -> f32 {
+    let dx = b.x-a.x
+    let dz = b.z-a.z
+    std.f32.sqrt(dx*dx+dz*dz)
+}
+
+/// Config is start XZ, goal XZ, listener XZ, surface cost and echo mix.
+/// Return stereo frame count. Metadata is corner count followed by XZ pairs.
+@export("bs_walk")
+pub fn render(wav: [u8], cfg: [f32], mode: u32, mut meta: [f32], mut pcm: [f32]) -> u64 needs { bloodsport.nav.Detour } {
+    if cfg.len() != 8 || mode > 2 || meta.len() < 65 { return 0 }
+    let .Some(clip) = bloodsport.audio.import_wav(wav,48000) else { return 0 }
+    let frames = clip.frames()
+    if frames*2 > pcm.len() { return 0 }
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+        10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+        0.0,0.0,12.0, 16.0,0.0,12.0,
+    ]
+    let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6]
+    let g = bloodsport.nav.Surface {}
+    let strip = bloodsport.nav.Surface { area: 1, flags: 2 }
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake_surfaces(bloodsport.nav.Bake {},xyz,tris,links,[g,g,strip,strip,g,g,g,g]) else { return 0 }
+    if mode == 2 {
+        let wall = bloodsport.nav.Blocker {
+            low: bloodsport.nav.Position { x: 6.0, y: -1.0, z: -1.0 }
+            high: bloodsport.nav.Position { x: 10.0, y: 1.0, z: 9.5 }
+        }
+        let .Some(closed) = mesh.obstacles([wall]) else { let _ = mesh.close(); return 0 }
+        mesh = closed
+    }
+    defer { let _ = mesh.close() }
+    let a = bloodsport.nav.Position { x: cfg[0], y: 0.125, z: cfg[1] }
+    let b = bloodsport.nav.Position { x: cfg[2], y: 0.125, z: cfg[3] }
+    let route = Vec.filled(32,bloodsport.nav.Corner { point:a })
+    let cost: f32 = if mode == 1 { cfg[6] } else { 1.0 }
+    let .Complete(n) = mesh.detail(bloodsport.nav.Filter { radius: 0.25 },a,b,.Turns,[1.0,cost],mut route) else { return 0 }
+    let length: f32 = 0.0
+    meta[0] = n.to_f32()
+    for i in 0..n {
+        meta[1+2*i] = route[i].point.x
+        meta[2+2*i] = route[i].point.z
+        if i > 0 { length += span(route[i-1].point, route[i].point) }
+    }
+    if n < 2 || length <= 0.0 { return 0 }
+    let ear = bloodsport.audio.Listener { position: bloodsport.audio.Position { x: cfg[4], z: cfg[5] } }
+    let .Some(delay) = bloodsport.audio.delay(145.0,0.3) else { return 0 }
+    let .Some(filter) = bloodsport.audio.bus_filter(48000,.LowPass,8000.0,0.707) else { return 0 }
+    let bus = audio.Buffer.silent(48000,128)
+    let at: u64 = 0
+    let segment: u64 = 1
+    let start: f32 = 0.0
+    while at < frames {
+        let along = length*at.to_f32()/frames.to_f32()
+        while segment+1 < n && along > start + span(route[segment-1].point,route[segment].point) {
+            start += span(route[segment-1].point,route[segment].point)
+            segment += 1
+        }
+        let p = route[segment-1].point
+        let q = route[segment].point
+        let phase = (along-start)/std.num.max(0.00001,span(p,q))
+        let pos = bloodsport.audio.Position { x: p.x+phase*(q.x-p.x), z: p.z+phase*(q.z-p.z) }
+        let emitter = bloodsport.audio.Emitter { position:pos, reference_distance:2.0 }
+        let .Some(gain) = bloodsport.audio.gain_at(ear,emitter) else { return 0 }
+        let count = std.num.min(128u64,frames-at)
+        for j in 0..128 {
+            let sample: f32 = if j < count { (clip.samples[2*(at+j)]+clip.samples[2*(at+j)+1])*0.25 } else { 0.0 }
+            bus.samples[2*j] = sample*gain.left
+            bus.samples[2*j+1] = sample*gain.right
+        }
+        let hz = 1800.0 + 4000.0*(gain.left+gain.right)
+        if !filter.tune(hz,0.707) || !filter.process(mut bus,1.0) || !delay.process(mut bus,cfg[7]) { return 0 }
+        for j in 0..count*2 { pcm[at*2+j] = audio.clamp_f32(bus.samples[j],-1.0,1.0) }
+        at += count
+    }
+    frames
+}

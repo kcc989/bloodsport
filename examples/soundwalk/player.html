@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Soundwalk · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#102d2d;color:#f7f2dc;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1040px,92%);margin:6vh auto}header,footer{display:flex;align-items:center;justify-content:space-between;gap:1em}
+header,small{font:600 12px monospace;text-transform:uppercase;letter-spacing:2px;color:#9dd8ba}
+section{display:grid;grid-template-columns:1.35fr 1fr;gap:5%;align-items:center;margin:2em 0}
+h1{font:normal clamp(40px,6vw,80px)/1 Georgia,serif;margin:.15em 0}p{color:#c6d7cc}
+svg{width:100%;border-radius:18px;background:#e6ead7;display:block}
+button,a{font:inherit;color:inherit;cursor:pointer}button{background:transparent;border:1px solid #64887d;border-radius:8px;display:flex;justify-content:space-between;width:100%;padding:.72em 1em;margin:.5em 0}
+button[aria-pressed=true]{background:#e8fa97;color:#123331;border-color:transparent}audio{width:100%;margin:1em 0}
+footer{font-size:14px;flex-wrap:wrap}i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px}
+a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
+@media(max-width:700px){main{max-width:470px;margin:1.3em auto}section{display:block;margin:1em 0}svg{margin-bottom:1.5em}header{font-size:10px}}
+</style>
+<main>
+<header><span>Bloodsport / Soundwalk</span><span>48 kHz · Stereo</span></header>
+<section>
+<svg viewBox="-1 -1 18 14" role="img" aria-label="Overhead courtyard with a moving sound source and fixed listener">
+<defs>
+<pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#b4c5ad" stroke-width=".045"/></pattern>
+<pattern id="hatch" width=".35" height=".35" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V.35" stroke="#bc674a" stroke-width=".14"/></pattern>
+</defs>
+<rect width="16" height="12" fill="url(#grid)" stroke="#42635c" stroke-width=".07"/>
+<rect id="zone" x="6" width="4" height="8" fill="#92ab91" opacity=".4"/>
+<polyline id="line" stroke="#174a4a" stroke-linejoin="round" stroke-width=".10" fill="none" stroke-dasharray=".24 .14"/>
+<circle id="finish" r=".2" fill="#174a4a"/>
+<g id="ear"><circle r=".44" fill="#174a4a"/><path d="M-.23 .12V0A.23 .23 0 0 1 .23 0V.12" stroke="#dff79a" stroke-width=".095" fill="none"/></g>
+<g id="dot"><circle r=".63" fill="#ed643e" opacity=".25"/><circle r=".31" fill="#ed643e" stroke="white" stroke-width=".075"/></g>
+</svg>
+<div><small>Courtyard · 16 × 12 m</small><h1>Soundwalk</h1>
+<p>Listen on headphones. Switch routes during playback to compare how the same sound moves past you.</p>
+<nav aria-label="Route"></nav><audio controls preload="auto"></audio>
+<footer><span><i style="background:#ed643e"></i>Source &nbsp; ◉ Listener</span><a id="save">Save WAV</a></footer>
+<p id="info" aria-live="polite"></p></div>
+</section>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id), audio=document.querySelector("audio");
+let current, url;
+const buttons=data.scenes.map((s,i)=>{
+ const b=document.createElement("button");
+ const text=document.createElement("strong");
+ text.textContent=s.length.toFixed(2)+" m";
+ b.append(s.name,text);
+ b.onclick=()=>select(i);
+ document.querySelector("nav").append(b);
+ return b;
+});
+function place(id,p){$(id).setAttribute("transform","translate("+p.join(" ")+")")}
+place("ear",data.listener);
+function select(i){
+ const scene=data.scenes[i];
+ if(scene===current)return;
+ const t=audio.currentTime, resume=!audio.paused;
+ current=scene;
+ buttons.forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+ $("line").setAttribute("points",scene.points.map(p=>p.join(",")).join(" "));
+ place("finish",scene.points.at(-1));
+ $("zone").setAttribute("fill",["#92ab91","#efa737","url(#hatch)"][i]);
+ $("zone").setAttribute("height",i===2?9.5:8);
+ $("zone").setAttribute("opacity",i===2?1:.45);
+ $("info").textContent=["All ground has equal cost. Each grid square spans one metre.",
+ "Crossing the ochre strip costs "+data.cost+" times as much per metre as the surrounding ground.",
+ "The hatched barrier closes the middle of the courtyard. The route follows the remaining walkable surface."][i];
+ if(url) URL.revokeObjectURL(url);
+ const bytes=Uint8Array.from(atob(scene.wav),c=>c.charCodeAt(0));
+ url=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));
+ audio.src=url;
+ $("save").href=url;
+ $("save").download="soundwalk-"+(i+1)+".wav";
+ audio.onloadedmetadata=()=>{if(current===scene){audio.currentTime=t<audio.duration?t:0;draw()}};
+ place("dot",scene.points[0]);
+ if(resume) audio.play().catch(()=>{});
+}
+function draw(){
+ if(!Number.isFinite(audio.duration))return;
+ let remaining=current.length*audio.currentTime/audio.duration;
+ const path=current.points;
+ for(let i=1;i<path.length;++i){
+  const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z,d=Math.hypot(dx,dz);
+  if(remaining<=d||i===path.length-1){
+   const f=d?Math.min(1,remaining/d):0;
+   place("dot",[x+dx*f,z+dz*f]);break;
+  }
+  remaining-=d;
+ }
+}
+let frame;
+function tick(){draw();if(!audio.paused) frame=requestAnimationFrame(tick)}
+audio.onplay=()=>{cancelAnimationFrame(frame);tick()};
+audio.onseeked=audio.ontimeupdate=draw;
+select(0);
+</script>
+</html>
