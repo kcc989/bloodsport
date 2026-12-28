@@ -38,6 +38,27 @@ class Workspace(unittest.TestCase):
                     self.assertIn("verified 3 ticks", call("replay", "record", "--project", name,
                                                           "--from-tick", "1"))
                     self.assertEqual(len(json.loads(call("inspect", "record", "--list"))), 3)
+                    schema = json.loads(call("inspect", "record", "--schema"))
+                    self.assertEqual(schema, config["trace_schema"])
+                    options = ["--project", name, "--scenario", "deadlines"]
+                    expected = json.loads(call("test", *options))
+                    self.assertEqual(expected["assertions"], 4)
+                    report = json.loads(call("bench", *options, "--repeat", "3"))
+                    self.assertEqual(report["verified"], expected)
+                    self.assertEqual(report["p95_ns"], max(report["samples_ns"]))
+                    path = folder / "bloodsport.json"
+                    config["scenarios"]["deadlines"]["expect"][0]["values"] = [True]
+                    path.write_text(json.dumps(config))
+                    self.assertIn("mismatch at tick 0", call("test", *options, ok=False))
+                    self.assertIn("mismatch at tick 0", call("bench", *options, ok=False))
+                    schema["streams"]["queue.released"]["type"] = "object"
+                    config["trace_schema"] = schema
+                    path.write_text(json.dumps(config))
+                    self.assertIn("trace schema differs", call("replay", "record", "--project", name,
+                                                              ok=False))
+                    self.assertIn("invalid stream", call("run", "--project", name, "--record",
+                                                        "bad", ok=False))
+                    self.assertFalse((Path(temp) / "bad").exists())
                     config["name"] = "different"
                     (folder / "bloodsport.json").write_text(json.dumps(config))
                     self.assertIn("does not match", call("replay", "record", "--project", name, ok=False))

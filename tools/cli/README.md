@@ -265,3 +265,60 @@ on replay. This measures software rendering. Browser fonts, compositor and
 renderer versions can change pixel results.
 
 See [MCP recording inspection](MCP.md) for optional read-only client access.
+
+## Register observations and input scenarios
+
+A new observable project declares a trace schema and a named scenario in
+`bloodsport.json`. To exercise it outside the checkout:
+
+```sh
+tools/cli/bloodsport new ../suite --template observable
+tools/cli/bloodsport describe --project ../suite
+tools/cli/bloodsport test --project ../suite --scenario deadlines
+tools/cli/bloodsport run --project ../suite --record suite.json
+tools/cli/bloodsport inspect suite.json --schema
+tools/cli/bloodsport bench --project ../suite --scenario deadlines --repeat 20
+```
+
+For existing v2 projects both fields are optional. Here is a fragment for a
+program that emits a counter each tick and optional object events.
+
+```json
+{
+  "trace_schema": {
+    "id": "inventory.v1",
+    "streams": {
+      "items": {"kind":"counter","type":"integer","per_tick":true},
+      "removed": {"kind":"event","type":"object"}
+    }
+  },
+  "scenarios": {
+    "take": {
+      "inputs":[{"add":1},{"take":1}],
+      "expect":[
+        {"tick":0,"stream":"items","values":[1]},
+        {"tick":1,"stream":"removed","values":[{"count":1}]}
+      ]
+    }
+  }
+}
+```
+
+With a schema the runner accepts only declared streams. It checks each tick
+before live delivery and stores the schema in the recording for comparison
+against the registration on project replay. A stream with `per_tick: true`
+must appear exactly once per tick. Others may repeat or be absent. Counter
+values are integers. Span values are objects with ordered start and end.
+Events accept a declared top-level JSON type of integer, number, boolean,
+string, array, object or null. The application owns nested field validation
+and its separate snapshot schema. Change the schema ID when semantics change.
+
+A named test builds the application and sends only the declared input commands.
+Its assertions compare the ordered list of observation values at each selected
+tick. Use an empty list for absence, or a nested list for one array event.
+The scenario cannot mutate a snapshot. Omit `--scenario` for Blood unit tests.
+For a benchmark, warm-up must satisfy every assertion and measured stdout must
+match warm-up byte for byte. Reports include the verified scenario, tick and
+assertion counts, final state hash, raw samples, median and nearest-rank p95
+in nanoseconds. The binary digest identifies the local build. Use identical
+inputs, toolchains and host conditions for comparisons.
