@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/app"
 cp examples/relay/package.web "$stage/app/package.blood"
-cp examples/relay/{mission,route}.blood examples/rig-view/main.blood "$stage/app"
+cp examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$stage/app"
 cp -R backends/bloodshot-core packages/{nav,bnav,bbox3d} "$stage/"
 for pkg in assets animation gfx input physics; do
     mkdir "$stage/$pkg"

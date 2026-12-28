@@ -1,0 +1,111 @@
+/// Shows 120 frames in a window: `present [--interactive]`. Each frame is a brighter blue.
+///
+/// `--interactive` also waits for a new window size and for the Space key.
+/// The exit code is 2 for a wrong option, 3 without a window, 4 without a surface, and 5 if it did not show all of this.
+namespace present
+
+bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let option = std.sys.Env.arg(0)
+    let is_interactive = option is .Some("--interactive")
+    if (option is .Some && !is_interactive) || std.sys.Env.arg(1) is .Some {
+        note("Usage: present [--interactive]")
+        return 2
+    }
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null } {
+        let .Some(window) = platform_native.open(platform.Window { width: 480, height: 300 }) else {
+            note("SDL window creation failed")
+            return 3
+        }
+        let code = match move try { gfx_window.Screen.open(window)? } {
+            .Ok(screen) => show(window, move screen, is_interactive)
+            .Err(e) => {
+                note("No surface for this window: ${e.text()}")
+                4
+            }
+        }
+        platform_native.close(move window)
+        code
+    } }
+}
+
+priv fn note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+/// What the person did in the window.
+priv struct Seen {
+    is_down: bool = false
+    is_released: bool = false
+    is_resized: bool = false
+    is_closed: bool = false
+}
+
+priv fn Seen.take(mut s: Seen, e: input.Event, first: platform.Surface) {
+    match e.kind {
+        .Down => {
+            if e.a == input.KEY_SPACE { s.is_down = true }
+            if e.a == input.KEY_ESCAPE { s.is_closed = true }
+        }
+        .Up => if e.a == input.KEY_SPACE && s.is_down { s.is_released = true }
+        .Blur => s.is_down = false
+        .Resize => if e.a > 0 && e.b > 0 && (e.a != first.width || e.b != first.height) { s.is_resized = true }
+        .Close => s.is_closed = true
+        _ => {}
+    }
+}
+
+priv fn show(window: platform_native.Handle, move screen: gfx_window.Screen, is_interactive: bool) -> u8 needs { Windowed } {
+    let info = screen.gpu.adapter.get_info()
+    note("Adapter ${info.name}")
+    let .Some(first) = platform_native.metrics(window) else {
+        screen.close()
+        note("The window has no size")
+        return 5
+    }
+    if is_interactive {
+        let _ = platform_native.set_title(window, "Resize and tap Space")
+        note("Resize this window and tap Space within 30 seconds. Escape aborts.")
+    }
+    let budget = if is_interactive { 30000000000u64 } else { 15000000000 }
+    let start = std.perf.now_ns()
+    let seen = Seen {}
+    let shown = 0u32
+    let is_confirmed = false
+    while !seen.is_closed && (shown < 120 || (is_interactive && !is_confirmed)) && std.perf.now_ns() - start < budget {
+        while platform_native.poll(window) is .Some(event) { seen.take(event, first) }
+        if !seen.is_closed && gfx_window.visible_size(window) is .Some(size) && clear(mut screen, size, shown) {
+            shown += 1
+            let is_new = (size.width != first.width || size.height != first.height) && (size.pixel_width != first.pixel_width || size.pixel_height != first.pixel_height)
+            if is_interactive && !is_confirmed && seen.is_resized && seen.is_released && is_new {
+                note("Presented after resize: logical ${size.width}x${size.height}, pixels ${size.pixel_width}x${size.pixel_height}")
+                is_confirmed = true
+            }
+        }
+        std.time.sleep(std.time.millis(10))
+    }
+    screen.close()
+    std.sys.Stdio.write_out("Presented $shown frames\n") ?? ()
+    if is_interactive { note("Space pair ${seen.is_released}, resize event ${seen.is_resized}, resized frame after input $is_confirmed") }
+    if shown >= 120 && (!is_interactive || is_confirmed) { return 0 }
+    note("Incomplete presentation (${if seen.is_closed { "closed early" } else { "deadline" }})")
+    5
+}
+
+/// Shows one color. False if there was no image to draw on, and the next call tries again.
+priv fn clear(mut screen: gfx_window.Screen, size: platform.Surface, shown: u32) -> bool needs { Windowed } {
+    match move try { screen.next(size.pixel_width.to_u32(), size.pixel_height.to_u32())? } {
+        .Ok(texture) => {
+            let d: view bgpu.Device = screen.gpu.device
+            let color = bgpu_types.Color { r: 0.02, g: 0.1, b: 0.15 + (shown % 120).to_f64() * 0.006, a: 1.0 }
+            let encoder = d.create_command_encoder()
+            let pass = encoder.begin_render_pass(bgpu.RenderPassDescriptor {
+                color_attachments: [.Some(bgpu.RenderPassColorAttachment { view: d.create_view(texture.texture()), ops: bgpu_types.Operations { load: .Clear(color), store: .Store } })]
+            })
+            pass.end(mut encoder)
+            let _ = d.submit([encoder.finish()])
+            screen.show(move texture)
+            true
+        }
+        .Err(_) => false
+    }
+}

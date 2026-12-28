@@ -77,7 +77,7 @@ an unstored, discarded or currently attached depth view fails preflight.
 
 After building, run `examples/draw/field/native.sh --window` on Linux with
 SDL2 development headers and a Vulkan presentation driver. The fixed
-512×320 [window](window.c) uses the platform SDL bridge, the same WGSL
+512×320 [window](window/main.blood) uses `gfx_window`, the same WGSL
 and Blood command lists, and a non-sRGB RGBA8 or BGRA8 surface. Press
 **D** to change depth loading, **S** to swap inks and **Escape** to exit.
 

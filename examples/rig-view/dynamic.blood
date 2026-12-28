@@ -6,7 +6,6 @@ priv struct CrowdRig {
 }
 
 /// Keep the same immutable mesh and pose data for the life of the application.
-@export("rig_dynamic_open")
 pub fn dynamic_open(data:[u8]) -> u64 {
     let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
     if shape.vertices!=3716 || skin.mesh.positions.len()!=3716 || skin.influences.len()!=3716 ||
@@ -31,7 +30,6 @@ pub fn dynamic_open(data:[u8]) -> u64 {
     }
 }
 
-@export("rig_dynamic_close")
 pub fn dynamic_close(key:u64) { let _=std.hot.try_box_drop<CrowdRig>(key) }
 
 /// Two shared poses for two distance bands. Evaluate at the caller's continuous
@@ -63,7 +61,6 @@ priv fn live_palette(skin:bloodshot.SkinAsset,t:f32,mut out:[gfx.Joint]) fails {
 
 /// Mode 0 is the full reference, 1 selects both volumes, 2 deliberately
 /// ignores casters for the negative control. Mode 3 uses previous visibility.
-@export("rig_dynamic")
 pub fn dynamic(key:u64,mut spheres:[gfx.Sphere],mut ids:[u32],mut joints:[gfx.Joint],
     mut weights:[f32],mut view:[gfx.LitView],mut stats:[u32],count:u32,nearby:u32,
     t:f32,mode:u32,previous:u32,probe:u32) -> u32 {

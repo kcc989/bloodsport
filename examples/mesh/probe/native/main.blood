@@ -1,10 +1,6 @@
 /// Draws the probe scene offscreen from the files in `web`, and writes its images to the current folder.
 namespace mesh_demo
 
-struct Failed { what: str }
-
-fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
-
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         try {

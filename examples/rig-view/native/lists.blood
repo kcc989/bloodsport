@@ -1,0 +1,111 @@
+/// Many lamps: the best for the whole frame, for each group of receivers, or all of them.
+namespace rig_view
+
+priv const WIDE: u32 = 512
+priv const HIGH: u32 = 288
+
+/// check_many.py compares these images with a renderer that uses all lamps.
+fn run_many(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_paint && r.shadow_size == 512, "the lamp test needs the painted character and a small shadow map")?
+    check_volumes(r)?
+    let c = open_capture(WIDE, HIGH)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDE, HIGH)?
+        for sources in [64u32, 256] {
+            for pose in 0..2u32 { for sample in 0..6u32 { for i in 0..4u32 { draw_budget(mut r, mut pass, c, sources, pose, sample, i)? } } }
+            let all: Vec<u8> = []
+            for page in 0..sources / 16 {
+                expect(source_page(r.surface, mut r.lamps, r.flags, page + 1) == 1360, "no page of lamps")?
+                all.append_copy(std.slice.to_vec(gfx.row_bytes(r.lamps)[592..1360]))
+            }
+            save("many/all-$sources-0-0.bin", all)?
+        }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+/// Every vertex of all 120 poses must be inside the volume of its group.
+priv fn check_volumes(r: Rig) needs { std.sys.Fs } fails { Failed } {
+    let boxes = [0.0f32; 18]
+    expect(receiver_bounds(mut boxes) == 18, "no volumes")?
+    save("many/boxes-0-0-0.bin", bgpu.bytes_of(boxes))?
+    let xyz: Vec<f32> = Vec.filled(ROWS * 10, 0.0)
+    for tick in 0..120u32 {
+        expect(reference(r.data, tick, mut xyz) == r.vertex_count, "no reference pose")?
+        for j in 0..r.index_count.to_u64() {
+            let group = if j >= 3564 && j < 9588 { 1u64 } else { 2 }
+            for axis in 0..3 {
+                let x = xyz[3 * r.indices[j].to_u64() + axis]
+                if !(x >= boxes[6 * group + axis] && x <= boxes[6 * group + 3 + axis]) { fail Failed { what: "phase $tick group $group axis $axis is outside at $x" } }
+            }
+        }
+    }
+}
+
+priv fn draw_budget(mut r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture, sources: u32, pose: u32, sample: u32, i: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let is_grouped = (i / 2 + sample) % 2 != 0
+    let budget = if (sample + i) % 2 != 0 { 16u32 } else { 4 }
+    r.flags = (if is_grouped { 131072u32 } else { 0 }) + 2048 + (if sources == 64 { 32768u32 } else { 65536 }) + (if budget == 4 { 768u32 } else { 1280 })
+    expect(r.prepare(if pose == 0 { 90 } else { 0 }, 1, width: WIDE, height: HIGH, pan: pose.to_f32()) && r.view[0].instances == 1, "no frame")?
+    expect(r.packet.len() == (if is_grouped { 2944u64 } else { 1376 }), "the packet has the wrong size")?
+    if sample != 0 {
+        let before = std.perf.now_ns()
+        for _ in 0..100 {
+            let bytes = if is_grouped { receivers(r.surface, mut r.receivers, r.flags) } else { lamps(r.surface, mut r.lamps, r.flags) }
+            expect(bytes == (if is_grouped { 2944 } else { 592 + 48 * budget }), "no lamps")?
+        }
+        let start = std.perf.now_ns()
+        let done = r.draw(mut pass, c)?
+        say("${if is_grouped { "groups" } else { "many" }} $sources $budget $pose ${ms((start - before) * 10)} ${ms(done - start)}")?
+        return
+    }
+    if is_grouped {
+        save("many/packet-$sources-$budget-$pose.bin", r.packet)?
+        // Both groups own the same parts.
+        expect(!r.offers(mut pass, c.device, changed(r.packet, 1384, float_at(r.packet, 1376))), "two groups with the same parts were taken")?
+        expect(!r.offers(mut pass, c.device, changed(r.packet, 1408, float_at(r.packet, 1408) + 1.0)), "two different shadowed lamps were taken")?
+    } else {
+        save("many/selected-$sources-$budget-$pose.bin", std.slice.to_vec(gfx.row_bytes(r.lamps)[592..592 + 48 * budget.to_u64()]))?
+    }
+    let _ = r.draw(mut pass, c)?
+    save("many/${if is_grouped { "ranges" } else { "rgb" }}-$sources-$budget-$pose.bin", read_image(c)?)?
+}
+
+/// The complete list, with the same camera, lamps and poses.
+fn run_full(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_paint && r.shadow_size == 512 && is_set("RIG_FULL"), "the full list needs RIG_PAINT, RIG_LOW and RIG_FULL")?
+    let c = open_capture(WIDE, HIGH)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDE, HIGH)?
+        let limits = c.device.limits()
+        limits.max_uniform_buffer_binding_size = 11519
+        expect(gfx_native.missing_limit(limits, true) is .Some && gfx_native.missing_limit(limits) is .None, "the limit check is wrong")?
+        for sources in [64u32, 256] { for pose in 0..(if sources == 64 { 5u32 } else { 2 }) {
+            r.flags = 262144 + 2048 + (if sources == 64 { 32768u32 } else { 65536 }) + 768 + [0u32, 0, 64, 16384, 16448][pose.to_u64()]
+            let is_moved = pose == 1
+            expect(r.prepare(if is_moved { 0 } else { 90 }, 1, width: WIDE, height: HIGH, pan: if is_moved { 1.0 } else { 0.0 }), "no frame")?
+            let bytes = r.packet.len()
+            expect(bytes == 1376 + 48 * (sources - 16).to_u64(), "the packet has the wrong size")?
+            expect(!r.offers(mut pass, c.device, r.packet[0..bytes - 48]), "a missing lamp was taken")?
+            expect(!r.offers(mut pass, c.device, changed(r.packet, bytes - 48 + 16, f32.from_bits(0x7fc00000))), "a lamp that is no number was taken")?
+            let _ = r.draw(mut pass, c)?
+            let image = read_image(c)?
+            save("many/full-$sources-0-$pose.bin", image)?
+            if pose != 0 { continue }
+            r.redraw(mut pass, c)?
+            expect(read_image(c)? == image, "the redraw is different")?
+            for _ in 0..4 {
+                let before = std.perf.now_ns()
+                for _ in 0..100 { expect(full(r.surface, mut r.full, r.flags).to_u64() == bytes, "no lamps")? }
+                let start = std.perf.now_ns()
+                let end = r.draw(mut pass, c)?
+                say("full $sources ${pass.frame_bytes()} ${ms((start - before) * 10)} ${ms(end - start)}")?
+            }
+        } }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}

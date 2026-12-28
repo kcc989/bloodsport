@@ -1,0 +1,699 @@
+namespace gfx_native
+
+/// How the bytes of the base color texture are stored.
+pub enum LitFormat { Rgba8, Srgb8, Bgra8 }
+
+/// How the translucent strips mix with the image.
+pub enum LitBlend { Over, Add }
+
+/// A tightly packed texture of four bytes per texel. One without bytes is a white texel.
+pub struct LitMap {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub texels: Vec<u8> = []
+}
+
+/// The maps of a pass with surface materials.
+pub struct LitSurface {
+    pub normal: LitMap
+    /// Roughness in linear G and metal in linear B.
+    pub metallic_roughness: LitMap = LitMap {}
+    /// In sRGB.
+    pub emissive: LitMap = LitMap {}
+    /// Reserves a second shadow tile.
+    pub has_spot_shadow: bool = false
+    /// Reserves space for 256 lights.
+    pub has_full_lights: bool = false
+    /// Adds an alpha test for each material range.
+    pub has_cutouts: bool = false
+}
+
+/// The look of a pass. It does not change while the pass is open.
+pub struct LitStyle {
+    pub atlas: LitMap = LitMap {}
+    pub format: LitFormat = .Rgba8
+    pub filter: bgpu_types.FilterMode = .Nearest
+    pub address: bgpu_types.AddressMode = .ClampToEdge
+    pub cull: Option<bgpu_types.Face> = .None
+    pub blend: LitBlend = .Over
+    /// Uses smooth normals and `gfx.Lighting`, with translucent strips.
+    pub is_smooth: bool = false
+    /// Draws the strips on top of everything.
+    pub is_overlay: bool = false
+    /// Counts the fragments of each pixel instead of shading them.
+    pub is_coverage: bool = false
+    /// The morph rows also have normals and tangents.
+    pub has_frames: bool = false
+    pub surface: Option<LitSurface> = .None
+}
+
+/// What the pass draws. The caster indices of one instance come first, and then the indices of the shared receivers.
+pub struct LitMesh {
+    pub indices: Vec<u32>
+    /// The number of indices at the end that belong to the receivers. They count from the end of one instance.
+    pub tail: u32 = 0
+    /// Vertices in one instance.
+    pub stride: u32
+    /// The largest number of instances.
+    pub capacity: u32
+    pub receivers: u32 = 0
+    /// A bind row of 48 bytes for each vertex. Zero joints means that the application uploads finished vertices.
+    pub bind: Vec<u8> = []
+    pub joints: u32 = 0
+    /// The morph rows of all targets.
+    pub offsets: Vec<f32> = []
+}
+
+/// Bytes that the pass can upload when it opens, and for each frame.
+@derive(Copy)
+pub struct LitBudget {
+    pub initial: u64 = 0xffffffffffffffff
+    pub frame: u64 = 0xffffffffffffffff
+}
+
+/// Skinning on the GPU.
+@derive(Copy)
+priv struct LitSkin {
+    pipeline: bgpu.ComputePipeline
+    group: bgpu.BindGroup
+    rows: bgpu.Buffer
+    palette: bgpu.Buffer
+    /// The rows and the weights of the morph targets.
+    offsets: Option<bgpu.Buffer> = .None
+    coefficients: Option<bgpu.Buffer> = .None
+}
+
+/// Draws skinned instances with a sun shadow. The packets come from `gfx`, and the shader is backends/gfx-web/lit.wgsl.
+///
+/// One pass is one slot: submit the encoder before the next upload.
+pub struct LitPass {
+    /// An optional set of six timestamps: two each for skinning, shadows and color.
+    pub timestamps: Option<bgpu.QuerySet> = .None
+    pub budget: LitBudget
+    priv sun: bgpu.RenderPipeline
+    priv color: bgpu.RenderPipeline
+    priv caster: bgpu.BindGroup
+    priv surface: bgpu.BindGroup
+    /// The pipeline and bindings of the translucent strips.
+    priv strips: Option<(bgpu.RenderPipeline, bgpu.BindGroup)> = .None
+    priv skin: Option<LitSkin> = .None
+    priv sampler: bgpu.Sampler
+    /// The base color, and then the maps of the surface.
+    priv maps: Vec<bgpu.TextureView>
+    priv shadow: bgpu.TextureView
+    priv depth: bgpu.TextureView
+    priv constants: bgpu.Buffer
+    priv vertices: bgpu.Buffer
+    priv indices: bgpu.Buffer
+    /// The lights after the first 16.
+    priv additional: Option<bgpu.Buffer> = .None
+    priv spot_tile: u32 = 0
+    priv stride: u32
+    priv capacity: u32
+    priv count: u32
+    priv tail: u32
+    priv receivers: u32
+    priv joints: u32
+    priv targets: u32 = 0
+    priv is_smooth: bool
+    priv is_coverage: bool
+    priv has_frames: bool
+    priv has_surface: bool
+    priv has_cutouts: bool
+    priv initial_bytes: u64
+    priv frame_bytes: u64 = 0
+    /// The last recorded frame, if a redraw can use it.
+    priv retained: Option<LitDraw> = .None
+}
+
+/// Names the first limit that a pass with surface materials needs and the device does not have.
+pub fn missing_limit(l: bgpu_types.Limits, full_lights: bool = false) -> Option<str> {
+    if l.max_bindings_per_bind_group < 13 { return .Some("max_bindings_per_bind_group < 13") }
+    if l.max_sampled_textures_per_shader_stage < 5 { return .Some("max_sampled_textures_per_shader_stage < 5") }
+    if l.max_samplers_per_shader_stage < 1 { return .Some("max_samplers_per_shader_stage < 1") }
+    if l.max_uniform_buffer_binding_size < 3232 { return .Some("max_uniform_buffer_binding_size < 3232") }
+    if l.max_storage_buffers_per_shader_stage < 5 { return .Some("max_storage_buffers_per_shader_stage < 5") }
+    if l.max_compute_invocations_per_workgroup < 64 { return .Some("max_compute_invocations_per_workgroup < 64") }
+    if l.max_compute_workgroup_size_x < 64 { return .Some("max_compute_workgroup_size_x < 64") }
+    if !full_lights { return .None }
+    if l.max_bindings_per_bind_group < 14 { return .Some("max_bindings_per_bind_group < 14") }
+    if l.max_uniform_buffers_per_shader_stage < 2 { return .Some("max_uniform_buffers_per_shader_stage < 2") }
+    if l.max_uniform_buffer_binding_size < 11520 { return .Some("max_uniform_buffer_binding_size < 11520") }
+    if l.max_buffer_size < 11520 { return .Some("max_buffer_size < 11520") }
+    .None
+}
+
+priv const LARGEST: u64 = 134217728
+
+/// Morph rows for each vertex that do not belong to a target, and the rows of one target.
+priv fn morph_rows(has_frames: bool) -> (u64, u64) { if has_frames { (7u64, 9u64) } else { (0, 3) } }
+
+priv fn morph_targets(m: LitMesh, has_frames: bool) -> u32 {
+    if m.offsets.is_empty() { return 0 }
+    let (base, step) = morph_rows(has_frames)
+    ((m.offsets.len() - base * m.stride.to_u64()) / (step * m.stride.to_u64())).to_u32()
+}
+
+priv fn is_valid_mesh(m: LitMesh, s: LitStyle, l: bgpu_types.Limits) -> bool {
+    let stride = m.stride.to_u64()
+    let capacity = m.capacity.to_u64()
+    let total = m.indices.len()
+    if stride == 0 || capacity == 0 || total > 0xffffffff || m.tail.to_u64() >= total || m.tail % 3 != 0 { return false }
+    let count = total - m.tail.to_u64()
+    let copies = if s.has_frames { 3u64 } else if s.is_smooth { 2 } else { 1 }
+    if count % 3 != 0 || stride * capacity > 1 << 23 || stride * capacity * copies + m.receivers.to_u64() > 1 << 23 { return false }
+    for i in 0..count { if m.indices[i] >= m.stride { return false } }
+    for i in count..total { if m.indices[i] < m.stride || m.indices[i].to_u64() >= stride + m.receivers.to_u64() { return false } }
+    if (s.has_frames && m.offsets.is_empty()) || (s.is_smooth && m.joints == 0) { return false }
+    if m.joints != 0 && !is_valid_bind(m, s.is_smooth) { return false }
+    m.offsets.is_empty() || are_valid_offsets(m, s, l)
+}
+
+/// Bind rows must never address the palette of another instance.
+priv fn is_valid_bind(m: LitMesh, is_smooth: bool) -> bool {
+    let stride = m.stride.to_u64()
+    let capacity = m.capacity.to_u64()
+    if m.joints > 64 || m.bind.len() != 48 * stride || m.bind.len() > LARGEST || 48 * capacity * m.joints.to_u64() > LARGEST || stride * capacity > 65535 * 64 { return false }
+    for i in 0..stride {
+        let row = 48 * i
+        let total = 0.0f64
+        for j in 0..4 {
+            if j < 3 && !std.f32.is_finite(f32_at(m.bind, row + 4 * j)) { return false }
+            let id = u32_at(m.bind, row + 12 + 4 * j)
+            // Smooth rows keep the normal in the high half.
+            if is_smooth && j < 3 { id = id & 65535 }
+            let weight = f32_at(m.bind, row + 28 + 4 * j)
+            if id >= m.joints || !(weight >= 0.0 && weight <= 1.0) { return false }
+            total += weight.to_f64()
+        }
+        if (total - 1.0).abs() > 0.0001 { return false }
+    }
+    true
+}
+
+priv fn are_valid_offsets(m: LitMesh, s: LitStyle, l: bgpu_types.Limits) -> bool {
+    let stride = m.stride.to_u64()
+    let floats = m.offsets.len()
+    let (base, step) = morph_rows(s.has_frames)
+    let prefix = base * stride
+    if m.joints == 0 || s.is_smooth || floats <= prefix || floats > LARGEST / 4 || (floats - prefix) % (step * stride) != 0 { return false }
+    let targets = (floats - prefix) / (step * stride)
+    let weights = m.capacity.to_u64() * targets * 4
+    let largest = l.max_storage_buffer_binding_size
+    if targets > 256 || targets * stride > 4194304 || l.max_storage_buffers_per_shader_stage < 5 || l.max_bindings_per_bind_group < 10 || floats * 4 > largest || weights > LARGEST || weights > largest { return false }
+    for v in m.offsets { if !std.f32.is_finite(v) { return false } }
+    if s.has_frames { for i in 0..stride { if m.offsets[7 * i + 6].abs() != 1.0 { return false } } }
+    true
+}
+
+priv fn is_valid_map(m: LitMap, largest: u32) -> bool {
+    if m.texels.is_empty() { return m.width == 0 && m.height == 0 }
+    m.width != 0 && m.height != 0 && m.width <= largest && m.height <= largest && m.texels.len() == 4 * m.width.to_u64() * m.height.to_u64()
+}
+
+/// The bytes of a map on the GPU.
+priv fn map_bytes(m: LitMap) -> u64 { if m.texels.is_empty() { 4 } else { m.texels.len() } }
+
+priv fn is_valid_surface(u: LitSurface, m: LitMesh, s: LitStyle, format: bgpu_types.TextureFormat, shadow_size: u32, l: bgpu_types.Limits) -> bool {
+    let largest = l.max_texture_dimension_2d
+    let is_target = format == bgpu_types.TextureFormat.Rgba8Unorm || format == bgpu_types.TextureFormat.Bgra8Unorm
+    let has_format = match s.format {
+        .Srgb8 => true,
+        _ => false,
+    }
+    if !s.has_frames || s.is_coverage || !has_format || !is_target || m.indices.len() - m.tail.to_u64() > 16777216 { return false }
+    if u.normal.texels.is_empty() || (u.has_cutouts && u.has_full_lights) || (u.has_spot_shadow && shadow_size * 2 > largest) { return false }
+    missing_limit(l, u.has_full_lights) is .None && s.atlas.width <= largest && s.atlas.height <= largest && is_valid_map(u.normal, largest) && is_valid_map(u.metallic_roughness, largest) && is_valid_map(u.emissive, largest)
+}
+
+/// Checks everything and creates the resources. None means that the mesh, the style, a size or the budget was refused.
+///
+/// `shadow_size` is a power of two from 256 to 2048.
+pub fn LitPass.open(d: bgpu.Device, format: bgpu_types.TextureFormat, width: u32, height: u32, shadow_size: u32, mesh: LitMesh, style: LitStyle, shader: str, budget: LitBudget = LitBudget {}) -> Option<LitPass> needs { bgpu.Gpu, std.Log } {
+    let l = d.limits()
+    if width == 0 || height == 0 || shadow_size < 256 || shadow_size > 2048 || (shadow_size & (shadow_size - 1)) != 0 { return .None }
+    if !is_valid_mesh(mesh, style, l) || !is_valid_map(style.atlas, 8192) { return .None }
+    let initial = 4 * mesh.offsets.len() + 4 * mesh.indices.len() + map_bytes(style.atlas) + mesh.bind.len()
+    let has_spot = false
+    let has_full = false
+    let has_cutouts = false
+    if style.surface is .Some(u) {
+        if !is_valid_surface(u, mesh, style, format, shadow_size, l) { return .None }
+        initial += map_bytes(u.normal) + map_bytes(u.metallic_roughness) + map_bytes(u.emissive)
+        has_spot = u.has_spot_shadow
+        has_full = u.has_full_lights
+        has_cutouts = u.has_cutouts
+    }
+    if initial > budget.initial { return .None }
+
+    let module = d.create_shader_module(source: .Wgsl(shader))
+    let sun = sun_pipeline(d, module, style.cull, has_cutouts)
+    let color = color_pipeline(d, module, format, style, if has_full { "paint_full" } else if style.surface is .Some { "paint" } else { "shade" })
+    let copies = if style.has_frames { 3u64 } else if style.is_smooth { 2 } else { 1 }
+    let rows = mesh.stride.to_u64() * mesh.capacity.to_u64() * copies + mesh.receivers.to_u64()
+    let spot_tile = if has_spot { shadow_size } else { 0 }
+    let constants = filled_later(d, 3232, bgpu_types.BufferUsages.UNIFORM)
+    let vertices = filled_later(d, 16 * rows, bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let indices = filled_later(d, 4 * mesh.indices.len(), bgpu_types.BufferUsages.INDEX)
+    d.write_buffer(indices, 0, bgpu.bytes_of(mesh.indices))
+    let additional: Option<bgpu.Buffer> = if has_full { .Some(filled_later(d, 11520, bgpu_types.BufferUsages.UNIFORM)) } else { .None }
+    let shadow = depth_view(d, shadow_size + spot_tile, shadow_size, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING)
+    let sampler = d.create_sampler(mag_filter: style.filter, min_filter: style.filter, address_mode_u: style.address, address_mode_v: style.address)
+    let maps: Vec<bgpu.TextureView> = [upload_map(d, style.atlas, match style.format {
+        .Rgba8 => .Rgba8Unorm,
+        .Srgb8 => .Rgba8UnormSrgb,
+        .Bgra8 => .Bgra8Unorm,
+    })]
+    if style.surface is .Some(u) {
+        maps.push(upload_map(d, u.normal, .Rgba8Unorm))
+        maps.push(upload_map(d, u.metallic_roughness, .Rgba8Unorm))
+        maps.push(upload_map(d, u.emissive, .Rgba8UnormSrgb))
+    }
+
+    let caster_entries: Vec<bgpu.BindGroupEntry> = [whole(0, constants), whole(1, vertices)]
+    if has_cutouts {
+        caster_entries.push(texture_entry(6, maps[0]))
+        caster_entries.push(bgpu.BindGroupEntry { binding: 7, resource: .Sampler(sampler) })
+    }
+    let surface_entries: Vec<bgpu.BindGroupEntry> = [whole(0, constants), whole(1, vertices), texture_entry(2, shadow), texture_entry(6, maps[0]), bgpu.BindGroupEntry { binding: 7, resource: .Sampler(sampler) }]
+    for i in 1..maps.len() { surface_entries.push(texture_entry(9 + i.to_u32(), maps[i])) }
+    if additional is .Some(more) { surface_entries.push(whole(13, more)) }
+
+    let strips: Option<(bgpu.RenderPipeline, bgpu.BindGroup)> = .None
+    if style.is_smooth {
+        let pipeline = strip_pipeline(d, module, format, style)
+        strips = .Some((pipeline, bind_first(d, pipeline, [whole(0, constants)])))
+    }
+    let skin: Option<LitSkin> = if mesh.joints != 0 { .Some(make_skin(d, module, mesh, constants, vertices)) } else { .None }
+    let pass = LitPass {
+        budget
+        sun
+        color
+        caster: bind_first(d, sun, caster_entries)
+        surface: bind_first(d, color, surface_entries)
+        strips
+        skin
+        sampler
+        maps
+        shadow
+        depth: depth_view(d, width, height)
+        constants
+        vertices
+        indices
+        additional
+        spot_tile
+        stride: mesh.stride
+        capacity: mesh.capacity
+        count: mesh.indices.len().to_u32() - mesh.tail
+        tail: mesh.tail
+        receivers: mesh.receivers
+        joints: mesh.joints
+        targets: morph_targets(mesh, style.has_frames)
+        is_smooth: style.is_smooth
+        is_coverage: style.is_coverage
+        has_frames: style.has_frames
+        has_surface: style.surface is .Some
+        has_cutouts
+        initial_bytes: initial
+    }
+    d.drop(module)
+    .Some(move pass)
+}
+
+priv fn texture_entry(binding: u32, view: bgpu.TextureView) -> bgpu.BindGroupEntry { bgpu.BindGroupEntry { binding, resource: .TextureView(view) } }
+
+/// A bind group for the first group of a render pipeline.
+priv fn bind_first(d: bgpu.Device, pipeline: bgpu.RenderPipeline, entries: [bgpu.BindGroupEntry]) -> bgpu.BindGroup needs { bgpu.Gpu, std.Log } {
+    let layout = d.get_bind_group_layout(pipeline, 0)
+    let group = d.create_bind_group(layout: layout, entries: std.slice.to_vec(entries))
+    d.drop(layout)
+    group
+}
+
+priv fn upload_map(d: bgpu.Device, m: LitMap, format: bgpu_types.TextureFormat) -> bgpu.TextureView needs { bgpu.Gpu, std.Log } {
+    if m.texels.is_empty() { return upload_map(d, LitMap { width: 1, height: 1, texels: [255, 255, 255, 255] }, format) }
+    let size = bgpu_types.Extent3d { width: m.width, height: m.height }
+    let texture = d.create_texture(size: size, format: format, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST)
+    d.write_texture(bgpu_types.TexelCopyTextureInfo { texture }, m.texels, bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(4 * m.width) }, size)
+    d.create_view(texture)
+}
+
+priv fn make_skin(d: bgpu.Device, module: bgpu.ShaderModule, m: LitMesh, constants: bgpu.Buffer, vertices: bgpu.Buffer) -> LitSkin needs { bgpu.Gpu, std.Log } {
+    let has_morphs = !m.offsets.is_empty()
+    let pipeline = d.create_compute_pipeline(module: module, entry_point: if has_morphs { "morph_skin" } else { "skin" })
+    let rows = filled_later(d, m.bind.len(), bgpu_types.BufferUsages.STORAGE)
+    d.write_buffer(rows, 0, m.bind)
+    let palette = filled_later(d, 48 * m.capacity.to_u64() * m.joints.to_u64(), bgpu_types.BufferUsages.STORAGE)
+    let entries: Vec<bgpu.BindGroupEntry> = [whole(0, constants), whole(3, rows), whole(4, palette), whole(5, vertices)]
+    let offsets: Option<bgpu.Buffer> = .None
+    let coefficients: Option<bgpu.Buffer> = .None
+    if has_morphs {
+        let (base, step) = morph_rows(m.offsets.len() % (3 * m.stride.to_u64()) != 0)
+        let targets = (m.offsets.len() - base * m.stride.to_u64()) / (step * m.stride.to_u64())
+        let data = filled_later(d, 4 * m.offsets.len(), bgpu_types.BufferUsages.STORAGE)
+        let weights = filled_later(d, 4 * m.capacity.to_u64() * targets, bgpu_types.BufferUsages.STORAGE)
+        d.write_buffer(data, 0, bgpu.bytes_of(m.offsets))
+        entries.push(whole(8, data))
+        entries.push(whole(9, weights))
+        offsets = .Some(data)
+        coefficients = .Some(weights)
+    }
+    let layout = d.get_bind_group_layout(pipeline, 0)
+    let group = d.create_bind_group(layout: layout, entries: entries)
+    d.drop(layout)
+    LitSkin { pipeline, group, rows, palette, offsets, coefficients }
+}
+
+priv fn depth_test(compare: bgpu_types.CompareFunction, writes: bool) -> Option<bgpu_types.DepthStencilState> {
+    .Some(bgpu_types.DepthStencilState { format: .Depth32Float, depth_write_enabled: .Some(writes), depth_compare: .Some(compare) })
+}
+
+priv fn sun_pipeline(d: bgpu.Device, module: bgpu.ShaderModule, cull: Option<bgpu_types.Face>, has_cutouts: bool) -> bgpu.RenderPipeline needs { bgpu.Gpu, std.Log } {
+    let nothing: Vec<Option<bgpu_types.ColorTargetState>> = []
+    d.create_render_pipeline(
+        vertex: bgpu.VertexState { module, entry_point: if has_cutouts { "mask_caster" } else { "caster" } },
+        fragment: if has_cutouts { .Some(bgpu.FragmentState { module, entry_point: "mask_depth", targets: move nothing }) } else { .None },
+        primitive: bgpu_types.PrimitiveState { cull_mode: cull },
+        depth_stencil: depth_test(.Less, true),
+    )
+}
+
+priv fn color_pipeline(d: bgpu.Device, module: bgpu.ShaderModule, format: bgpu_types.TextureFormat, style: LitStyle, entry_point: str) -> bgpu.RenderPipeline needs { bgpu.Gpu, std.Log } {
+    let is_coverage = style.is_coverage
+    let sum = bgpu_types.BlendState { color: bgpu_types.BlendComponent { src_factor: .One, dst_factor: .One }, alpha: bgpu_types.BlendComponent.REPLACE }
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(bgpu_types.ColorTargetState { format, blend: if is_coverage { .Some(sum) } else { .None } })]
+    let constants: Vec<bnaga.PipelineConstant> = if is_coverage { [bnaga.PipelineConstant { key: "coverage", value: 1.0 }] } else { [] }
+    d.create_render_pipeline(
+        vertex: bgpu.VertexState { module, entry_point: "surface" },
+        fragment: .Some(bgpu.FragmentState { module, entry_point: entry_point.clone(), constants: move constants, targets: move targets }),
+        primitive: bgpu_types.PrimitiveState { cull_mode: style.cull },
+        depth_stencil: if is_coverage { depth_test(.Always, false) } else { depth_test(.Less, true) },
+    )
+}
+
+priv fn strip_pipeline(d: bgpu.Device, module: bgpu.ShaderModule, format: bgpu_types.TextureFormat, style: LitStyle) -> bgpu.RenderPipeline needs { bgpu.Gpu, std.Log } {
+    let over = bgpu_types.BlendComponent { src_factor: .One, dst_factor: .OneMinusSrcAlpha }
+    let color = match style.blend {
+        .Add => bgpu_types.BlendComponent { src_factor: .One, dst_factor: .One },
+        .Over => over,
+    }
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(bgpu_types.ColorTargetState { format, blend: .Some(bgpu_types.BlendState { color, alpha: over }) })]
+    d.create_render_pipeline(
+        vertex: bgpu.VertexState { module, entry_point: "streak" },
+        fragment: .Some(bgpu.FragmentState { module, entry_point: "glow", targets: move targets }),
+        depth_stencil: depth_test(if style.is_overlay { .Always } else { .LessEqual }, false),
+    )
+}
+
+pub fn LitPass.close(p: LitPass, d: bgpu.Device) needs { bgpu.Gpu } {
+    if p.strips is .Some(strips) {
+        d.drop(strips.1)
+        d.drop(strips.0)
+    }
+    if p.skin is .Some(s) {
+        d.drop(s.group)
+        d.drop(s.pipeline)
+        d.drop(s.rows)
+        d.drop(s.palette)
+        if s.offsets is .Some(buffer) { d.drop(buffer) }
+        if s.coefficients is .Some(buffer) { d.drop(buffer) }
+    }
+    d.drop(p.surface)
+    d.drop(p.caster)
+    d.drop(p.sun)
+    d.drop(p.color)
+    d.drop(p.sampler)
+    for view in p.maps { drop_view(d, view) }
+    drop_view(d, p.shadow)
+    drop_view(d, p.depth)
+    if p.additional is .Some(buffer) { d.drop(buffer) }
+    d.drop(p.constants)
+    d.drop(p.vertices)
+    d.drop(p.indices)
+}
+
+/// Replaces the depth buffer. Refuses an empty size, and one that is too large for the device.
+pub fn LitPass.resize(mut p: LitPass, d: bgpu.Device, width: u32, height: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    let largest = d.limits().max_texture_dimension_2d
+    if width == 0 || height == 0 || width > largest || height > largest { return false }
+    drop_view(d, p.depth)
+    p.depth = depth_view(d, width, height)
+    p.retained = .None
+    true
+}
+
+/// The bytes that opening the pass uploaded.
+pub fn LitPass.initial_bytes(p: LitPass) -> u64 { p.initial_bytes }
+/// The bytes that the last frame uploaded.
+pub fn LitPass.frame_bytes(p: LitPass) -> u64 { p.frame_bytes }
+pub fn LitPass.targets(p: LitPass) -> u32 { p.targets }
+/// Whether [[LitPass.redraw]] and [[LitPass.repose]] can use the last frame.
+pub fn LitPass.can_redraw(p: LitPass) -> bool { p.retained is .Some }
+/// The deformed vertices. Read them after a submission and before the next upload.
+pub fn LitPass.vertices(p: LitPass) -> bgpu.Buffer { p.vertices }
+
+/// The byte range of the normals and tangents of this draw in [[LitPass.vertices]]. None if they need more than `budget` bytes.
+pub fn LitPass.frame_range(p: LitPass, draw: LitDraw, budget: u64) -> Option<std.Range> {
+    let bytes = 32 * draw.instances.to_u64() * p.stride.to_u64()
+    if !p.has_frames || draw.instances == 0 || draw.instances > p.capacity || bytes > budget || bytes > p.vertices.size() { return .None }
+    .Some(p.vertices.size() - bytes..p.vertices.size())
+}
+
+/// Checks one frame and uploads it. A refused frame changes nothing.
+///
+/// `packet` is a `gfx` packet such as `LitView`. `vertices` are 16-byte rows: placements if the packet has a focus lane of -1,
+/// then finished vertices if the pass does not skin, and then the receivers. `palette` has 48 bytes for each joint of each
+/// instance, and `weights` one value for each morph target of each instance.
+pub fn LitPass.upload(mut p: LitPass, d: bgpu.Device, packet: [u8], vertices: [u8], palette: [u8], weights: [f32]) -> Option<LitDraw> needs { bgpu.Gpu, std.Log } {
+    if packet.len() < 112 { return .None }
+    let .Some(checked) = p.read_packet(packet) else { return .None }
+    let draw = checked.draw
+    let n = u32_at(packet, 100)
+    if n > p.capacity || u32_at(packet, 96) != p.stride || u32_at(packet, 108) != p.joints { return .None }
+    let instances = n.to_u64()
+    if lit_mode(packet) == -1.0 {
+        let .Some(placed) = p.count_placed(vertices, n) else { return .None }
+        draw.placed = placed
+    }
+    let own = if p.skin is .Some { 0 } else { p.stride.to_u64() * instances }
+    if vertices.len() != 16 * (own + p.receivers.to_u64() + draw.placed.to_u64()) { return .None }
+    if p.skin is .Some && palette.len() != 48 * instances * p.joints.to_u64() { return .None }
+    if weights.len() != instances * p.targets.to_u64() { return .None }
+    for w in weights { if !std.f32.is_finite(w) { return .None } }
+    let cost = 4 * weights.len() + packet.len() + vertices.len() + (if p.skin is .Some { palette.len() } else { 0 })
+    if cost > p.budget.frame { return .None }
+
+    draw.instances = n
+    draw.shadows = u32_at(packet, 104) != 0
+    p.retained = .None
+    p.frame_bytes = cost
+    let split = packet.len() - checked.extra
+    d.write_buffer(p.constants, 0, packet[0..split])
+    if checked.extra != 0 && p.additional is .Some(more) { d.write_buffer(more, 0, packet[split..packet.len()]) }
+    let start = if p.skin is .Some { 16 * instances * p.stride.to_u64() } else { 0 }
+    if !vertices.is_empty() { d.write_buffer(p.vertices, start, vertices) }
+    if p.skin is .Some(skin) {
+        if skin.coefficients is .Some(buffer) && !weights.is_empty() { d.write_buffer(buffer, 0, bgpu.bytes_of(weights)) }
+        if n != 0 { d.write_buffer(skin.palette, 0, palette) }
+    }
+    .Some(draw)
+}
+
+priv fn LitPass.read_packet(p: LitPass, packet: [u8]) -> Option<LitPacket> {
+    if p.has_surface { return read_materials(packet, p.count, p.has_cutouts, p.spot_tile != 0, p.additional is .Some) }
+    let mode = lit_mode(packet)
+    let out = LitPacket { draw: LitDraw {} }
+    if p.is_smooth {
+        if mode != 1.0 || packet.len() < 160 { return .None }
+        out.draw.strips = u32_at(packet, 156)
+        if out.draw.strips > 64 || packet.len() != 160 + 48 * out.draw.strips.to_u64() { return .None }
+        return .Some(out)
+    }
+    let is_known = mode == (if p.has_frames { 2.0f32 } else { 0.0 }) || (mode == -1.0 && !p.has_frames && p.skin is .Some)
+    if is_known && packet.len() == 112 { .Some(out) } else { .None }
+}
+
+/// The number of `gfx.Placement` rows before the receivers. Each must use one of the `poses`.
+priv fn LitPass.count_placed(p: LitPass, vertices: [u8], poses: u32) -> Option<u32> {
+    let rows = vertices.len() / 16
+    let receivers = p.receivers.to_u64()
+    if poses == 0 || rows <= receivers || rows - receivers > (p.capacity - poses).to_u64() * p.stride.to_u64() { return .None }
+    for i in 0..rows - receivers {
+        for axis in 0..3 { if !std.f32.is_finite(f32_at(vertices, 16 * i + 4 * axis)) { return .None } }
+        if u32_at(vertices, 16 * i + 12) >= poses { return .None }
+    }
+    .Some((rows - receivers).to_u32())
+}
+
+priv fn LitPass.stamp(p: LitPass, first: u32) -> Option<bgpu.PassTimestampWrites> {
+    let .Some(query_set) = p.timestamps else { return .None }
+    .Some(bgpu.PassTimestampWrites { query_set, beginning_of_pass_write_index: .Some(first), end_of_pass_write_index: .Some(first + 1) })
+}
+
+/// Records the skinning. [[LitPass.record]] records all three stages.
+pub fn LitPass.deform(mut p: LitPass, mut e: bgpu.CommandEncoder, draw: LitDraw) -> bool needs { bgpu.Gpu, std.Log } {
+    if draw.instances > p.capacity { return false }
+    p.retained = .None
+    if draw.instances != 0 && p.skin is .Some(skin) {
+        let timestamp_writes = p.stamp(0)
+        let pass = e.begin_compute_pass(timestamp_writes: timestamp_writes)
+        pass.set_pipeline(skin.pipeline)
+        pass.set_bind_group(0, skin.group)
+        pass.dispatch_workgroups((draw.instances * p.stride + 63) / 64, 1, 1)
+        pass.end(mut e)
+    }
+    true
+}
+
+priv fn LitPass.accepts(p: LitPass, draw: LitDraw) -> bool {
+    let n = draw.instances
+    if n > p.capacity { return false }
+    if draw.placed != 0 && (n == 0 || p.skin is .None || p.is_smooth || p.has_frames || p.has_surface || draw.placed.to_u64() > (p.capacity - n).to_u64() * p.stride.to_u64()) { return false }
+    if draw.fine_indices != 0 || draw.fine_instances != 0 || draw.fine_shadows {
+        if p.has_surface || draw.fine_indices == 0 || draw.fine_indices >= p.count || draw.fine_indices % 3 != 0 || draw.fine_instances > actors(draw) { return false }
+    }
+    true
+}
+
+priv fn LitPass.accepts_parts(p: LitPass, draw: LitDraw) -> bool {
+    if !p.has_surface { return true }
+    if draw.parts == 0 || draw.parts > 8 || draw.ends[(draw.parts - 1).to_u64()] != p.count { return false }
+    let start = 0u32
+    for i in 0..draw.parts.to_u64() {
+        if draw.ends[i] % 3 != 0 || draw.ends[i] <= start { return false }
+        start = draw.ends[i]
+    }
+    true
+}
+
+priv fn actors(draw: LitDraw) -> u32 { if draw.placed != 0 { draw.placed } else { draw.instances } }
+
+/// Records the shadow map.
+pub fn LitPass.cast(mut p: LitPass, mut e: bgpu.CommandEncoder, draw: LitDraw) -> bool needs { bgpu.Gpu, std.Log } {
+    if !p.accepts(draw) { return false }
+    p.retained = .None
+    if draw.instances == 0 || !draw.shadows { return true }
+    if !p.accepts_parts(draw) { return false }
+    let depth_ops = bgpu_types.Operations { load: bgpu_types.LoadOp.Clear(1.0f32), store: .Store }
+    let nothing: Vec<Option<bgpu.RenderPassColorAttachment>> = []
+    let pass = e.begin_render_pass(bgpu.RenderPassDescriptor {
+        color_attachments: nothing
+        depth_stencil_attachment: .Some(bgpu.RenderPassDepthStencilAttachment { view: p.shadow, depth_ops: .Some(depth_ops) })
+        timestamp_writes: p.stamp(2)
+    })
+    pass.set_pipeline(p.sun)
+    pass.set_bind_group(0, p.caster)
+    pass.set_index_buffer(p.indices, .Uint32)
+    let n = draw.instances.to_u64()
+    if p.spot_tile != 0 {
+        let side = p.spot_tile
+        if draw.spot {
+            pass.set_viewport(side.to_f32(), 0.0, side.to_f32(), side.to_f32(), 0.0, 1.0)
+            pass.set_scissor_rect(side, 0, side, side)
+            // The shader takes the second projection, and the material range, from the instance index.
+            if p.has_cutouts { p.draw_parts(mut pass, draw, 8 * n) } else { pass.draw_indexed(0..p.count.to_u64(), 0, n..2 * n) }
+        }
+        pass.set_viewport(0.0, 0.0, side.to_f32(), side.to_f32(), 0.0, 1.0)
+        pass.set_scissor_rect(0, 0, side, side)
+    }
+    p.draw_casters(mut pass, draw, if draw.fine_shadows { actors(draw) } else { draw.fine_instances }, p.has_cutouts)
+    pass.end(mut e)
+    true
+}
+
+/// Records the image. It uses the shadow map that is there.
+pub fn LitPass.shade(p: LitPass, mut e: bgpu.CommandEncoder, draw: LitDraw, output: bgpu.TextureView) -> bool needs { bgpu.Gpu, std.Log } {
+    if !p.accepts(draw) || !p.accepts_parts(draw) { return false }
+    let clear = bgpu_types.Color { r: 0.05, g: 0.085, b: 0.15, a: 1.0 }
+    if p.is_coverage {
+        clear = bgpu_types.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    } else if draw.sky[3] == 1.0 {
+        clear = bgpu_types.Color { r: draw.sky[0].to_f64(), g: draw.sky[1].to_f64(), b: draw.sky[2].to_f64(), a: 1.0 }
+    }
+    let pass = e.begin_render_pass(bgpu.RenderPassDescriptor {
+        color_attachments: [.Some(cleared(output, clear))]
+        depth_stencil_attachment: .Some(bgpu.RenderPassDepthStencilAttachment { view: p.depth, depth_ops: .Some(bgpu_types.Operations { load: bgpu_types.LoadOp.Clear(1.0f32), store: .Discard }) })
+        timestamp_writes: p.stamp(4)
+    })
+    pass.set_pipeline(p.color)
+    pass.set_bind_group(0, p.surface)
+    pass.set_index_buffer(p.indices, .Uint32)
+    p.draw_casters(mut pass, draw, draw.fine_instances, p.has_surface)
+    if !p.is_coverage {
+        if p.tail != 0 {
+            let base = p.stride.to_i32() * (draw.instances.to_i32() - 1) + draw.placed.to_i32()
+            pass.draw_indexed(p.count.to_u64()..p.count.to_u64() + p.tail.to_u64(), base, 0..1)
+        }
+        if p.strips is .Some(strips) && draw.strips != 0 && draw.strips <= 64 {
+            pass.set_pipeline(strips.0)
+            pass.set_bind_group(0, strips.1)
+            pass.draw(0..6, 0..draw.strips.to_u64())
+        }
+    }
+    pass.end(mut e)
+    true
+}
+
+/// Draws the instances: in two levels of detail, by material range, or all at once.
+priv fn LitPass.draw_casters(p: LitPass, mut pass: bgpu.RenderPass, draw: LitDraw, fine: u32, by_part: bool) {
+    let all = actors(draw).to_u64()
+    if draw.instances == 0 { return }
+    if draw.fine_indices != 0 {
+        let split = fine.to_u64()
+        if split != 0 { pass.draw_indexed(0..draw.fine_indices.to_u64(), 0, 0..split) }
+        if split < all { pass.draw_indexed(draw.fine_indices.to_u64()..p.count.to_u64(), 0, split..all) }
+    } else if by_part {
+        p.draw_parts(mut pass, draw, 0)
+    } else {
+        pass.draw_indexed(0..p.count.to_u64(), 0, 0..all)
+    }
+}
+
+/// One draw for each material range. The shader finds the range from the instance index.
+priv fn LitPass.draw_parts(p: LitPass, mut pass: bgpu.RenderPass, draw: LitDraw, first: u64) {
+    let n = draw.instances.to_u64()
+    let start = 0u64
+    for i in 0..draw.parts.to_u64() {
+        let end = draw.ends[i].to_u64()
+        pass.draw_indexed(start..end, 0, first + i * n..first + (i + 1) * n)
+        start = end
+    }
+}
+
+/// Records all stages of an uploaded frame. Submit the encoder before the next upload.
+pub fn LitPass.record(mut p: LitPass, mut e: bgpu.CommandEncoder, draw: LitDraw, output: bgpu.TextureView) -> bool needs { bgpu.Gpu, std.Log } {
+    if !p.accepts(draw) || !p.accepts_parts(draw) { return false }
+    if !p.deform(mut e, draw) || !p.cast(mut e, draw) || !p.shade(mut e, draw, output) { return false }
+    p.retained = .Some(draw)
+    true
+}
+
+/// Uploads and records a frame.
+pub fn LitPass.encode(mut p: LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, packet: [u8], vertices: [u8], palette: [u8], weights: [f32] = []) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(draw) = p.upload(d, packet, vertices, palette, weights) else { return false }
+    p.record(mut e, draw, output)
+}
+
+/// Records the last frame again with new joints. Everything else must be the same.
+pub fn LitPass.repose(mut p: LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, palette: [u8]) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(draw) = p.retained else { return false }
+    let .Some(skin) = p.skin else { return false }
+    if palette.is_empty() || palette.len() > p.budget.frame || palette.len() != 48 * draw.instances.to_u64() * p.joints.to_u64() { return false }
+    d.write_buffer(skin.palette, 0, palette)
+    p.frame_bytes = palette.len()
+    p.record(mut e, draw, output)
+}
+
+/// Records only the image of the last frame again, with a new `gfx.Camera` of 64 bytes.
+///
+/// The new camera must see the same instances, details and order of strips.
+pub fn LitPass.redraw(mut p: LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, camera: [u8]) -> bool needs { bgpu.Gpu, std.Log } {
+    let .Some(draw) = p.retained else { return false }
+    if camera.len() != 64 || camera.len() > p.budget.frame { return false }
+    for i in 0..16 { if !std.f32.is_finite(f32_at(camera, 4 * i)) { return false } }
+    let near = f32_at(camera, 44)
+    if near <= 0.0 || f32_at(camera, 60) <= near || !p.shade(mut e, draw, output) { return false }
+    d.write_buffer(p.constants, 0, camera)
+    p.frame_bytes = camera.len()
+    true
+}

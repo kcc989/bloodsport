@@ -61,16 +61,15 @@ simulation can have advanced. Only read a submitted triangle on success.
 
 ## Native Linux presentation
 
-The same scene.blood builds as a shared library with a generated C header.
-The SDL host requests a surface-compatible adapter, encodes the existing
-Bloodshot triangle pass directly into the acquired wgpu texture and presents
-it. Space, primary click, touch or standard controller A launches. Blur pauses,
+[native.sh](native.sh) builds scene.blood and the [window](window/window.blood)
+as one Blood program. The program asks for an adapter that can show the window,
+and `gfx_native.TrianglePass` draws into its next image.
+Space, primary click, touch or standard controller A launches. Blur pauses,
 resize redraws the paused state, Escape or window close exits.
 
 Use Clang 19, SDL2 development headers (2.26+ for pixel sizes), Linux
 window-system headers, a Vulkan driver, and the [pinned bgpu
-0.1.4 library](../draw/README.md#native-offscreen-check). The host uses
-its synchronous adapter and device callbacks. From the repo root:
+0.1.4 library](../draw/README.md#native-offscreen-check). From the repo root:
 
 ```sh
 scripts/bgpu.sh
@@ -78,11 +77,9 @@ export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh
 ```
 
-The optional [surface bridge](../../backends/platform-native/surface.h)
-accepts the platform window ID and a borrowed instance. The graphics caller owns
-the returned surface. Release it before closing the SDL window. Any pass
-compatible with the configured surface format can use the acquired view.
-Only the resident triangle pass has been exercised here. Wayland is
+`gfx_window.Screen` owns the surface of a platform window. Close it before the
+window. Any pass with the format of the screen can draw on its image. Only the
+triangle pass is used here. Wayland is
 untested in this scene. Press R to rebuild the renderer while preserving
 the simulation and input. A lost surface requests one such rebuild and
 retries the same frame. Timeout retries on a later frame. Outdated and

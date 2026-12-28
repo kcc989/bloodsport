@@ -1,0 +1,92 @@
+// The other C and browser functions. Native Blood programs leave this file out, because Blood code cannot call an export.
+namespace rig_view
+
+@export("rig_morph")
+pub fn export_rig_morph(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose], mut indices: [u32], mut counts: [u32], mut deltas: [f32], mut curves: [f32]) -> u32 {
+    morph(data, node, mut bind, mut poses, mut indices, mut counts, mut deltas, mut curves)
+}
+
+@export("rig_morph_batch")
+pub fn export_rig_morph_batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView], mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32, gpu: u32, pan: f32, curves: [f32], mut weights: [f32]) -> u32 {
+    morph_batch(bind, poses, mut vertices, mut view, mut joints, tick, count, width, height, x, shadows, gpu, pan, curves, mut weights)
+}
+
+@export("rig_reference")
+pub fn export_rig_reference(data: [u8], tick: u32, mut xyz: [f32]) -> u32 {
+    reference(data, tick, mut xyz)
+}
+
+@export("rig_finish")
+pub fn export_rig_finish(view: [gfx.LitView], mut out: [gfx.MaterialFrame], flags: u32) -> u32 {
+    finish(view, mut out, flags)
+}
+
+@export("rig_fog")
+pub fn export_rig_fog(frame: [gfx.MaterialFrame], mut out: [gfx.FogFrame], flags: u32) -> u32 {
+    fog(frame, mut out, flags)
+}
+
+@export("rig_lamps")
+pub fn export_rig_lamps(frame: [gfx.MaterialFrame], mut out: [gfx.LocalFrame], flags: u32) -> u32 {
+    lamps(frame, mut out, flags)
+}
+
+@export("rig_spot")
+pub fn export_rig_spot(frame: [gfx.LocalFrame], mut out: [gfx.SpotFrame], flags: u32) -> u32 {
+    spot(frame, mut out, flags)
+}
+
+@export("rig_receiver_bounds")
+pub fn export_rig_receiver_bounds(mut out: [f32]) -> u32 {
+    receiver_bounds(mut out)
+}
+
+@export("rig_source")
+pub fn export_rig_source(frame: [gfx.MaterialFrame], mut out: [gfx.LocalFrame], flags: u32, page: u32) -> u32 {
+    source_page(frame, mut out, flags, page)
+}
+
+@export("rig_receivers")
+pub fn export_rig_receivers(frame: [gfx.MaterialFrame], mut out: [gfx.ReceiverFrame], flags: u32) -> u32 {
+    receivers(frame, mut out, flags)
+}
+
+@export("rig_full")
+pub fn export_rig_full(frame: [gfx.MaterialFrame], mut out: [gfx.FullFrame], flags: u32) -> u32 {
+    full(frame, mut out, flags)
+}
+
+@export("rig_bounds")
+pub fn export_rig_bounds(data: [u8], mut phases: [gfx.Sphere]) -> u32 {
+    bounds(data, mut phases)
+}
+
+@export("rig_compact")
+pub fn export_rig_compact(poses: [Pose], curves: [f32], phases: [gfx.Sphere], mut spheres: [gfx.Sphere], mut ids: [u32], mut joints: [gfx.Joint], mut weights: [f32], mut view: [gfx.LitView], count: u32, nearby: u32, tick: u32, enable: u32) -> u32 {
+    compact(poses, curves, phases, mut spheres, mut ids, mut joints, mut weights, mut view, count, nearby, tick, enable)
+}
+
+@export("rig_moving")
+pub fn export_rig_moving(poses: [Pose], curves: [f32], phases: [gfx.Sphere], mut spheres: [gfx.Sphere], mut ids: [u32], mut joints: [gfx.Joint], mut weights: [f32], mut view: [gfx.LitView], mut placements: [gfx.Placement], count: u32, nearby: u32, tick: u32, enable: u32) -> u32 {
+    moving(poses, curves, phases, mut spheres, mut ids, mut joints, mut weights, mut view, mut placements, count, nearby, tick, enable)
+}
+
+@export("rig_detail")
+pub fn export_rig_detail(mut view: [gfx.LitView], mut actors: [gfx.Placement], mut history: [u32], distance: f32) -> u32 {
+    detail(mut view, mut actors, mut history, distance)
+}
+
+@export("rig_dynamic_open")
+pub fn export_rig_dynamic_open(data: [u8]) -> u64 {
+    dynamic_open(data)
+}
+
+@export("rig_dynamic_close")
+pub fn export_rig_dynamic_close(key: u64) {
+    dynamic_close(key)
+}
+
+@export("rig_dynamic")
+pub fn export_rig_dynamic(key: u64, mut spheres: [gfx.Sphere], mut ids: [u32], mut joints: [gfx.Joint], mut weights: [f32], mut view: [gfx.LitView], mut stats: [u32], count: u32, nearby: u32, t: f32, mode: u32, previous: u32, probe: u32) -> u32 {
+    dynamic(key, mut spheres, mut ids, mut joints, mut weights, mut view, mut stats, count, nearby, t, mode, previous, probe)
+}

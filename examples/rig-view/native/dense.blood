@@ -1,0 +1,170 @@
+/// Large crowds: a moving camera, shared poses, and levels of detail, each compared with the complete path.
+namespace rig_view
+
+@derive(Copy, Eq)
+enum Kind {
+    /// Only the camera moves, so the pass draws only the image again.
+    Camera
+    /// Instances in the same pose share its vertices.
+    Moving
+    /// Small instances get fewer triangles.
+    Pixels
+    /// The moving test with more samples, for reports.
+    Crowd
+}
+
+fn run_dense(mut r: Rig, kind: Kind) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    r.start_crowd()?
+    let phases = r.pose_bounds()?
+    if kind == .Pixels { let _ = r.add_coarse()? }
+    let wants_ticks = kind != .Crowd || !is_set("RIG_NO_TIMESTAMPS")
+    let c = open_capture(SMALL_WIDTH, SMALL_HEIGHT, wants_ticks)?
+    let done = try {
+        let pass = r.open_crowd(c.device, if kind == .Crowd { 201 } else if kind == .Camera { 1000 } else { 1001 })?
+        let ticks = Ticks.open(mut pass, c.device)?
+        if kind == .Crowd {
+            let is_supported = c.adapter.features().contains(bgpu_types.Features.TIMESTAMP_QUERY)
+            say("queries ${if !is_supported { "unsupported" } else if wants_ticks { "enabled" } else { "disabled" }}")?
+            expect(ticks.set is .Some == (wants_ticks && is_supported), "the timestamps are wrong")?
+        }
+        let s = Scene { kind, phases: move phases, crowd: Crowd.new(1000), placed: Vec.filled(1000, gfx.Placement { translation: [0.0; 3], pose: 0 }) }
+        for count in [50u32, 200, 1000] {
+            if kind == .Crowd && count == 1000 { continue }
+            s.run(mut r, mut pass, ticks, c, count, count)?
+            if kind == .Camera { s.run(mut r, mut pass, ticks, c, count, count / 2)? }
+        }
+        ticks.close(mut pass, c.device)
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+    if kind == .Crowd { say("verified 44 moving pairs")? }
+}
+
+priv struct Scene {
+    kind: Kind
+    phases: Vec<gfx.Sphere>
+    crowd: Crowd
+    placed: Vec<gfx.Placement>
+    /// Which instances had all triangles in the last frame.
+    history: Vec<u32> = []
+}
+
+/// The sides of one sample are the complete path (0), the smaller path (1), and for `Moving` one palette for each instance (2).
+priv fn Scene.run(mut s: Scene, mut r: Rig, mut pass: gfx_native.LitPass, ticks: Ticks, c: gfx_native.Capture, count: u32, nearby: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let samples = if s.kind == .Crowd { 22u32 } else { 4 }
+    s.history = Vec.filled(1000, 0)
+    let last: Vec<u8> = []
+    for sample in 0..samples {
+        let prior: Vec<u8> = []
+        for side in 0..(if s.kind == .Moving { 3u32 } else { 2 }) {
+            let path = if side == 2 { 2 } else { side ^ (sample % 2) }
+            let image = s.draw(mut r, mut pass, ticks, c, count, nearby, sample, path)?
+            if side == 2 { expect_close(image, prior, count, sample)? } else if s.kind != .Pixels && side == 1 { expect(image == prior, "the smaller path has another image")? }
+            if s.kind == .Crowd && side == 0 {
+                expect(image != last, "the crowd did not move")?
+                last = image.clone()
+            }
+            if (s.kind != .Crowd || sample < 4) && (s.kind == .Pixels || path == 0) {
+                save("${s.name()}-$count-$nearby-$sample${if s.kind == .Pixels && path == 1 { "-lod" } else { "" }}.rgba", image)?
+            }
+            if side == 0 { prior = move image }
+        }
+    }
+}
+
+priv fn Scene.name(s: Scene) -> str {
+    match s.kind {
+        .Camera => "dense"
+        .Moving => "moving"
+        .Pixels => "pixels"
+        .Crowd => "crowd"
+    }
+}
+
+priv fn Scene.draw(mut s: Scene, mut r: Rig, mut pass: gfx_native.LitPass, ticks: Ticks, c: gfx_native.Capture, count: u32, nearby: u32, sample: u32, path: u32) -> Vec<u8> needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let d: view bgpu.Device = c.device
+    let is_moving = s.kind != .Camera
+    let is_placed = is_moving && path < 2
+    let is_redraw = !is_moving && path == 1
+    let fine = count
+    let floor = gfx.row_bytes(r.vertices[0..4])
+    let vertices = floor.clone()
+    let before = std.perf.now_ns()
+    if is_placed {
+        let shares = if s.kind == .Pixels || path == 1 { 1u32 } else { 0 }
+        expect(moving(r.poses, r.curves, s.phases, mut s.crowd.spheres, mut s.crowd.ids, mut s.crowd.joints, mut s.crowd.weights, mut r.view, mut s.placed, count, count, 37 + sample * 11, shares) == count, "no crowd")?
+        if s.kind == .Pixels {
+            let distance = [0.0f32, 1.6, 7.0, 0.25][sample.to_u64()]
+            let choice = detail(mut r.view, mut s.placed[0..count.to_u64()], mut s.history[0..count.to_u64()], distance)
+            expect(choice != 0 && choice <= count + 1, "no levels of detail")?
+            if path == 1 { fine = choice - 1 }
+        }
+        vertices = gfx.row_bytes(s.placed[0..count.to_u64()])
+        vertices.append_copy(floor)
+    } else if !is_redraw {
+        expect(compact(r.poses, r.curves, s.phases, mut s.crowd.spheres, mut s.crowd.ids, mut s.crowd.joints, mut s.crowd.weights, mut r.view, count, nearby, if is_moving { 37 + sample * 11 } else { 37 }, 1) != 0, "no crowd")?
+    }
+    if !is_moving { r.view[0].camera.eye[0] = 0.08 * sample.to_f32() }
+    let ready = std.perf.now_ns()
+    let n = r.view[0].instances
+    let is_shared = is_moving && (s.kind == .Pixels || path == 1) && count > 120
+    expect(n == (if is_shared { 120 } else if nearby < count { nearby + 1 } else { count }), "the wrong number of poses stayed")?
+    let camera = gfx.row_bytes([r.view[0].camera])
+    let e = d.create_command_encoder()
+    let is_recorded = false
+    let is_refused = true
+    let uploaded = ready
+    if is_redraw {
+        is_recorded = pass.redraw(d, mut e, c.view(), camera)
+    } else {
+        if sample == 0 {
+            is_refused = !pass.redraw(d, mut e, c.view(), camera[0..63])
+            if is_placed && is_refused {
+                // The pose after the last one.
+                let bad = vertices.clone()
+                bad.put_u32_le(12, n)
+                is_refused = s.crowd.upload(r, mut pass, d, bad) is .None
+            }
+        }
+        if s.crowd.upload(r, mut pass, d, vertices) is .Some(uploads) {
+            let draw = uploads
+            is_refused = is_refused && draw.placed == (if is_placed { count } else { 0 })
+            if s.kind == .Pixels {
+                draw.fine_indices = r.index_count
+                draw.fine_instances = fine
+                draw.fine_shadows = true
+                if sample == 0 {
+                    let bad = draw
+                    bad.fine_instances = count + 1
+                    is_refused = is_refused && !pass.shade(mut e, bad, c.view())
+                }
+            }
+            uploaded = std.perf.now_ns()
+            is_recorded = !pass.can_redraw() && pass.record(mut e, draw, c.view())
+        }
+    }
+    let encoded = std.perf.now_ns()
+    ticks.resolve(mut e, is_redraw)
+    let done = finish_at(c, move e)?
+    expect(is_recorded && is_refused, "the pass took a bad crowd, or refused a good one")?
+    expect(pass.frame_bytes() == (if is_redraw { 64u64 } else { 112 + vertices.len() + 1976 * n.to_u64() }), "the upload has the wrong size")?
+    let shown = if s.kind == .Pixels { fine } else { nearby }
+    say("${s.name()} $count $shown $sample $path $n ${pass.frame_bytes()} ${ms(ready - before)} ${ms(uploaded - ready)} ${ms(encoded - uploaded)} ${ms(done - before)}${ticks.text(c, is_redraw, "-1.000000")?}")?
+    read_image(c)?
+}
+
+/// One palette for each instance adds the position before the weights, so some pixels round in another way.
+priv fn expect_close(image: [u8], prior: [u8], count: u32, sample: u32) needs { std.sys.Stdio } fails { Failed } {
+    let different = 0u32
+    for i in 0..image.len / 4 {
+        let is_different = false
+        for j in 0..3 {
+            let delta = image[4 * i + j].to_i32() - prior[4 * i + j].to_i32()
+            if delta > 1 || delta < -1 { is_different = true }
+        }
+        if is_different { different += 1 }
+    }
+    say("world_delta $count $sample $different")?
+    expect(different * 1000 <= SMALL_WIDTH * SMALL_HEIGHT, "too many pixels are different")?
+}

@@ -1,7 +1,6 @@
 namespace rig_view
 
 /// This demo draws only the 120 discrete poses of the position-morph Knight.
-@export("rig_bounds")
 pub fn bounds(data:[u8],mut phases:[gfx.Sphere]) -> u32 {
     if phases.len<120 { return 0 }
     let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
@@ -17,7 +16,6 @@ pub fn bounds(data:[u8],mut phases:[gfx.Sphere]) -> u32 {
 }
 
 /// Keep a stable mapping from source index to pose even when early rows disappear.
-@export("rig_compact")
 pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sphere],
     mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
     count:u32,nearby:u32,tick:u32,enable:u32) -> u32 {
@@ -27,7 +25,6 @@ pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sp
 
 /// 0 skins a local palette per actor. 1 shares exact phase matches.
 /// Returns actor count, while view.instances counts local poses.
-@export("rig_moving")
 pub fn moving(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sphere],
     mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
     mut placements:[gfx.Placement],count:u32,nearby:u32,tick:u32,enable:u32) -> u32 {
@@ -114,7 +111,6 @@ priv fn run_grid(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.
 /// Stable fine-first partition of the all-near grid. The demo uses a
 /// nominal character sphere for detail and the animated bounds for culling.
 /// History entries are indexed by source actor, never by shared pose.
-@export("rig_detail")
 pub fn detail(mut view:[gfx.LitView],mut actors:[gfx.Placement],mut history:[u32],
     distance:f32) -> u32 {
     let count=actors.len

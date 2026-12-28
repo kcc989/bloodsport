@@ -1,0 +1,206 @@
+/// The normal frames: images, frame times, or a count of the fragments.
+namespace rig_view
+
+@derive(Copy, Eq)
+enum Output { Images, Times, Coverage }
+
+fn run_frames(mut r: Rig, output: Output) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    r.is_coverage = output == .Coverage
+    check_batches(mut r)?
+    let c = open_capture(WIDTH, HEIGHT)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDTH, HEIGHT)?
+        check_refusals(mut r, mut pass, c)?
+        if r.is_paint && output == .Images { time_lights(mut r, mut pass, c)? }
+        for count in [1u32, 10, 50] { draw_batch(mut r, mut pass, c, count, output)? }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+/// Draws `count tick shadows` triples from the standard input, after their number. It writes 0000.rgba, 0001.rgba and so on.
+fn run_stream(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let numbers = read_numbers()?
+    expect(!numbers.is_empty() && numbers[0] > 0 && numbers[0] <= 256 && numbers.len() == 1 + 3 * numbers[0].to_u64(), "expected a number of frames and that many triples")?
+    let c = open_capture(WIDTH, HEIGHT)?
+    let done = try {
+        let info = c.adapter.get_info()
+        say("Driver ${info.driver_info}")?
+        let pass = r.open_pass(c.device, WIDTH, HEIGHT)?
+        for i in 0..numbers[0].to_u64() {
+            let (count, tick, shadows) = (numbers[1 + 3 * i], numbers[2 + 3 * i], numbers[3 + 3 * i])
+            expect((count == 1 || count == 10 || count == 50) && tick < r.phases && shadows <= 1, "a frame is out of range")?
+            let start = std.perf.now_ns()
+            expect(r.prepare(tick, count, shadows: shadows == 1), "no frame")?
+            let _ = r.draw(mut pass, c)?
+            let image = read_image(c)?
+            let elapsed = std.perf.now_ns() - start
+            let name = ""
+            std.text.push_u64_pad_start(mut name, i, 4, std.text.Char('0'))
+            save("$name.rgba", image)?
+            say("Frame $i $elapsed")?
+        }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+priv fn check_batches(mut r: Rig) needs {} fails { Failed } {
+    let rows = r.vertex_count.to_u64() + 3
+    expect(frame(r.bind, r.poses, mut r.vertices[0..rows], mut r.view, 0, 1, WIDTH, HEIGHT, 0.0, 1) == 0, "too few vertex rows were taken")?
+    expect(r.prepare(0, 50, pan: 12.0) && r.view[0].instances == 0, "instances outside the view were kept")?
+    expect(r.prepare(0, 50, pan: 3.0) && r.view[0].instances > 0 && r.view[0].instances < 50, "the view did not cut the crowd")?
+}
+
+/// The pass must refuse bad data before it changes anything.
+priv fn check_refusals(mut r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let d: view bgpu.Device = c.device
+    if r.has_morphs {
+        let maps = r.detail.len() + r.rough.len() + r.glow.len()
+        let row = if r.has_frames { 148u64 } else { 72 }
+        expect(pass.targets() == 2 && pass.initial_bytes() == r.atlas.len() + maps + 4 * r.indices.len() + r.vertex_count.to_u64() * row, "the first upload has the wrong size")?
+        expect(r.prepare(30, 1), "no frame")?
+        if r.is_paint { check_materials(mut r, mut pass, d)? }
+        // The painted pass refuses this packet also for its mode.
+        let plain = gfx.row_bytes(r.view)
+        let (vertices, joints) = (r.vertex_bytes(), r.joint_bytes())
+        expect(pass.upload(d, plain, vertices, joints, r.weights[0..1]) is .None, "a missing weight was taken")?
+        pass.budget.frame = 112 + 64 + joints.len() + 7
+        expect(pass.upload(d, plain, vertices, joints, r.weights[0..2]) is .None, "a frame over the budget was taken")?
+        pass.budget = BUDGET
+        expect(pass.upload(d, plain, vertices, joints, [f32.from_bits(0x7fc00000), 0.0]) is .None, "a weight that is no number was taken")?
+    } else if r.is_studio {
+        let bad = r.packet.clone()
+        bad.put_u32_le(156, 65)
+        expect(!r.offers(mut pass, d, bad), "too many strips were taken")?
+    }
+    pass.budget.frame = 111
+    expect(!r.offers(mut pass, d, r.packet), "a frame over the budget was taken")?
+    pass.budget = BUDGET
+}
+
+priv fn check_materials(mut r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device) needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let limits = d.limits()
+    std.sys.Stdio.eprintln("lit paint sampled textures ${limits.max_sampled_textures_per_shader_stage}, bindings ${limits.max_bindings_per_bind_group}, storage ${limits.max_storage_buffers_per_shader_stage}")
+    limits.max_sampled_textures_per_shader_stage = 4
+    expect(gfx_native.missing_limit(limits) is .Some, "four textures were enough")?
+    let not_a_number = f32.from_bits(0x7fc00000)
+    expect(!r.offers(mut pass, d, changed(r.packet, 188, 129.0)), "unknown material flags were taken")?
+    expect(!r.offers(mut pass, d, changed(r.packet, 124, not_a_number)), "an exposure that is no number was taken")?
+    expect(!r.offers(mut pass, d, changed(r.packet, 252, 1.0)), "a range that ends too early was taken")?
+    let foggy = changed(r.fog_packet(64), 572, 1.1)
+    expect(foggy.len() == 592 && !r.offers(mut pass, d, foggy) && !r.offers(mut pass, d, foggy[0..448]), "bad fog was taken")?
+    expect(lamps(r.surface, mut r.lamps, 512) == 640, "no lamp")?
+    let lit = gfx.row_bytes(r.lamps)
+    expect(!r.offers(mut pass, d, lit[0..592]), "a missing lamp was taken")?
+    expect(!r.offers(mut pass, d, changed(lit, 636, 1.0)[0..640]), "a bad cone was taken")?
+    expect(!pass.resize(d, 0, HEIGHT) && pass.can_redraw() == false, "an empty size was taken")?
+}
+
+/// Compares the cost of fog and of the number of lamps.
+priv fn time_lights(mut r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    for sample in 0..9u32 { for side in 0..2u32 {
+        r.flags = (side ^ (sample & 1)) * 64
+        let start = std.perf.now_ns()
+        expect(r.prepare(90, 1), "no frame")?
+        let done = r.draw(mut pass, c)?
+        if sample != 0 { say("air $sample ${r.flags} ${ms(done - start)}")? }
+    } }
+    let counts = [0u64, 1, 4, 8, 16]
+    for sample in 0..6u32 { for k in 0..5u32 {
+        let i = (k + sample) % 5
+        r.flags = (i + 1) * 256
+        let start = std.perf.now_ns()
+        expect(r.prepare(90, 1) && r.packet.len() == 592 + 48 * counts[i.to_u64()], "no lamps")?
+        let done = r.draw(mut pass, c)?
+        if sample != 0 { say("lamps $sample ${counts[i.to_u64()]} ${ms(done - start)}")? }
+    } }
+    r.flags = 0
+}
+
+priv fn draw_batch(mut r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture, count: u32, output: Output) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let presets = [0u32, 0, 0, 0, 1, 2, 4, 8, 16, 32, 64, 128, 160, 96, 256, 512, 768, 1024, 1280, 832]
+    let ticks = [0u32, 30, 90, 90]
+    let steps = match output {
+        .Times => 50u32
+        .Coverage => 3
+        .Images => if !r.is_paint { 4 } else if count == 1 { 20 } else { 5 }
+    }
+    for step in 0..steps {
+        let tick = if output == .Times { step } else { ticks[(if step < 4 { step } else { 2 }).to_u64()] * (r.phases / 120) }
+        if r.is_paint && output != .Times { r.flags = if count != 1 && step == 4 { 64 } else { presets[step.to_u64()] } }
+        let start = std.perf.now_ns()
+        expect(r.prepare(tick, count, shadows: output == .Times || step != 3) && r.view[0].instances == count, "no frame")?
+        let prepared = std.perf.now_ns()
+        if output == .Times {
+            let e = c.device.create_command_encoder()
+            let is_recorded = r.record(mut pass, c, mut e)
+            submit(c, move e)
+            let submitted = std.perf.now_ns()
+            let done = finish_at(c, c.device.create_command_encoder())?
+            expect(is_recorded, "the frame was refused")?
+            if step >= 10 { say("ns $count ${prepared - start} ${submitted - prepared} ${done - start}")? }
+            continue
+        }
+        let _ = r.draw(mut pass, c)?
+        let image = read_image(c)?
+        if output == .Coverage {
+            count_fragments(image, count, tick)?
+            continue
+        }
+        if r.has_morphs && count == 1 { check_pose(r, pass, c, tick)? }
+        save("${r.name}/rig-$count-$step.rgba", image)?
+        if (r.is_paint || r.is_studio) && count == 1 && (step == 2 || step == 10 || step == 19) {
+            // The redraw keeps all material ranges and the order of the strips.
+            r.redraw(mut pass, c)?
+            expect(read_image(c)? == image, "the redraw is different")?
+        }
+    }
+}
+
+priv fn count_fragments(image: [u8], count: u32, tick: u32) needs { std.sys.Stdio } fails { Failed } {
+    let fragments = 0u64
+    let covered = 0u32
+    let peak = 0u8
+    for i in 0..image.len / 4 {
+        let n = image[4 * i]
+        fragments += n.to_u64()
+        if n != 0 { covered += 1 }
+        if n > peak { peak = n }
+    }
+    expect(covered != 0 && peak < 255, "the coverage is empty or too large")?
+    say("coverage $count $tick $covered $fragments $peak")?
+}
+
+/// Compares the vertices from the GPU with the same pose from the CPU.
+priv fn check_pose(r: Rig, pass: gfx_native.LitPass, c: gfx_native.Capture, tick: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let n = r.vertex_count.to_u64()
+    expect(pass.frame_bytes() == r.packet.len() + 64 + r.joint_bytes().len() + 8, "the frame upload has the wrong size")?
+    let positions = read_buffer(c, pass.vertices(), 0, 16 * n)?
+    let wanted: Vec<f32> = Vec.filled(ROWS * 10, 0.0)
+    expect(reference(r.data, tick, mut wanted) == r.vertex_count, "no reference pose")?
+    let peak = 0.0f32
+    for i in 0..n { for j in 0..3 { peak = peak.max((float_at(positions, 16 * i + 4 * j) - wanted[3 * i + j]).abs()) } }
+    expect(peak < 0.00001, "the pose is different")?
+    if r.has_frames {
+        let draw = gfx_native.LitDraw { instances: 1 }
+        expect(pass.frame_range(draw, 32 * n - 1) is .None, "the basis went over the budget")?
+        let .Some(range) = pass.frame_range(draw, 32 * n) else { fail Failed { what: "no basis" } }
+        let basis = read_buffer(c, pass.vertices(), range.cur, 32 * n)?
+        let errors = [0.0f32; 2]
+        for i in 0..n { for j in 0..7 {
+            let made = float_at(basis, 32 * i + 4 * (if j >= 3 { j + 1 } else { j }))
+            let other = wanted[3 * n + 7 * i + j]
+            if j == 6 { expect(made == other && made.abs() == 1.0, "the handedness is different")? }
+            let part = if j >= 3 { 1u64 } else { 0 }
+            errors[part] = errors[part].max((made - other).abs())
+        } }
+        expect(errors[0] < 0.00001 && errors[1] < 0.00001, "the basis is different")?
+        say("normal ${errors[0]} tangent ${errors[1]}")?
+    }
+    save("${r.name}/reference-$tick.bin", bgpu.bytes_of(wanted[0..(if r.has_frames { 10u64 } else { 3 }) * n]))?
+    say("morph tick $tick max error $peak initial ${pass.initial_bytes()} frame ${pass.frame_bytes()}")?
+}
+

@@ -106,12 +106,8 @@ def reproduce(args, project, *, pinned=False):
                 cmd.extend(["--" + name, str(getattr(args, name))])
     if args.command == "fuzz":
         cmd.extend(["--seed", str(args.seed), "--steps", str(args.steps), "--cases", str(args.cases)])
-    if args.command in ("test", "play"):
+    if args.command == "test" and args.scenario:
         cmd.append("--scenario=" + args.scenario)
-    if args.command == "play":
-        cmd.extend(["--suite", args.suite.absolute()])
-        if args.assertions:
-            cmd.extend(["--assertions", args.assertions.absolute()])
     if args.command == "reduce":
         cmd.extend(["--bundle", args.bundle.absolute(), "--attempts", str(args.attempts),
                     "--output", str(args.output.absolute()) + ".retry"])
@@ -134,7 +130,7 @@ def recovery(args, result):
     if code in ("runtime_unstable", "runtime_timeout", "runtime_unconfirmed", "runtime_diverged"):
         yield reproduce(args, project)
         return
-    if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "play", "reduce"):
+    if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "reduce"):
         yield reproduce(args, project)
         return
     if code == "recorder_requires_minimal_kit" or (getattr(args, "recorder", False)
@@ -150,7 +146,6 @@ def recovery(args, result):
         yield [CLI, "new", args.directory.absolute(), "--template", args.template, "--kit", archive]
     if (runtime or code == "replay_diverged") and args.command == "diagnose":
         yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
-               *(["--recorded"] if args.recorded else []),
                "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",
                *("--select=" + name for name in args.select),
                *("--tolerance=" + item for item in args.tolerance),

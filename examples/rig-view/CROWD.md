@@ -25,7 +25,7 @@ scripts/bgpu.sh
 export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$work/kit.tar.gz" --install "$RIG_SDK" \
-  --package gfx --package animation --package assets --gfx-adapter lit
+  --package gfx --package animation --package assets --gfx-adapter lit --gfx-adapter native
 mkdir -p "$work/app/examples/skin"
 cp -R examples/rig-view "$work/app/examples/"
 cp examples/skin/fixture.py "$work/app/examples/skin/"
@@ -40,8 +40,7 @@ application's target directory first. Keep the temporary directory to
 retain the results. The build checks installed file hashes before compiling.
 
 Check the exit status first. Successful runs publish `crowd.log` and
-`crowd.json` in `target/rig-view` on Linux or `target/rig-view-metal` on
-macOS. Save those files before a new successful run replaces them.
+`crowd.json` in `target/rig-view`. Save those files before a new successful run replaces them.
 
 **Hardware mode checks the adapter after capture.** It uses the default
 wgpu adapter and rejects CPU, unknown and recognized software devices.

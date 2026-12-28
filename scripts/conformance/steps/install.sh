@@ -14,7 +14,7 @@ args=(--package input --package animation --package assets --package physics --p
 python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$project/sdk" "${args[@]}"
 mkdir "$project"/{app,web}
-cp "$here"/{steps.blood,package.blood} examples/rig-view/{main,batch}.blood "$project/app/"
+cp "$here"/{steps.blood,package.blood} examples/rig-view/{main,batch}{,_exports}.blood "$project/app/"
 sed 's/Ffi {/Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] },/' "$here/package.blood" >"$project/app/package.web"
 cp "$here"/{index.html,steps.js,conformance.json} "$project/web/"
 cp "$project/sdk/backends/gfx-web"/lit.{js,wgsl} "$project/web/"

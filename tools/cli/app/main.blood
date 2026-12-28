@@ -46,22 +46,39 @@ priv enum Verb {
     Check {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
     /// Test the built-in examples or an independent project
     Test {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
         @cli.Command(help: "Check one registered scenario")
         scenario: Option<str>,
         @cli.Command(help: "Save a scenario trace before checking assertions")
         record: Option<str>,
-        @cli.Command(help: "New project scenario timeline and optional frames (Python)")
+        @cli.Command(help: "New project scenario timeline and optional frames")
         evidence: Option<str>,
-        @cli.Command(help: "New folder for failed scenario assertions (Python)")
+        @cli.Command(help: "New folder for failed scenario assertions")
+        on_failure: Option<str>,
+    },
+    /// Drive a trusted program through a scenario of a suite file
+    Play {
+        @cli.Command(help: "Trusted external v2 program")
+        adapter: str,
+        @cli.Command(help: "JSON file with the name, trace_schema and scenarios of the application")
+        suite: str,
+        @cli.Command(help: "Scenario of the suite")
+        scenario: str,
+        @cli.Command(help: "New folder with the timeline, the trace and the frames of the program", value_name: "NEW")
+        evidence: Option<str>,
+        @cli.Command(help: "JSON list of more assertions to check")
+        assertions: Option<str>,
+        @cli.Command(help: "Save the trace before checking assertions")
+        record: Option<str>,
+        @cli.Command(help: "New folder for failed scenario assertions", value_name: "NEW")
         on_failure: Option<str>,
     },
     /// Run a registered application
@@ -82,7 +99,7 @@ priv enum Verb {
         adapter: Option<str>,
         @cli.Command(help: "Web loopback port, by default any free port (Python)", default: "0")
         port: u64,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
     /// Repeat a saved trace and compare each tick
@@ -99,8 +116,180 @@ priv enum Verb {
         timeout_ms: Option<u64>,
         @cli.Command(help: "Trusted external v2 program")
         adapter: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
+    },
+    /// Print the registration of a project as JSON, or all registrations (Python)
+    Describe {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+    },
+    /// Probe the tools that build a project. Browser projects: Python
+    Doctor {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+    },
+    /// Export a program, web site or Linux host library. Browser projects: Python
+    Build {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "New folder for the result", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "native or web")
+        target: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Measure repeated deterministic native runs
+    Bench {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Number of timed runs, 1..100", default: "5", allow_hyphen_values: true)
+        repeat: i64,
+        @cli.Command(help: "JSON array of commands, one for each tick")
+        inputs: Option<str>,
+        @cli.Command(help: "Use the inputs of one registered scenario and check it")
+        scenario: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Compare sampled inputs and state at every tick
+    Diff {
+        @cli.Command(positional: true, help: "Saved samples")
+        baseline: str,
+        @cli.Command(positional: true, help: "Saved samples to compare with them")
+        candidate: str,
+        @cli.Command(help: "Absolute tolerance for numbers that are not whole", default: "0", allow_hyphen_values: true)
+        atol: str,
+    },
+    /// Group benchmark and sampling reports by configuration
+    Summarize {
+        @cli.Command(positional: true, help: "Saved reports")
+        reports: Vec<str>,
+    },
+    /// Try registered legal actions toward a public objective. Browser projects: Python
+    Seek {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Registered objective")
+        objective: str,
+        @cli.Command(help: "first, uniform or breadth, repeatable")
+        policy: Vec<str>,
+        @cli.Command(help: "Unsigned 64-bit number that selects the order of actions, repeatable", allow_hyphen_values: true)
+        seed: Vec<str>,
+        @cli.Command(help: "Most actions in one path, 1..32", default: "8", allow_hyphen_values: true)
+        steps: i64,
+        @cli.Command(help: "Most paths to try, 1..128", default: "64", allow_hyphen_values: true)
+        budget: i64,
+        @cli.Command(help: "Restore each parent path from its local save")
+        checkpoint: bool,
+        @cli.Command(help: "Trusted native launch build for a physics project (Python)")
+        build: Option<str>,
+        @cli.Command(help: "Save a picture of each step from the indexed_frame registration")
+        capture: bool,
+        @cli.Command(help: "New folder for the results", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+        @cli.Command(help: "Read one JSON action from each line of standard input")
+        interactive: bool,
+        @cli.Command(help: "JSON array of named actions")
+        actions: Option<str>,
+        @cli.Command(help: "Verify the folder of a saved run")
+        replay: Option<str>,
+    },
+    /// Check registered properties over seeded suites and reduce failures. Browser projects: Python
+    Audit {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "native or web", default: "native")
+        backend: str,
+        @cli.Command(help: "New folder for the results", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Reduce a repeatable supervised failure on one seed (Python)")
+        runtime: bool,
+        @cli.Command(help: "Runtime pair: 1..32 registered input names (Python)")
+        actions: Option<str>,
+        @cli.Command(help: "Runtime pair: check a prior reference receipt (Python)")
+        pin: Option<str>,
+        @cli.Command(help: "Runtime pair: minimum separation of all samples (Python)", allow_hyphen_values: true)
+        timing_ms: Option<i64>,
+        @cli.Command(help: "Apply --timing-ms to registered phases (Python)")
+        profile_phases: bool,
+        @cli.Command(help: "More runtime confirmations for each proof, 1..3 (Python)", allow_hyphen_values: true)
+        retries: Option<i64>,
+        @cli.Command(help: "Unsigned 64-bit number that selects the inputs, repeatable", allow_hyphen_values: true)
+        seed: Vec<str>,
+        @cli.Command(help: "Inputs in each suite, 1..32, by default 8", allow_hyphen_values: true)
+        steps: Option<i64>,
+        @cli.Command(help: "Most reductions for each failing seed, 0..64, by default 8", allow_hyphen_values: true)
+        budget: Option<i64>,
+        @cli.Command(help: "Limit for each application trial, 100..120000 ms")
+        timeout_ms: Option<u64>,
+        @cli.Command(help: "Trusted reference project with the same registration", value_name: "DIR")
+        against: Option<str>,
+        @cli.Command(help: "Require the same recorded failure")
+        replay: Option<str>,
+        @cli.Command(help: "Test a recorded failure on a changed project")
+        recheck: Option<str>,
+    },
+    /// Build two projects, or read two records, and compare selected observations
+    Diagnose {
+        @cli.Command(positional: true, help: "Project directory, or a record with --recorded")
+        baseline: str,
+        @cli.Command(positional: true, help: "Project directory or record to compare with it")
+        candidate: str,
+        @cli.Command(help: "Compare two public observation records without building or running code")
+        recorded: bool,
+        @cli.Command(help: "Registered stream to compare, repeatable", value_name: "STREAM")
+        select: Vec<str>,
+        @cli.Command(help: "Allowance for a host coordinate, at most 0.01, repeatable (Python)", value_name: "STREAM=ABS")
+        tolerance: Vec<str>,
+        @cli.Command(help: "Render and compare both host checkpoint frames (Python)")
+        pixels: bool,
+        @cli.Command(help: "Shared JSON array of commands")
+        inputs: str,
+        @cli.Command(help: "New folder for the report and the checkpoints", value_name: "NEW")
+        output: str,
+    },
+    /// Draft exact assertions from selected trace streams
+    Scenario {
+        @cli.Command(positional: true, help: "Saved trace")
+        trace: str,
+        @cli.Command(help: "Name of the new scenario")
+        name: str,
+        @cli.Command(help: "Registered stream, repeatable")
+        stream: Vec<str>,
+        @cli.Command(help: "Last input to keep, inclusive from zero", value_name: "TICK", allow_hyphen_values: true)
+        through: Option<i64>,
+        @cli.Command(help: "New JSON suite to review", value_name: "NEW.json")
+        output: str,
+    },
+    /// Exercise the registered input corpus and progress rule
+    Fuzz {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Unsigned 64-bit number that selects the inputs", allow_hyphen_values: true)
+        seed: str,
+        @cli.Command(help: "Number of cases, 1..128", default: "8", allow_hyphen_values: true)
+        cases: i64,
+        @cli.Command(help: "Inputs in each case, 1..512", default: "32", allow_hyphen_values: true)
+        steps: i64,
+        @cli.Command(help: "Limit for each case, 1..10000 ms", default: "2000", allow_hyphen_values: true)
+        timeout_ms: i64,
+        @cli.Command(help: "New folder for the inputs and trace of a failure", value_name: "NEW")
+        on_failure: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Run one step for each input line, with fields from a content file
+    Session {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "JSON file with the registered content fields")
+        content: str,
+        @cli.Command(help: "Create a new trace of the accepted steps")
+        record: Option<str>,
     },
     /// Read a saved trace
     Inspect {
@@ -148,10 +337,16 @@ priv fn peek(project: Option<str>) -> Option<Protocol> needs { std.sys.Fs } {
     protocol_of(config)
 }
 
-/// Whether Python has the trace: it has the older format, or presets and objects of an application.
+/// Whether the project has a browser host and a native host to compare. Python compares those.
+priv fn has_hosts(folder: str) -> bool needs { std.sys.Fs } {
+    let config = try { read_json(std.path.join(folder, "bloodsport.json"))? } catch { Problem { .. } => return false }
+    config.get_view("diagnosis").is_some()
+}
+
+/// Whether Python has the trace: it has presets and objects of an application.
 priv fn is_python_trace(path: str) -> bool needs { std.sys.Fs } {
     let source = try { read_text(path)? } catch { Problem { .. } => return false }
-    source.contains("\"bloodsport.headless.v1\"") || source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
+    source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
 }
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -166,20 +361,21 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
             let web = template_named(template) is .Some(.Graphics | .Physics)
             kit.is_none() && !recorder && !web
         },
-        .Check { isolated, .. } => !isolated,
-        .Test { project, isolated, evidence, on_failure, .. } => {
-            let web = peek(project) is .Some(.Browser)
-            evidence.is_none() && on_failure.is_none() && !isolated && !web
-        },
-        .Run { project, example, timeout_ms, isolated, .. } => {
+        .Check { .. } => true,
+        .Test { project, .. } => !(peek(project) is .Some(.Browser)),
+        .Run { project, timeout_ms, .. } => {
             let kind = peek(project)
             let web = kind is .Some(.Browser)
             // Python still limits programs that own the terminal.
             let limited = kind is .Some(.Native) && timeout_ms.is_some()
-            let older = if example is .Some(name) { is_older_example(name) } else { false }
-            !isolated && !web && !limited && !older
+            !web && !limited
         },
-        .Replay { trace, allow_tuning, isolated, .. } => !allow_tuning && !isolated && !is_python_trace(trace),
+        .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
+        .Describe { project } => project.is_some(),
+        .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
+        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } => true,
+        .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
+        .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
             let objects = object.is_some() || diff || component.is_some() || generation.is_some()
             let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
@@ -196,6 +392,19 @@ priv fn name(verb: Verb) -> str {
         .Test { .. } => "test",
         .Run { .. } => "run",
         .Replay { .. } => "replay",
+        .Describe { .. } => "describe",
+        .Doctor { .. } => "doctor",
+        .Build { .. } => "build",
+        .Bench { .. } => "bench",
+        .Diff { .. } => "diff",
+        .Summarize { .. } => "summarize",
+        .Scenario { .. } => "scenario",
+        .Diagnose { .. } => "diagnose",
+        .Seek { .. } => "seek",
+        .Audit { .. } => "audit",
+        .Fuzz { .. } => "fuzz",
+        .Session { .. } => "session",
+        .Play { .. } => "play",
         .Inspect { .. } => "inspect",
     }
 }
@@ -206,7 +415,32 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Test { project, .. } => project.clone(),
         .Run { project, .. } => project.clone(),
         .Replay { project, .. } => project.clone(),
-        .Api { .. } | .New { .. } | .Inspect { .. } => .None,
+        .Describe { project } => project.clone(),
+        .Doctor { project } => .Some(project.clone()),
+        .Build { project, .. } => .Some(project.clone()),
+        .Bench { project, .. } => .Some(project.clone()),
+        .Fuzz { project, .. } => .Some(project.clone()),
+        .Session { project, .. } => .Some(project.clone()),
+        .Seek { project, .. } => .Some(project.clone()),
+        .Audit { project, .. } => .Some(project.clone()),
+        .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
+            | .Play { .. } | .Diagnose { .. } => .None,
+    }
+}
+
+/// Whether `verb` works on a copy of the declared sources.
+priv fn is_isolated(verb: Verb) -> bool {
+    match verb {
+        .Check { isolated, .. } => isolated,
+        .Test { isolated, .. } => isolated,
+        .Run { isolated, .. } => isolated,
+        .Replay { isolated, .. } => isolated,
+        .Build { isolated, .. } => isolated,
+        .Bench { isolated, .. } => isolated,
+        .Fuzz { isolated, .. } => isolated,
+        .Seek { isolated, .. } => isolated,
+        .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
+            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } => false,
     }
 }
 
@@ -226,8 +460,40 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
-        .Api { .. } | .New { .. } | .Check { .. } | .Inspect { .. } => {},
+        // A build only names its target when the other target cannot work.
+        .Build { output, .. } => out.append_move(["--target", "native", "--output", absolute(output)?]),
+        .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
+            "--seed", seed.clone(), "--cases", "$cases", "--steps", "$steps", "--timeout-ms", "$timeout_ms",
+        ]),
+        .Audit { backend, output, against, replay, recheck, seed, steps, budget, timeout_ms, .. } => {
+            if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+            out.append_move(["--backend", backend.clone(), "--output", "${absolute(output)?}.retry"])
+            add_path(mut out, "--against", against)?
+            add_path(mut out, "--replay", replay)?
+            add_path(mut out, "--recheck", recheck)?
+            for number in seed { out.append_move(["--seed", number.clone()]) }
+            if steps is .Some(number) { out.append_move(["--steps", "$number"]) }
+            if budget is .Some(number) { out.append_move(["--budget", "$number"]) }
+        },
+        .Diagnose { baseline, candidate, recorded, select, tolerance, pixels, inputs, output } => {
+            out.append_move([absolute(baseline)?, absolute(candidate)?])
+            if recorded { out.push("--recorded") }
+            // The result folder keeps the inputs of a comparison that ended.
+            let kept = std.path.join(absolute(output)?, "inputs.json")
+            out.append_move(["--inputs", if std.sys.Fs.exists(kept)? { kept } else { absolute(inputs)? }])
+            for stream in select { out.push("--select=$stream") }
+            for allowance in tolerance { out.push("--tolerance=$allowance") }
+            if pixels { out.push("--pixels") }
+            out.append_move(["--output", "${absolute(output)?}.repeat"])
+        },
+        .Play { adapter, suite, scenario, assertions, .. } => {
+            out.append_move(["--adapter", absolute(adapter)?, "--suite", absolute(suite)?, "--scenario=$scenario"])
+            add_path(mut out, "--assertions", assertions)?
+        },
+        .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. } => {},
     }
+    if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
     out
 }
@@ -236,9 +502,24 @@ priv fn add_path(mut out: Vec<str>, option: str, path: Option<str>) needs { std.
     if path is .Some(given) { out.append_move([option.clone(), absolute(given)?]) }
 }
 
-/// Runs one command and returns the text for standard output, if it has one.
-priv fn answer(root: str, verb: Verb) -> Option<str> needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+/// Runs one command on a copy of the declared sources of `project`.
+priv fn answer_isolated(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let .Some(path) = project else { fail problem("isolated execution requires --project") }
+    // A stop signal must not leave the copy behind.
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let copy = "${scratch.path()}/isolated"
+    isolate(path, copy)?
+    answer(root, verb, .Some(copy))?
+}
+
+/// Runs one command on `project` and returns the text for standard output, if it has one.
+priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     match verb {
         .Api { workspace, package, symbol, search, examples, limit, .. } => {
@@ -251,20 +532,27 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
             let .Some(kind) = template_named(template) else { fail problem("unknown template $template") }
             .Some(create(root, directory, kind)?)
         },
-        .Check { project, .. } => {
+        .Check { .. } => {
             verify(root, "check", project)?
             .None
         },
-        .Test { project, scenario, record, .. } => {
+        .Test { scenario, record, evidence, on_failure, .. } => {
             if scenario is .Some(chosen) {
                 if project.is_none() || chosen == "" { fail misuse("a named scenario requires --project") }
-                return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, record)?)
+                let outputs = Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() }
+                return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, outputs)?)
             }
-            if record.is_some() { fail misuse("scenario recording requires --scenario") }
+            if record.is_some() || evidence.is_some() || on_failure.is_some() {
+                fail misuse("scenario recording requires --scenario")
+            }
             verify(root, "test", project)?
             .None
         },
-        .Run { project, example, inputs, record, live, adapter, timeout_ms, .. } => {
+        .Play { adapter, suite, scenario, evidence, assertions, record, on_failure } => .Some(play(root, PlayOptions {
+            adapter: adapter.clone(), suite: suite.clone(), scenario: scenario.clone(), assertions: assertions.clone(),
+            outputs: Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() },
+        })?),
+        .Run { example, inputs, record, live, adapter, timeout_ms, .. } => {
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {
                 if adapter.is_some() { fail problem("project supplies its own entry point") }
@@ -275,12 +563,88 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
             let options = RunOptions { inputs: inputs.clone(), record: record.clone(), live: live.clone(), timeout_ms }
             run_traced(root, source, options)?
         },
-        .Replay { trace, project, from_tick, timeout_ms, adapter, .. } => {
+        .Replay { trace, from_tick, timeout_ms, adapter, .. } => {
             let saved = read_json(resolve(trace)?)?
             let source = find_source(root, project, text(saved, "example"), adapter)?
             let observable = project.is_none() || peek(project) is .Some(.Headless)
-            if !observable || source.name != text(saved, "example") || text(saved, "format") != TRACE_FORMAT { fail problem("trace does not match project registration") }
+            let format = if is_older_example(source.name) { OLDER_FORMAT } else { TRACE_FORMAT }
+            if !observable || source.name != text(saved, "example") || text(saved, "format") != format {
+                fail problem("trace does not match project registration")
+            }
             .Some(replay(root, source, saved, from_tick, timeout_ms)?)
+        },
+        .Describe { .. } => .Some(open_project(project ?? "")?.config.encode()),
+        .Doctor { .. } => {
+            doctor(project ?? "")?
+            .None
+        },
+        .Build { output, target, .. } => {
+            let place = try { absolute(output)? } catch { e => fail unusable(e) }
+            .Some(build(project ?? "", place, target)?)
+        },
+        .Bench { repeat, inputs, scenario, .. } => {
+            .Some(bench(project ?? "", BenchOptions { repeat, inputs: inputs.clone(), scenario: scenario.clone() })?)
+        },
+        .Diff { baseline, candidate, atol } => {
+            diff(baseline, candidate, atol)?
+            .None
+        },
+        .Summarize { reports } => {
+            if reports.is_empty() { fail misuse("name one or more reports") }
+            .Some(summarize(reports)?)
+        },
+        .Seek { objective, policy, seed, steps, budget, checkpoint, build: scene, capture, output, interactive, actions, replay: saved, .. } => {
+            for chosen in policy {
+                if chosen != "first" && chosen != "uniform" && chosen != "breadth" { fail misuse("use --policy first, uniform or breadth") }
+            }
+            if count_true([interactive, actions.is_some(), saved.is_some()]) > 1 {
+                fail misuse("use one of --interactive, --actions and --replay")
+            }
+            if scene.is_some() { fail unsupported("--build requires a physics project", open_project(project ?? "")?.config) }
+            seek(project ?? "", SeekOptions {
+                objective: objective.clone(), policies: policy.clone(), seeds: seed.clone(), steps, budget, checkpoint, capture,
+                output: output.clone(), interactive, actions: actions.clone(), replay: saved.clone(),
+            })?
+            .None
+        },
+        .Audit { backend, output, actions, pin, timing_ms, profile_phases, retries, seed, steps, budget, timeout_ms, against, replay: saved, recheck, .. } => {
+            if backend != "native" && backend != "web" { fail misuse("use --backend native or --backend web") }
+            if count_true([against.is_some(), saved.is_some(), recheck.is_some()]) > 1 {
+                fail misuse("use one of --against, --replay and --recheck")
+            }
+            if actions.is_some() || pin.is_some() || timing_ms.is_some() || profile_phases || retries.is_some() {
+                fail misuse("--actions, --pin, --profile-phases, --timing-ms and --retries require --runtime")
+            }
+            if backend == "web" { fail misuse("web audits require a controlled host") }
+            audit(project ?? "", AuditOptions {
+                against: against.clone(), replay: saved.clone(), recheck: recheck.clone(), seeds: seed.clone(), steps, budget,
+                timeout_ms, output: output.clone(),
+            })?
+            .None
+        },
+        .Diagnose { baseline, candidate, recorded, select, tolerance, pixels, inputs, output } => {
+            if select.is_empty() { fail misuse("select one or more streams with --select") }
+            if pixels || !tolerance.is_empty() {
+                fail problem(if recorded { "recorded comparison uses exact public observations only" }
+                    else { "tolerances and pixels require two registered browser/native projects" })
+            }
+            diagnose(DiagnoseOptions {
+                baseline: baseline.clone(), candidate: candidate.clone(), recorded, select: select.clone(),
+                inputs: inputs.clone(), output: output.clone(),
+            })?
+            .None
+        },
+        .Scenario { trace, name: label, stream, through, output } => {
+            if stream.is_empty() { fail misuse("select one or more streams with --stream") }
+            .Some(draft(trace, DraftOptions { name: label.clone(), streams: stream.clone(), through, output: output.clone() })?)
+        },
+        .Fuzz { seed, cases, steps, timeout_ms, on_failure, .. } => {
+            fuzz(project ?? "", FuzzOptions { seed: seed.clone(), cases, steps, timeout_ms, on_failure: on_failure.clone() })?
+            .None
+        },
+        .Session { content, record, .. } => {
+            converse(project ?? "", content, record)?
+            .None
         },
         .Inspect { trace, stream, schema, list, timeline, breakpoint, snapshot, select, ticks, .. } => {
             let view = View {
@@ -292,18 +656,25 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
     }
 }
 
+priv fn count_true(flags: Vec<bool>) -> u64 {
+    let found: u64 = 0
+    for flag in flags { if flag { found += 1 } }
+    found
+}
+
 priv fn absolute(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.path.is_abs(path) { path.clone() } else { std.path.join(std.sys.Fs.resolve(".")?, path) }
 }
 
-priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     // The launcher names this checkout.
     let root = std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
     let command = name(options.command)
     let project: Option<str> = .None
     if project_of(options.command) is .Some(path) { project = .Some(absolute(path)?) }
     if options.diagnostics is .Some(path) { create_report(path)? }
-    let outcome = try answer(root, options.command)
+    let outcome = if is_isolated(options.command) { try answer_isolated(root, options.command, project) }
+        else { try answer(root, options.command, project) }
     let status: u8 = 0
     let stopped: Option<std.sys.Signal> = .None
     let saved = success_report(command, project)
@@ -315,7 +686,8 @@ priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.
             stopped = why.signal
             let cli = "$root/tools/cli/bloodsport"
             saved = failure_report(command, project, why, cli, repeated(cli, options.command)?)
-            std.sys.Stdio.eprintln("bloodsport: ${why.message}")
+            let speaker = if command == "audit" { "bloodsport audit" } else { "bloodsport" }
+            if why.message != "" && !why.printed { std.sys.Stdio.eprintln("$speaker: ${why.message}") }
         },
     }
     if options.diagnostics is .Some(path) { save_report(path, saved)? }

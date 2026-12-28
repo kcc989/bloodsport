@@ -1,0 +1,345 @@
+/// The asset that the environment selects, and one frame of it.
+namespace rig_view
+
+const WIDTH: u32 = 960
+const HEIGHT: u32 = 540
+/// Vertices that a mesh can have.
+const ROWS: u64 = 10280
+const CROWD: u32 = 50
+const BUDGET: gfx_native.LitBudget = gfx_native.LitBudget { initial: 6 << 20, frame: 9 << 20 }
+
+struct Rig {
+    /// The output folder, such as `knight-gpu-512`.
+    name: str = ""
+    is_studio: bool = false
+    is_paint: bool = false
+    /// The painted scene can show 256 lamps.
+    has_full_lights: bool = false
+    has_frames: bool = false
+    has_morphs: bool = false
+    is_knight: bool = false
+    is_shell: bool = false
+    is_gpu: bool = true
+    is_linear: bool = true
+    /// Counts fragments instead of shading them.
+    is_coverage: bool = false
+    /// The glTF file.
+    data: Vec<u8> = []
+    bind: Vec<Bind> = []
+    poses: Vec<Pose> = []
+    /// The triangles of the mesh and then the six indices of the floor.
+    indices: Vec<u32> = []
+    /// Morph rows, and the weights of the two targets at each of the 120 phases.
+    offsets: Vec<f32> = []
+    curves: Vec<f32> = []
+    atlas: Vec<u8> = []
+    detail: Vec<u8> = []
+    rough: Vec<u8> = []
+    glow: Vec<u8> = []
+    vertex_count: u32 = 0
+    index_count: u32 = 0
+    joint_count: u32 = 0
+    phases: u32 = 120
+    shadow_size: u32 = 1024
+    /// Bits that select the light of a painted frame. See finish.blood.
+    flags: u32 = 0
+    /// Bits for the lights and the strips of the studio.
+    light_flags: u32 = 7
+    /// What [[Rig.prepare]] made.
+    vertices: Vec<gfx.LitVertex> = []
+    view: Vec<gfx.LitView> = []
+    joints: Vec<gfx.Joint> = []
+    weights: Vec<f32> = []
+    surface: Vec<gfx.MaterialFrame> = []
+    lamps: Vec<gfx.LocalFrame> = []
+    receivers: Vec<gfx.ReceiverFrame> = []
+    full: Vec<gfx.FullFrame> = []
+    /// The bytes for the constants of the pass.
+    packet: Vec<u8> = []
+}
+
+impl gfx.Row for Bind {
+    fn put(row: Bind, mut out: Vec<u8>) {
+        for x in row.p { out.push_u32_le(x.to_bits()) }
+        for id in row.joints { out.push_u32_le(id) }
+        for w in row.weights { out.push_u32_le(w.to_bits()) }
+        out.push_u32_le(row.rgb)
+    }
+}
+
+fn no_joint() -> gfx.Joint { gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] } }
+
+fn no_view() -> gfx.LitView {
+    let zero = [0.0f32; 4]
+    gfx.LitView { camera: gfx.Camera { right: zero, up: zero, forward: zero, eye: zero }, sun: zero, focus: zero, stride: 0, instances: 0, shadows: 0 }
+}
+
+priv fn read_exactly(path: str, bytes: u64) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    let data = read_file(path)?
+    expect(data.len() == bytes, "$path has the wrong size")?
+    data
+}
+
+fn Rig.load() -> Rig needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    let is_cooked = is_set("RIG_COOKED")
+    let r = Rig { is_studio: is_cooked || is_set("RIG_STUDIO"), is_paint: is_set("RIG_PAINT"), is_gpu: !is_set("RIG_CPU") }
+    r.has_full_lights = r.is_paint && is_set("RIG_FULL")
+    r.has_frames = r.is_paint || is_set("RIG_FRAMES")
+    r.has_morphs = r.has_frames || is_set("RIG_MORPH")
+    r.is_knight = r.has_morphs || r.is_studio || is_set("RIG_KNIGHT")
+    r.is_shell = !r.is_knight && is_set("RIG_SHELL")
+    let is_preview = (r.is_shell || r.is_knight) && is_set("RIG_LOD")
+    expect(r.is_gpu || !r.is_studio, "the studio needs the GPU")?
+    expect(!r.has_morphs || (r.is_gpu && !r.is_studio && !is_preview), "morphs need the GPU, and no other asset")?
+    if r.is_shell { r.phases = 240 }
+    if is_set("RIG_LOW") { r.shadow_size = 512 }
+    let asset = if r.is_paint { "paint" } else if r.has_frames { "frames" } else if r.has_morphs { "morph" } else if is_cooked { "cooked" } else if r.is_studio { "studio" } else if r.is_knight { if is_preview { "knight-low" } else { "knight" } } else if is_preview { "preview" } else if r.is_shell { "shell" } else { "robot" }
+    r.name = "$asset-${if r.is_gpu { "gpu" } else { "cpu" }}-${r.shadow_size}"
+
+    let zero = [0.0f32; 3]
+    r.bind = Vec.filled(ROWS, Bind { p: zero, joints: [0; 4], weights: [0.0; 4], rgb: 0 })
+    r.poses = Vec.filled(240 * 64, Pose { x: zero, y: zero, z: zero, origin: zero })
+    r.indices = Vec.filled(65536, 0)
+    let counts = [0u32; 4]
+    if is_cooked {
+        r.load_cooked(mut counts)?
+    } else {
+        let file = if r.is_studio { "knight" } else if is_preview && r.is_shell { "shell" } else { asset.clone() }
+        r.data = read_file("web/$file.glb")?
+        r.load_asset(mut counts)?
+    }
+    if r.is_studio && is_set("RIG_BGRA") { for i in 0..r.atlas.len() / 4 { std.slice.swap(mut r.atlas, 4 * i, 4 * i + 2) } }
+    if is_preview && r.is_shell { expect(preview(mut r.bind, mut r.indices, mut counts) != 0, "no preview of the shell")? }
+    r.vertex_count = counts[0]
+    r.index_count = counts[1]
+    r.joint_count = counts[2]
+    let is_known = if r.is_knight { counts[2] == 41 && (is_preview || (counts[0] == 3716 && counts[1] == 12444)) } else if is_preview { counts[0..3] == [1300, 7680, 17] } else if r.is_shell { counts[0..3] == [10280, 61440, 17] } else { counts[0..3] == [224, 1008, 11] }
+    expect(is_known, "the asset has other counts than expected")?
+    r.bind.truncate(r.vertex_count.to_u64())
+    r.poses.truncate(r.phases.to_u64() * r.joint_count.to_u64())
+    r.indices.truncate(r.index_count.to_u64() + 6)
+    r.offsets.truncate(r.vertex_count.to_u64() * (if r.has_frames { 25u64 } else if r.has_morphs { 6 } else { 0 }))
+    r.vertices = Vec.filled((r.vertex_count * CROWD).to_u64() + 4, gfx.LitVertex { position: zero, rgb: 0 })
+    r.view = [no_view()]
+    r.joints = Vec.filled(CROWD.to_u64() * 64, no_joint())
+    r.weights = Vec.filled(2 * CROWD.to_u64(), 0.0)
+    r.make_frames()
+    move r
+}
+
+/// Space for the packets of a painted frame.
+priv fn Rig.make_frames(mut r: Rig) {
+    let zero = [0.0f32; 4]
+    let materials = gfx.MaterialFrame { view: no_view(), sun: zero, shadow: zero, ambient: [0.0; 3], count: 0, rows: [[0.0; 12]; 8] }
+    let lamps = gfx.LocalFrame { base: gfx.FogFrame { materials, profile: zero, scatter: zero, clear: zero }, lights: [[0.0; 12]; 16] }
+    let spot = gfx.SpotFrame { base: lamps, projection: zero }
+    r.surface = [materials]
+    r.lamps = [lamps]
+    r.receivers = [gfx.ReceiverFrame { base: spot, groups: [0.0; 8], lights: [[0.0; 12]; 32] }]
+    r.full = [gfx.FullFrame { base: spot, extra: [[0.0; 12]; 240] }]
+}
+
+priv fn Rig.load_cooked(mut r: Rig, mut counts: [u32]) needs { std.sys.Fs } fails { Failed } {
+    let manifest = read_file("web/cooked/manifest.json")?
+    let mesh = read_file("web/cooked/mesh.bmas")?
+    let clip = read_file("web/cooked/clip.bmas")?
+    let texture = read_file("web/cooked/texture.bmas")?
+    let material = read_file("web/cooked/material.json")?
+    let offset = cooked(manifest, mesh, clip, texture, material, mut r.bind, mut r.poses, mut r.indices, mut counts).to_u64()
+    r.is_linear = counts[3] != 0
+    expect(offset != 0 && offset + (4 << 20) == texture.len(), "the cooked asset was refused")?
+    r.atlas = std.slice.to_vec(texture[offset..texture.len()])
+}
+
+priv fn Rig.load_asset(mut r: Rig, mut counts: [u32]) needs { std.sys.Fs } fails { Failed } {
+    if !r.is_knight {
+        expect(load(r.data, if r.is_shell { 0 } else { 11 }, mut r.bind, mut r.poses, mut r.indices, mut counts) != 0, "the rig was refused")?
+        return
+    }
+    r.atlas = read_exactly("web/knight.rgba", 4 << 20)?
+    if r.is_paint {
+        r.detail = read_exactly("web/detail.rgba", 64 * 64 * 4)?
+        r.rough = read_exactly("web/metal-rough.rgba", 256 * 256 * 4)?
+        r.glow = read_exactly("web/emissive.rgba", 256 * 256 * 4)?
+    }
+    let is_loaded = if r.has_morphs {
+        r.offsets = Vec.filled(25 * ROWS, 0.0)
+        r.curves = Vec.filled(240, 0.0)
+        morph(r.data, 50, mut r.bind, mut r.poses, mut r.indices, mut counts, mut r.offsets, mut r.curves)
+    } else if r.is_studio {
+        smooth(r.data, 50, mut r.bind, mut r.poses, mut r.indices, mut counts, 0.8)
+    } else {
+        textured(r.data, 50, mut r.bind, mut r.poses, mut r.indices, mut counts, 0.8)
+    }
+    expect(is_loaded != 0, "the character was refused")?
+}
+
+/// Puts the simple triangles of the character between its indices and the floor.
+fn Rig.add_coarse(mut r: Rig) -> u32 needs { std.sys.Fs } fails { Failed } {
+    let bytes = read_exactly("web/coarse.bin", 4 * 6213)?
+    let ground = std.slice.to_vec(r.indices[r.index_count.to_u64()..r.indices.len()])
+    r.indices.truncate(r.index_count.to_u64())
+    for i in 0..6213 { r.indices.push(float_at(bytes, 4 * i).to_bits()) }
+    r.indices.append_copy(ground)
+    6213
+}
+
+priv fn map(texels: Vec<u8>, side: u32) -> gfx_native.LitMap { if texels.is_empty() { gfx_native.LitMap {} } else { gfx_native.LitMap { width: side, height: side, texels: texels.clone() } } }
+
+/// Opens the pass that the environment selects.
+fn Rig.open_pass(r: Rig, d: bgpu.Device, width: u32, height: u32, capacity: u32 = CROWD, format: bgpu_types.TextureFormat = .Rgba8Unorm) -> gfx_native.LitPass needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed } {
+    let style = gfx_native.LitStyle { atlas: map(r.atlas, 1024), has_frames: r.has_frames, is_coverage: r.is_coverage }
+    if r.is_paint {
+        let has_full_lights = r.has_full_lights
+        if gfx_native.missing_limit(d.limits(), has_full_lights) is .Some(missing) { fail Failed { what: "lit paint is unavailable: $missing" } }
+        style.format = .Srgb8
+        style.filter = .Linear
+        style.surface = .Some(gfx_native.LitSurface { normal: map(r.detail, 64), metallic_roughness: map(r.rough, 256), emissive: map(r.glow, 256), has_spot_shadow: true, has_full_lights })
+    }
+    if r.is_studio {
+        style.is_smooth = true
+        style.filter = if r.is_linear { .Linear } else { .Nearest }
+        if is_set("RIG_BGRA") {
+            style.format = .Bgra8
+            style.address = .Repeat
+        }
+        if is_set("RIG_CULL") { style.cull = .Some(.Back) }
+        if is_set("RIG_ADD") { style.blend = .Add }
+        style.is_overlay = is_set("RIG_OVERLAY")
+    }
+    let mesh = gfx_native.LitMesh {
+        indices: r.indices.clone()
+        tail: 6
+        stride: r.vertex_count
+        capacity
+        receivers: 4
+        bind: gfx.row_bytes(r.bind)
+        joints: if r.is_gpu { r.joint_count } else { 0 }
+        offsets: r.offsets.clone()
+    }
+    let shader = try { std.sys.Fs.read_text("web/lit.wgsl")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read web/lit.wgsl" } }
+    let .Some(pass) = gfx_native.LitPass.open(d, format, width, height, r.shadow_size, mesh, style, shader, BUDGET) else { fail Failed { what: "the pass was refused" } }
+    move pass
+}
+
+/// How the camera sees the instances.
+@derive(Copy)
+struct Shot {
+    width: u32 = WIDTH
+    height: u32 = HEIGHT
+    orbit: f32 = 0.0
+    shadows: bool = true
+    pan: f32 = 0.0
+}
+
+/// Makes the uploads of one frame. False means that the example refused it.
+fn Rig.prepare(mut r: Rig, tick: u32, count: u32, shot: Shot = Shot {}) -> bool {
+    let Shot { width, height, orbit, shadows, pan } = shot
+    let has_shadows = if shadows { 1u32 } else { 0 }
+    if r.has_morphs {
+        if morph_batch(r.bind, r.poses, mut r.vertices[0..4], mut r.view, mut r.joints, tick, count, width, height, orbit, has_shadows, 1, pan, r.curves, mut r.weights) == 0 { return false }
+        if r.is_paint { return r.paint(count) }
+        if r.has_frames { r.view[0].focus[3] = 2.0 }
+    } else {
+        let is_gpu = if r.is_gpu { 1u32 } else { 0 }
+        let rows = (if r.is_gpu { 0u32 } else { count * r.vertex_count }).to_u64() + 4
+        if batch(r.bind, r.poses, mut r.vertices[0..rows], mut r.view, mut r.joints, tick, count, width, height, orbit, has_shadows, is_gpu, pan) == 0 { return false }
+        if r.is_studio {
+            let zero = [0.0f32; 4]
+            let output = [gfx.Lighting { view: r.view[0], directional: zero, point: zero, radiance: [0.0; 3], count: 0, strips: [gfx.Streak { start: zero, end: zero, color: zero }; 64] }]
+            let bytes = lights(r.view, mut output, tick, r.light_flags).to_u64()
+            r.packet = gfx.row_bytes(output)
+            r.packet.truncate(bytes)
+            return bytes != 0
+        }
+    }
+    r.packet = gfx.row_bytes(r.view)
+    true
+}
+
+/// Adds the materials and the lights that `flags` selects.
+priv fn Rig.paint(mut r: Rig, count: u32) -> bool {
+    let flags = r.flags
+    if finish(r.view, mut r.surface, flags) != 448 { return false }
+    if (flags & 262144) != 0 {
+        let bytes = full(r.surface, mut r.full, flags).to_u64()
+        r.packet = gfx.row_bytes(r.full)
+        r.packet.truncate(bytes)
+        return bytes != 0
+    }
+    if (flags & 131072) != 0 && count == 1 {
+        let bytes = receivers(r.surface, mut r.receivers, flags).to_u64()
+        r.packet = gfx.row_bytes(r.receivers)
+        return bytes == r.packet.len()
+    }
+    if flags >= 256 {
+        let bytes = lamps(r.surface, mut r.lamps, flags).to_u64()
+        if bytes == 0 { return false }
+        if flags >= 2048 && (flags & 16384) == 0 {
+            let output = [gfx.SpotFrame { base: r.lamps[0], projection: [0.0; 4] }]
+            let size = spot(r.lamps, mut output, flags).to_u64()
+            r.packet = gfx.row_bytes(output)
+            return size == r.packet.len()
+        }
+        r.packet = gfx.row_bytes(r.lamps)
+        r.packet.truncate(bytes)
+        return true
+    }
+    if (flags & 192) != 0 {
+        r.packet = r.fog_packet(flags)
+        return r.packet.len() == 592
+    }
+    r.packet = gfx.row_bytes(r.surface)
+    r.packet.truncate(448)
+    true
+}
+
+/// The prepared materials with fog. Empty if the fog was refused.
+fn Rig.fog_packet(r: Rig, flags: u32) -> Vec<u8> {
+    let zero = [0.0f32; 4]
+    let output = [gfx.FogFrame { materials: r.surface[0], profile: zero, scatter: zero, clear: zero }]
+    let bytes = fog(r.surface, mut output, flags).to_u64()
+    let packet = gfx.row_bytes(output)
+    packet.truncate(bytes)
+    packet
+}
+
+/// The bytes of the prepared rows: finished vertices on the CPU path, and the floor.
+fn Rig.vertex_bytes(r: Rig) -> Vec<u8> {
+    let rows = (if r.is_gpu { 0u32 } else { r.view[0].instances * r.vertex_count }).to_u64() + 4
+    gfx.row_bytes(r.vertices[0..rows])
+}
+
+fn Rig.joint_bytes(r: Rig) -> Vec<u8> { gfx.row_bytes(r.joints[0..(r.view[0].instances * r.joint_count).to_u64()]) }
+
+/// Morph weights of the prepared instances.
+fn Rig.weight_rows(r: Rig) -> [f32] from { r } { r.weights[0..if r.has_morphs { 2 * r.view[0].instances.to_u64() } else { 0 }] }
+
+/// Whether the pass takes the prepared frame with this packet instead of its own.
+fn Rig.offers(r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, packet: [u8]) -> bool needs { bgpu.Gpu, std.Log } {
+    pass.upload(d, packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows()) is .Some
+}
+
+/// Records the prepared frame on the target of the capture.
+fn Rig.record(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture, mut e: bgpu.CommandEncoder) -> bool needs { bgpu.Gpu, std.Log } { r.record_on(mut pass, c.device, mut e, c.view()) }
+
+fn Rig.record_on(r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView) -> bool needs { bgpu.Gpu, std.Log } {
+    pass.encode(d, mut e, output, r.packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows())
+}
+
+/// Draws the prepared frame, waits, and gives the time.
+fn Rig.draw(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture) -> u64 needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let e = c.device.create_command_encoder()
+    let is_recorded = r.record(mut pass, c, mut e)
+    let done = finish_at(c, move e)?
+    expect(is_recorded, "the frame was refused")?
+    done
+}
+
+/// Draws the last frame again from the camera of the prepared one.
+fn Rig.redraw(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let e = c.device.create_command_encoder()
+    let is_recorded = pass.redraw(c.device, mut e, c.view(), gfx.row_bytes([r.view[0].camera]))
+    submit(c, move e)
+    expect(is_recorded, "the redraw was refused")?
+}

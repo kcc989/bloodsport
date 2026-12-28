@@ -1,17 +1,12 @@
 """End-to-end projects, replay and negative session/fuzz fixtures."""
-from contextlib import redirect_stdout
-import io
 import json
+import os
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
-
-import sys
-
-sys.dont_write_bytecode = True
-import sessions
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
 
@@ -59,6 +54,12 @@ class Sessions(unittest.TestCase):
         self.assertIn("verified 1 ticks", self.call("replay", "trace", "--project", "queue",
                                                    "--from-tick", "1"))
 
+    def test_no_commands(self):
+        ended = subprocess.run([CLI, "session", "--project", "queue", "--content", "queue/content.json"], input="",
+                               cwd=self.folder, text=True, capture_output=True, timeout=60)
+        self.assertEqual(ended.returncode, 1)
+        self.assertIn("expected one JSON command on each line", ended.stderr)
+
     def test_runtime_schema(self):
         args = [CLI, "session", "--project", "queue", "--content", "queue/content.json",
                 "--record", "trace"]
@@ -84,7 +85,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(json.loads(self.call(*args, "12"))["inputs_sha256"], digest)
         self.assertNotEqual(json.loads(self.call(*args, "13"))["inputs_sha256"], digest)
         self.call(*args, "-1", ok=False)
-        self.call(*args, "0", "--steps", "513", ok=False)
+        self.call("fuzz", "--project", "queue", "--steps", "513", "--seed", "0", ok=False)
         self.config["fuzz"]["corpus"] = [dict(advance=0, delays=[])]
         (self.folder / "queue/bloodsport.json").write_text(json.dumps(self.config))
         report = json.loads(self.call(*args, "12", "--on-failure", "failure", ok=False))
@@ -92,19 +93,35 @@ class Sessions(unittest.TestCase):
         self.assertEqual(json.loads((self.folder / "failure/report.json").read_text()), report)
         self.assertIn("verified 8 ticks", self.call("replay", "failure/trace.json", "--project", "queue"))
 
-    def test_abnormal_adapter(self):
-        app = self.folder / "fixture"
-        args = SimpleNamespace(seed=1, steps=8, cases=1, project=self.folder, timeout_ms=500,
-                               on_failure=None)
+    def test_abnormal_program(self):
+        # This compiler gives the fuzz command a program with a fault.
+        tools = self.folder / "tools"
+        tools.mkdir()
+        compiler = tools / "blood"
         for body, kind in [("kill -TERM $$", "crash"), ("exit 42", "exit"),
                            ("exec sleep 3", "timeout"), ("echo invalid", "protocol")]:
             with self.subTest(kind=kind):
-                app.write_text("#!/bin/sh\n" + body + "\n")
-                app.chmod(0o700)
-                out = io.StringIO()
-                with redirect_stdout(out), self.assertRaises(SystemExit):
-                    sessions.fuzz(args, self.config, app)
-                self.assertEqual(json.loads(out.getvalue())["failure"]["kind"], kind)
+                program = shlex.quote("#!/bin/sh\n" + body + "\n")
+                compiler.write_text(f'#!/bin/sh\nprintf %s {program} > "$4"\nchmod 700 "$4"\n')
+                compiler.chmod(0o700)
+                proc = subprocess.run([CLI, "fuzz", "--project", "queue", "--seed", "1", "--steps", "8",
+                                       "--cases", "1", "--timeout-ms", "500"], cwd=self.folder, text=True,
+                                      capture_output=True, env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"))
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout)["failure"]["kind"], kind)
+
+    def test_interrupt(self):
+        """A session that waits for a command ends with the signal and leaves no files."""
+        scratch = self.folder / "scratch"
+        scratch.mkdir()
+        with subprocess.Popen([CLI, "session", "--project", "queue", "--content", "queue/content.json"],
+                              cwd=self.folder, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=str(scratch))) as proc:
+            print('{"delays":[]}', file=proc.stdin, flush=True)
+            self.assertTrue(json.loads(proc.stdout.readline())["accepted"])
+            proc.send_signal(signal.SIGTERM)
+            self.assertEqual(proc.wait(timeout=10), -signal.SIGTERM)
+        self.assertEqual(list(scratch.glob(".bloodsport*")), [])
 
 
 if __name__ == "__main__":

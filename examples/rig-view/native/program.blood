@@ -1,0 +1,39 @@
+/// Draws the rig scenes offscreen from the files in `web`: `native [--MODE]`. The RIG_ variables select the asset.
+///
+/// Without a mode it writes images. `--stream` draws the frames that the standard input lists. The other modes compare paths of the renderer, and print timings.
+namespace rig_view
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        try {
+            run(std.sys.Env.arg(0) ?? "")?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+priv fn run(mode: str) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let rig = Rig.load()?
+    match mode {
+        "" => run_frames(mut rig, .Images)?
+        "--bench" => run_frames(mut rig, .Times)?
+        "--coverage" => run_frames(mut rig, .Coverage)?
+        "--stream" => run_stream(mut rig)?
+        "--stages" => run_stages(mut rig)?
+        "--timer" => run_timer(mut rig)?
+        "--reuse" => run_reuse(mut rig)?
+        "--spot" => run_spot(mut rig)?
+        "--many" => run_many(mut rig)?
+        "--full" => run_full(mut rig)?
+        "--compact" => run_compact(mut rig)?
+        "--dynamic" => run_dynamic(mut rig)?
+        "--dense" => run_dense(mut rig, .Camera)?
+        "--moving" => run_dense(mut rig, .Moving)?
+        "--pixels" => run_dense(mut rig, .Pixels)?
+        "--crowd" => run_dense(mut rig, .Crowd)?
+        _ => fail Failed { what: "unknown mode $mode" }
+    }
+}

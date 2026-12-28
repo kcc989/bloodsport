@@ -84,10 +84,10 @@ the browser alone. [Native](evidence/native-right.png) ·
 
 With the same `WGPU_HOME`, SDL2 development headers and an X11 or Wayland Vulkan
 driver, run `examples/rig-view/native.sh --window` after building. The window
-uses the [platform bridge](../../backends/platform-native/surface.h), configures
-a surface-compatible adapter and presents directly. Only the depth attachment
+program uses [gfx_window](../../backends/gfx-window/screen.blood), which opens
+an adapter for the window and presents directly. Only the depth attachment
 and surface configuration change on resize. There is no per-frame readback.
-A lost device or surface requires restarting this example.
+If the surface is lost, the program opens a new device and continues.
 
 Move horizontally to orbit. Left-click to pause, then move to scrub.
 Click again to play. Press 1, 2 or 3 for 1, 10 or 50 robots respectively,
@@ -113,44 +113,21 @@ events. It checks motion, pause, scrub, shadows, the crowd, culling, Home and
 clean exit. It skips resize and client titles in kiosk mode. The tested
 compositor was Weston 14.0.2 on llvmpipe. Physical displays remain unverified.
 
-## Apple Silicon build
+## macOS
 
-The Cocoa branch of the [bridge](../../backends/platform-native/surface.h)
-creates one SDL Metal view per window on demand. The wgpu surface borrows
-its CAMetalLayer. Release the surface before closing the window. Closing
-destroys the view first. Bloodshot’s `src/mac/metal_shared.m` owns its own
-device and queue and `src/mac/canvas_mac.m` targets offscreen rendering.
-This example keeps device selection in wgpu and uses the existing indexed
-passes and Bloodshot instance helper.
+On Apple Silicon, install LLVM 19, LLD and `sdl2` with Homebrew. Then the
+commands are the same as on Linux: `scripts/bgpu.sh`, `build.sh`, and
+`native.sh --window`. SDL makes one Metal view for each window, and the
+surface borrows its CAMetalLayer. Close the `Screen` before the window.
 
-For the **unverified on-device smoke test**, use macOS 15+ on arm64 with
-Blood 0.0.25, Python 3, Xcode command line tools and LLVM Clang 19 on PATH.
-Point SDL_FRAMEWORKS at the folder containing SDL2.framework from
-[SDL 2.32.4](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.4).
-`scripts/bgpu.sh` builds the native graphics library for WGPU_HOME.
+A Linux test uses doubles for the Metal functions of SDL. It checks a failed
+layer, a retry, reuse, two windows and the end of the view:
 
 ```sh
-scripts/bgpu.sh
-export SDL_FRAMEWORKS=/path/to/frameworks WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
-examples/rig-view/metal.sh
-```
-
-Expect the animated robot. Test pause, scrub, S, 3, resize, then Escape.
-Keep the library locations intact because the binary uses local rpaths.
-Cocoa input, Metal presentation and Retina scaling have not run on hardware.
-
-Linux cross-check with the same Mac dependencies, LLVM 19 including
-ld64.lld, and Zig 0.14.1 libc headers and libSystem stubs (no Apple SDK)
-produced an arm64 Mach-O executable and Blood dylib with resolved symbols.
-The second check below uses Linux SDL2 headers and doubles for Metal and
-wgpu to test layer failure, retry, reuse, two windows and teardown.
-
-```sh
-ZIG_LIBC=/path/to/zig/lib/libc examples/rig-view/metal.sh --build
 clang -std=c23 -Wall -Wextra -Werror -DSDL_VIDEO_DRIVER_COCOA=1 \
-  -Ibackends/platform-native -I"$WGPU_HOME/include" examples/rig-view/check_metal.c \
-  backends/platform-native/window.c -lSDL2 -o target/rig-view-metal/check-metal
-SDL_VIDEODRIVER=dummy target/rig-view-metal/check-metal
+  -Ibackends/platform-native examples/rig-view/check_metal.c \
+  backends/platform-native/window.c -lSDL2 -o target/rig-view/check-metal
+SDL_VIDEODRIVER=dummy target/rig-view/check-metal
 ```
 
 ## Skinning and scene selection
@@ -260,7 +237,7 @@ The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
   three 16-byte f32 rows per joint, including placement, and four receiver
   vertices. Use the compacted count to determine transfer lengths.
   Keep the 48-byte bind rows and u32 index stream resident on the device.
-  `lit_open` and `litTarget` accept explicit capacity and shadow dimensions.
+  `LitPass.open` and `litTarget` accept explicit capacity and shadow dimensions.
   The compute output buffer is shared across passes and owned by the target.
 * The compatible CPU export `rig_frame` takes the caller's tick, count, viewport and camera input.
   Output is a 112-byte LitView plus 16-byte LitVertex records. Position is
@@ -269,9 +246,9 @@ The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
   to the end of the first instance. Only the camera pass draws it.
 * The GPU passes have no dependency on the world, animation or asset loader.
   They borrow the device and copy uploads. The browser target submits directly.
-  Native `lit_encode` records into the caller's encoder. Submit before
-  overwriting the slot. Close each owning pass in place. Close is idempotent.
-  The native capture helper blocks for readback and exits on failure.
+  Native `LitPass.encode` records into the caller's encoder. Submit before
+  overwriting the slot. Close each owning pass once.
+  The native capture helper blocks for readback.
 
 ## Reproduce from an installed source kit
 
@@ -279,7 +256,7 @@ The default checkout build verifies the extraction against the original
 Bloodshot tree. A selective installation contains the extracted sources.
 Set `RIG_SDK` to the installed directory for both build and native runs.
 This selects the same sources for Blood, the browser shader and loader,
-native includes, embedded WGSL and notices. The build checks SHA256SUMS
+the native renderer and notices. The build checks SHA256SUMS
 with `shasum`. Use the archive audit below to verify the selected files
 against the source kit.
 
@@ -289,17 +266,17 @@ kit="$stage/bloodsport.tar.gz"
 export RIG_SDK="$stage/sdk"
 python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$RIG_SDK" \
-  --package animation --package assets --package gfx --gfx-adapter lit
+  --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
 python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" \
-  --package animation --package assets --package gfx --gfx-adapter lit
+  --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
 examples/rig-view/build.sh
 examples/rig-view/native.sh
 python3 examples/rig-view/check_web.py --compare
 ```
 
 Use the same WGPU_HOME and browser prerequisites as the checkout build.
-The robot requires the lit adapter, including its WGSL, native resource
-and capture helpers. It does not need the command gallery or its shader
+The robot requires the lit and native adapters: the WGSL shader and the
+Blood renderer. The window also uses the C headers of the lit adapter. It does not need the command gallery or its shader
 bundle. Add `--package platform_native` to installation and audit if using
 a native window. Unset `RIG_SDK` to return to the checkout build.
 
@@ -323,8 +300,8 @@ python3 examples/rig-view/report.py target/rig-view/timer.log
 ```
 
 On Apple Silicon use the macOS Blood toolchain and the
-`scripts/bgpu.sh` prefix with `WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/rig-view/metal.sh --benchmark`.
-The headless benchmark omits SDL. Check adapter name and type before
+`scripts/bgpu.sh` prefix with `WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/rig-view/native.sh --timer`.
+Run `build.sh` before it. The headless program omits SDL. Check adapter name and type before
 reporting results. The timer distinguishes queue completion from optional
 GPU ticks. Keep missing timestamps marked unavailable. Physical Linux
 and Apple GPU measurements remain pending.

@@ -43,7 +43,7 @@ PACKAGE_ADAPTERS = {
     "platform_native": ["backends/platform-native/" + name for name in
                         ("window.c", "window.h", "files.c", "files.h", "files_windows.h",
                          "windows_path.h", "project_read.h", "replace_posix.h",
-                         "adapter.h", "surface.h", "BLOODSHOT-LICENSE")],
+                         "BLOODSHOT-LICENSE")],
     "audio_sdl": ["backends/audio-sdl/queue.c", "backends/audio-sdl/reuse.json"],
     "platform_web": ["backends/platform-web/host.js"],
 }
@@ -76,14 +76,18 @@ COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 # A Blood package that needs bgpu's packages beside it. It is not a workspace member here,
 # and an install gets it only when it names the adapter.
 NATIVE = ["backends/gfx-native/" + name for name in (
-    "package.blood", "capture.blood", "commands.blood", "list.blood", "post.blood", "triangle.blood", "build.sh")]
-GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, SHADOW, BLOOM)
+    "package.blood", "capture.blood", "commands.blood", "list.blood", "lit.blood", "lit_packet.blood", "post.blood",
+    "triangle.blood", "build.sh")]
+# The same for programs with a window. It also needs the platform_native package.
+WINDOW = ["backends/gfx-window/package.blood", "backends/gfx-window/screen.blood"]
+GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, WINDOW, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
 CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
 GFX_ADAPTERS = {
     "triangle": TRIANGLE,
     "commands": [*COMMANDS, READBACK, *CAPTURE],
     "native": NATIVE,
+    "window": [*NATIVE, *WINDOW],
     "indexed": [*INDEXED, *CAPTURE],
     "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
     "mesh": MESH,
@@ -348,8 +352,8 @@ def install(archive, dest, names, gfx_adapters=None):
         check_graphics(files, paths)
         lock["hosts"]["gfx"] = {path: available[path] for path in sorted(paths)}
     elif "gfx" in lock.get("hosts", {}):
-        # Without bgpu's packages, this one would stop the caller's workspace from compiling.
-        lock["hosts"]["gfx"] = {path: digest for path, digest in lock["hosts"]["gfx"].items() if path not in NATIVE}
+        # Without bgpu's packages, these would stop the caller's workspace from compiling.
+        lock["hosts"]["gfx"] = {path: digest for path, digest in lock["hosts"]["gfx"].items() if path not in GFX_ADAPTERS["window"]}
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
         for paths in lock["hosts"].values():
@@ -424,7 +428,7 @@ def pack(output, with_hosts=False, with_extras=False):
     blood = dict(sources(files, members))
     # The extractor also needs unregistered, pinned Bloodshot input files.
     files = {name: data for name, data in files.items()
-             if not name.endswith(".blood") or name in EFFECT_INPUTS or name in NATIVE}
+             if not name.endswith(".blood") or name in EFFECT_INPUTS or name in GFX_ADAPTERS["window"]}
     files.update(blood)
     if with_hosts:
         if public_shaders(files) != shader_paths:

@@ -38,9 +38,9 @@ Neither transformed vertices nor CPU answers are embedded in the GLB.
 
 Install gfx with hosts. The installed shader is
 [backends/gfx-web/lit.wgsl](../../backends/gfx-web/lit.wgsl).
-[backends/gfx-wgpu/lit.h](../../backends/gfx-wgpu/lit.h) embeds this
-same source. Put the installed gfx-web directory on Clang's embed path.
-Select `LitAtlas.frames` in native code or `frames: true` with
+[backends/gfx-native/lit.blood](../../backends/gfx-native/lit.blood) takes
+the text of this file when it opens.
+Select `LitStyle.has_frames` in native code or `frames: true` with
 [litTarget](../../backends/gfx-web/lit.js) in the browser. Set LitView
 focus.w to 2 and send its 112 bytes. This variant excludes the Studio
 lighting and strip extension.
@@ -76,7 +76,7 @@ For N active vertices, the output buffer starts with N 16-byte LitVertex
 records. The **last** 32N bytes contain one normal XYZ plus zero padding
 and one tangent XYZW per vertex. The unused capacity and receiver vertices
 lie between the sections. Native callers can query this tail with
-`lit_frame_range` and copy it after dispatch. Browser
+`LitPass.frame_range` and copy it after dispatch. Browser
 `readVertices(limit,true)` snapshots both ranges into a single 48N-byte
 array, with all positions first. Pass the byte limit explicitly.
 

@@ -1,0 +1,86 @@
+/// Shows the rig scenes in a window from the files in `web`. The RIG_ variables select the asset.
+namespace rig_view
+
+bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null } {
+        try {
+            run()?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+@derive(Copy, Eq) enum Next { Quit, Rebuild }
+
+priv fn run() needs { Windowed } fails { Failed } {
+    let scene = Scene { rig: Rig.load()? }
+    let .Some(window) = platform_native.open(platform.Window { width: WIDTH.to_i32(), height: HEIGHT.to_i32() }) else { fail Failed { what: "no window" } }
+    let done = try { while scene.run_device(window)? == .Rebuild {} }
+    platform_native.close(move window)
+    done?
+}
+
+/// Draws on a new device until the window closes or the scene asks for another device.
+priv fn Scene.run_device(mut s: Scene, window: platform_native.Handle) -> Next needs { Windowed } fails { Failed } {
+    let screen = match move try { gfx_window.Screen.open(window)? } {
+        .Ok(x) => move x
+        .Err(e) => fail Failed { what: e.text() }
+    }
+    let next = try {
+        describe(screen.gpu.adapter)?
+        let pass = s.rig.open_pass(screen.gpu.device, WIDTH, HEIGHT, CROWD, screen.format())?
+        let next = try { s.show(window, mut screen, mut pass)? }
+        pass.close(screen.gpu.device)
+        next?
+    }
+    screen.close()
+    next?
+}
+
+priv fn Scene.show(mut s: Scene, window: platform_native.Handle, mut screen: gfx_window.Screen, mut pass: gfx_native.LitPass) -> Next needs { Windowed } fails { Failed } {
+    let next: Option<Next> = .None
+    let history = History {}
+    let is_dirty = true
+    let last = std.perf.now_ns()
+    while next is .None {
+        while platform_native.poll(window) is .Some(e) {
+            if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) { return .Quit }
+            if s.rig.is_paint && e.kind is .Down && e.a == input.KEY_R { return .Rebuild }
+            s.handle(e, window)
+            is_dirty = true
+        }
+        let now = std.perf.now_ns()
+        let size = gfx_window.visible_size(window)
+        if size is .Some && s.advance(now - last) { is_dirty = true }
+        last = now
+        let .Some(visible) = size else {
+            std.time.sleep(std.time.millis(10))
+            continue
+        }
+        let (width, height) = (visible.pixel_width.to_u32(), visible.pixel_height.to_u32())
+        if !is_dirty && screen.fits(width, height) {
+            std.time.sleep(std.time.millis(2))
+            continue
+        }
+        expect(pass.resize(screen.gpu.device, width, height), "the size was refused")?
+        match move try { screen.next(width, height)? } {
+            .Ok(frame) => {
+                let output = screen.gpu.device.create_view(frame.texture())
+                let is_drawn = s.draw(mut history, mut pass, screen.gpu.device, output, width, height)
+                screen.show(move frame)
+                expect(is_drawn, "the frame was refused")?
+                s.set_title(window, width, height)
+                is_dirty = false
+            }
+            .Err(.Timeout | .Occluded | .Outdated) => {}
+            .Err(.Lost) => next = .Some(.Rebuild)
+            .Err(.Validation) => fail Failed { what: "the window gave no frame" }
+        }
+    }
+    next ?? .Quit
+}

@@ -17,14 +17,23 @@ priv fn make_target(d: bgpu.Device, width: u32, height: u32) -> bgpu.TextureView
     d.create_view(texture)
 }
 
-/// Opens the default adapter. The device gets those of the `wanted` features that the adapter has.
+/// An instance for [[Capture.open_with]].
 ///
 /// `BS_ALLOW_NONCOMPLIANT=1` in the environment also allows adapters that do not pass Vulkan's conformance tests.
-pub fn Capture.open(width: u32, height: u32, wanted: bgpu_types.Features = bgpu_types.Features {}) -> Capture needs { bgpu.Gpu, std.Log, std.sys.Env } fails { bgpu.Error } {
+pub fn new_instance() -> bgpu.Instance needs { bgpu.Gpu, std.Log, std.sys.Env } {
     let desc = bgpu_types.InstanceDescriptor {}
     if (std.sys.Env.var("BS_ALLOW_NONCOMPLIANT") ?? "") is "1" | "true" | "True" | "TRUE" { desc.flags = desc.flags | bgpu_types.InstanceFlags.ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER }
-    let instance = bgpu.Instance.new(desc)
-    let adapter = match try { instance.request_adapter()? } {
+    bgpu.Instance.new(desc)
+}
+
+/// Opens the default adapter. The device gets those of the `wanted` features that the adapter has.
+pub fn Capture.open(width: u32, height: u32, wanted: bgpu_types.Features = bgpu_types.Features {}) -> Capture needs { bgpu.Gpu, std.Log, std.sys.Env } fails { bgpu.Error } {
+    Capture.open_with(new_instance(), bgpu.RequestAdapterOptions {}, width, height, wanted)?
+}
+
+/// The same with an adapter of your choice. It closes the instance if it fails.
+pub fn Capture.open_with(move instance: bgpu.Instance, options: bgpu.RequestAdapterOptions, width: u32, height: u32, wanted: bgpu_types.Features = bgpu_types.Features {}) -> Capture needs { bgpu.Gpu, std.Log } fails { bgpu.Error } {
+    let adapter = match try { instance.request_adapter(options)? } {
         .Ok(a) => move a
         .Err(e) => {
             instance.close()

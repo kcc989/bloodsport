@@ -74,6 +74,12 @@ def observe(window, low, high):
 
 
 def verify_pair():
+    # Without a window manager both windows open at the same place.
+    for name, column in (("Left", 50), ("Right", 540)):
+        window = wait_for(f"{name} | {'Paused' if name == 'Left' else 'Space to jump'} | 400x300")
+        x.XMoveWindow(d, window[0], column, 100)
+        x.XSync(d, 0)
+    time.sleep(.2)
     right = wait_for("Right | Space to jump | 400x300")
     left = wait_for("Left | Paused | 400x300")
     observe(right, .824, .84)
@@ -143,10 +149,10 @@ command = [Path(__file__).with_name("native.sh")]
 # Keep dependency compilation outside the window startup timeout.
 subprocess.run(command + ["--build"], check=True)
 native = Path(__file__).resolve().parents[2] / "target/interactive-platform/native"
-libs = f"{native}:{os.environ['WGPU_HOME']}/lib:" + os.getenv("LD_LIBRARY_PATH", "")
-proc = subprocess.Popen([native / "launch"] + (["--pair"] if pair else []),
+shader = Path(__file__).resolve().parents[2] / "vendor/bloodshot/src/linux/geometry.wgsl.inc"
+proc = subprocess.Popen([native / "launch", shader] + (["--pair"] if pair else []),
                         stdout=subprocess.PIPE, text=True,
-                        env={**os.environ, "SDL_VIDEODRIVER": "x11", "LD_LIBRARY_PATH": libs.rstrip(":")})
+                        env={**os.environ, "SDL_VIDEODRIVER": "x11"})
 try:
     if pair:
         verify_pair()

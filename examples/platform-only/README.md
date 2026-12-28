@@ -373,20 +373,21 @@ ResizeObserver disabled and verifies cleanup with a real mouse press.
 
 Windows runtime support is **unverified**. The optional Linux check produces
 three PE32+ console executables. It uses Blood 0.0.25, Clang 19, Zig 0.14.1,
-GNU objdump and file. Obtain the two release archives listed with SHA-256
-digests and licenses in [reuse.json](reuse.json). Extract them locally and
+GNU objdump and file. Obtain the SDL2 release archive listed with its SHA-256
+digest and license in [reuse.json](reuse.json). Extract it locally and
 point SDL_WIN to the x64 prefix containing include/SDL2 and lib/libSDL2.dll.a.
-WGPU_WIN contains include/webgpu and lib/libwgpu_native.dll.a. Use the GNU
-archive. Keep Linux WGPU_HOME separate.
+WGPU_HOME is the prefix from `scripts/bgpu.sh`. The program loads Direct3D or
+Vulkan when it starts.
 
 ```sh
 export ZIG=/path/to/zig/zig
 export SDL_WIN=/path/to/SDL2-2.32.4/x86_64-w64-mingw32
-export WGPU_WIN=/path/to/wgpu-windows-x86_64-gnu-release
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 examples/platform-only/check-windows.sh
 ```
 
-Blood emits x86_64-pc-windows-msvc LLVM IR for platform_only.main. The
+Blood emits x86_64-pc-windows-msvc LLVM IR for platform_only.main and for
+the [surface test](present/present.blood). The
 script explicitly retargets those modules to Windows x64 GNU for MinGW
 startup and stack probes. Zig supplies Windows headers, import definitions
 and the linker. This experiment checks the resulting binaries and required
@@ -394,11 +395,11 @@ imports. It does not validate a native Windows SDK build, ABI behavior,
 DLL loading or presentation on Windows. The package declares SDL2 for
 Windows consumers with SDL2 headers and matching import libraries. The
 Blood entry point calls the host, which uses SDL_SetMainReady instead of
-SDL2main. SDL supplies the borrowed HWND and HINSTANCE for the wgpu surface.
+SDL2main. SDL supplies the borrowed HWND and HINSTANCE for the surface.
 
 To smoke test the window and graphics paths on Windows 10 or 11 x64, put probe.exe and present.exe from
-`target/platform-win64` beside `SDL_WIN/bin/SDL2.dll` and
-`WGPU_WIN/lib/wgpu_native.dll` in one test directory. Run these in PowerShell.
+`target/platform-win64` beside `SDL_WIN/bin/SDL2.dll`
+in one test directory. Run these in PowerShell.
 
 ```powershell
 .\probe.exe
@@ -406,19 +407,16 @@ To smoke test the window and graphics paths on Windows 10 or 11 x64, put probe.e
 ```
 
 In the first window try Space, T, typing, Return, resize, focus switching
-and Escape. Check the printed dimensions. The second program is a C
-surface probe. Expect a blue window that brightens, closes and reports
-120 frames. It times out after 15 seconds. The same C code ran on Linux
+and Escape. Check the printed dimensions. The second program is the
+surface test. Expect a blue window that brightens, closes and reports
+120 frames. It times out after 15 seconds. The same Blood code ran on Linux
 with X11, Xvfb, SDL 2.32.4 and Mesa llvmpipe. Reproduce with the
 `scripts/bgpu.sh` prefix and SDL2 development headers.
 
 ```sh
-mkdir -p target
-clang -std=c23 -Wall -Werror -Ibackends/platform-native -Ibackends/gfx-wgpu \
-  -Ivendor/bloodshot/src/linux -I"$WGPU_HOME/include" examples/platform-only/tests/present.c \
-  backends/platform-native/window.c -lSDL2 -L"$WGPU_HOME/lib" -lwgpu_native -o target/present
-LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  SDL_VIDEODRIVER=x11 xvfb-run -a target/present
+backends/gfx-native/build.sh target/present present.main packages/{gfx,input,platform} \
+  backends/{platform-native,gfx-window} examples/platform-only/present
+SDL_VIDEODRIVER=x11 xvfb-run -a target/present
 ```
 
 ## Monitor queries, event buffers and delivery delay

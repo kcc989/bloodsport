@@ -113,7 +113,7 @@ priv fn timeline(trace: std.json.Value, first: u64, end: u64, view: View) -> Vec
             ("input_hash", member(sample, "input_hash")?.to_owned()), ("streams", array(kept)),
         ]
         if rule is .Some(wanted) {
-            if !holds(wanted, sample)? { continue }
+            if !holds(wanted, values_of(sample, text(wanted, "stream"))?)? { continue }
             let snapshot = member(sample, "snapshot")?
             check_snapshot(snapshot)?
             row.push(("snapshot", snapshot.to_owned()))
