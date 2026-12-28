@@ -8,22 +8,39 @@ SDK install. The script copies the runner model and SDK dependencies into
 a temporary Blood workspace, runs its tests and builds native and WASM
 libraries. The browser fixture serves only a local directory on loopback.
 
-[The Blood application](../model/local.blood) reserves Start for seat one
-and Back for seat two. Each seat has its own context, action state and
-logical BSIR source. Both map action 1, using A for one and B for two.
-Raw host IDs stay inside the session. Each checkpoint reruns the short
-raw log, records routed logical events, then independently seeks each
-player and checks presses, releases, held state and last change time.
-The 128-event example stops on overflow. A longer session can maintain
-slots and bindings incrementally and flush completed recording segments.
+## Caller policy
 
-SDL virtual gamepads on isolated X11 and synthetic standard Gamepad
-snapshots in Chromium must agree on all six checkpoints. One device
-attempts to join both seats. Both players press together, then player
-two tries to take the occupied first seat. Unplugging player one releases
-only that player. A replacement pressing A before joining is ignored,
-including on Chromium's reused index zero. A fresh claim and press then
-work. Moving focus away releases both seats. Clocks and physical IDs are
-host-local, so the cross-host comparison uses action counts and held flags.
-This exercises software routing and browser polling. Physical devices,
-driver behavior and input latency are unverified.
+[The Blood application](../model/local.blood) uses the existing BSIP
+profile codec, exclusive controller slots and alternate action bindings.
+Start and Back request seats one and two. Y relinquishes only the calling
+controller. A seat keeps its keyboard binding when a pad leaves. Blur or
+close clears every latch and claim. A replacement needs a fresh join.
+
+`bs_runner_seat` writes one 104-byte BSIP profile with a keyboard scancode
+and gamepad button (0–2) for the specified seat. Pass two independent
+profiles to `bs_runner_mixed` with the single-window BSIR recording
+(source 1), an exact event count and the conflict policy. Zero rejects
+overlapping keys. One delivers a matching key once to each bound player.
+The app keeps profiles fixed while replaying a session. Both bindings
+feed the same action in that player's context. Unplugging the controller
+while the key remains down keeps the action held. A repeated keydown
+counts as a delivery without adding a second press.
+
+## Checkpoints
+
+The app validates the complete recording before seeking, including when
+the prefix ends between events with identical timestamps. It reconstructs
+each player's logical stream from that prefix and compares delivery counts,
+edges, held state and last change time against per-player replay. The eight
+output words contain presses, releases and held for each seat followed by
+two keyboard delivery counts. This bounded example stops on overflow
+(128 events). For longer sessions, retain slots and bindings incrementally.
+
+SDL virtual gamepads and injected SDL key events on isolated X11 must
+agree with synthetic standard gamepads and DOM key events in Chromium.
+The same session runs with split A/B keys and explicitly shared A/A keys.
+The 26 snapshots cover duplicate claims, simultaneous holds, disconnect,
+index reuse, leave while held, reassignment, keyboard overlap, focus loss
+and a backward seek. Chromium also tests keyboard-only fallback when
+the Gamepad API is absent. Clocks and physical IDs stay host-local.
+Physical devices, driver behavior and input latency are unverified.

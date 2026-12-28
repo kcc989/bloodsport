@@ -7,19 +7,28 @@
 import {attach, Kind} from "./host.js";
 const {instance:{exports:api}} = await WebAssembly.instantiateStreaming(fetch("./runner.wasm"));
 const canvas = document.querySelector("canvas"), view = document.querySelector("output");
-const capacity = 4112, size = capacity + 24, raw = api.blood_alloc(size,16)>>>0;
+const capacity = 4112, size = capacity + 32 + 3*104, raw = api.blood_alloc(size,16)>>>0;
 if(!raw) throw Error("allocation failed");
+const out = raw+capacity, left = out+32, right = left+104, shared = right+104;
+if (!api.bs_runner_seat(left,104,1,4,0) || !api.bs_runner_seat(right,104,2,5,1) ||
+    !api.bs_runner_seat(shared,104,2,4,1)) throw Error("Invalid profile");
 let used = api.bs_runner_begin(raw,capacity);
 const host = attach(canvas, ({kind,a,b,device,t_ns}) => {
-  if (![Kind.Blur,Kind.Close,Kind.PadDown,Kind.PadUp,Kind.PadAdded,Kind.PadRemoved].includes(kind)) return;
+  if (![Kind.Down,Kind.Up,Kind.Blur,Kind.Close,Kind.PadDown,Kind.PadUp,Kind.PadAdded,Kind.PadRemoved].includes(kind)) return;
   if(used) used = api.bs_runner_event(raw,capacity,1,kind,a,b,BigInt(device),t_ns);
 });
 canvas.focus();
-window.sample = () => {
-  if (document.activeElement===canvas && !host.pollPads()) throw Error("Gamepad API unavailable");
-  if (!used || !api.bs_runner_local(raw,used,raw+capacity,6)) throw Error("Full or invalid session");
-  const state = [...new Uint32Array(api.memory.buffer,raw+capacity,6)];
-  view.value = state.join(" ");
+window.cursor = () => (used-16)/32;
+window.sample = (prefix) => {
+  if (prefix===undefined && document.activeElement===canvas) {
+    canvas.dataset.pads = host.pollPads() ? "available" : "keyboard-only";
+  }
+  const state = [0,1].map(share => {
+    if (!used || !api.bs_runner_mixed(raw,used,prefix ?? cursor(),left,104,
+        share ? shared : right,104,share,out,8)) throw Error("Full or invalid session");
+    return [...new Uint32Array(api.memory.buffer,out,8)];
+  });
+  view.value = state.flat().join(" ");
   return state;
 };
 window.finish = () => {host(); api.blood_free(raw,size)};

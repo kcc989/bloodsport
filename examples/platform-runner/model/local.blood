@@ -1,29 +1,60 @@
 namespace runner
 
-/// One window, two independent contexts. Start requests seat one, Back seat two.
-/// Rebuild the short session from raw input, then seek each seat independently.
-@export("bs_runner_local")
-pub fn local(raw:[u8],mut summary:[u32]) -> bool {
-    if summary.len()!=6 || raw.len()>4112 { return false }
+/// One fixed-size BSIP profile per player. The app reserves Y to leave
+/// and Start/Back to join. A, B and X are assignable action buttons.
+@export("bs_runner_seat")
+pub fn seat_profile(mut data:[u8],seat:u32,key:i32,button:i32) -> bool {
+    if data.len()!=104 || seat<1 || seat>2 || button<0 || button>2 { return false }
+    let rows = [
+        input.ControlRow {action:1,context:seat,first:.Pad {slot:seat,button}},
+        input.ControlRow {action:1,context:seat,first:.Key {code:key}}
+    ]
+    input.save_controls(rows,mut data)
+}
+
+priv fn profile_key(data:[u8],seat:u32,mut rows:[input.ControlRow]) -> Option<i32> {
+    if data.len()!=104 || !input.load_controls(data,mut rows) { return .None }
+    for i in 0..2 {
+        if rows[i].action!=1 || rows[i].context!=seat || rows[i].second is .Some(_) { return .None }
+    }
+    let .Pad {slot,button} = rows[0].first else { return .None }
+    let .Key {code} = rows[1].first else { return .None }
+    if slot!=seat || button<0 || button>2 { return .None }
+    .Some(code)
+}
+
+/// Explicit prefix length can split equal timestamps. Validate the whole
+/// recording before seeking. The two profiles stay fixed across the session.
+@export("bs_runner_mixed")
+pub fn mixed(raw:[u8],prefix:u32,left:[u8],right:[u8],share:u32,mut summary:[u32]) -> bool {
+    if summary.len()!=8 || raw.len()>4112 || share>1 { return false }
     let .Some(n) = input.recording_count(raw) else { return false }
+    if prefix>n { return false }
+    let rows = [input.ControlRow {action:0,first:.Key {code:1}};4]
+    let .Some(x) = profile_key(left,1,mut rows[0..2]) else { return false }
+    let .Some(y) = profile_key(right,2,mut rows[2..4]) else { return false }
+    if share==0 && x==y { return false }
+    let keys = [x,y]
+    let counts = [0u32;2]
+    let deliveries = [0u32;2]
     let .Some(one) = input.pad_slot(1) else { return false }
     let .Some(two) = input.pad_slot(2) else { return false }
     let slots = [one,two]
-    let rows = [
-        input.ControlRow {action:1,context:1,first:.Pad {slot:1,button:0}},
-        input.ControlRow {action:1,context:2,first:.Pad {slot:2,button:1}}
-    ]
     let .Some(a) = input.control_mapping(rows[0]) else { return false }
-    let .Some(b) = input.control_mapping(rows[1]) else { return false }
-    let mappings = [a,b]
+    let mappings = [a;4]
+    for i in 1..4 {
+        let .Some(next) = input.control_mapping(rows[i]) else { return false }
+        mappings[i] = next
+    }
     let actions = [input.Action {id:1};2]
-    // Each raw event can produce up to two releases.
+    // Each raw event can produce at most one delivery per player.
     let log = [0u8;8208]
     if !input.begin_recording(mut log) { return false }
     let used = 16u64
     let through = 0u64
-    for i in 0u32..n {
+    for i in 0u32..prefix {
         let .Some(item) = input.recorded(raw,i) else { return false }
+        if item.source!=1 { return false }
         let e = item.event
         through = e.t_ns
         if e.kind is .PadDown && (e.a==9 || e.a==8) {
@@ -33,20 +64,35 @@ pub fn local(raw:[u8],mut summary:[u32]) -> bool {
         }
         for j in 0..2 {
             let routed:Option<input.Event> = if e.kind is .Blur || e.kind is .Close {
+                let release = input.assign_pad(mut slots[j],.None,e.t_ns)
+                // Forward the actual lifecycle event so keyboard latches clear too.
+                .Some(e)
+            } else if e.kind is .Down || e.kind is .Up {
+                if e.a!=keys[j] { continue }
+                counts[j] += 1
+                .Some(e)
+            } else if e.kind is .PadDown && e.a==3 {
+                if input.route_pad(mut slots[j],e) is .None { continue }
                 .Some(input.assign_pad(mut slots[j],.None,e.t_ns))
             } else { input.route_pad(mut slots[j],e) }
             let .Some(event) = routed else { continue }
             let source = j.to_u32()+1
+            deliveries[j] += 1
             used = input.record(mut log,source,event)
-            if used==0 || !input.map_action(mut actions[j],mut mappings[j..j+1],source,event) { return false }
+            if used==0 || !input.map_action(mut actions[j],mut mappings[j*2..j*2+2],source,event) { return false }
         }
     }
     for j in 0..2 {
         let seat = j.to_u32()+1
-        let .Some(replay) = input.replay_action(log[0..used],seat,through,1,seat,mut mappings[j..j+1]) else { return false }
+        let .Some(replay) = input.replay_action(log[0..used],seat,through,1,seat,mut mappings[j*2..j*2+2]) else { return false }
+        if replay.events!=deliveries[j] { return false }
         let action = replay.action
         if action.held!=actions[j].held || action.presses!=actions[j].presses ||
             action.releases!=actions[j].releases || action.changed_ns!=actions[j].changed_ns { return false }
+    }
+    for j in 0..2 {
+        let action = actions[j]
+        summary[6+j] = counts[j]
         summary[j*3] = action.presses.to_u32()
         summary[j*3+1] = action.releases.to_u32()
         summary[j*3+2] = if action.held { 1u32 } else { 0u32 }
@@ -56,7 +102,10 @@ pub fn local(raw:[u8],mut summary:[u32]) -> bool {
 
 test "tied events, full session, close releases, no silent rollover" {
     let data = [0u8;4112]
-    let summary = [0u32;6]
+    let summary = [0u32;8]
+    let left = [0u8;104]
+    let right = [0u8;104]
+    assert seat_profile(mut left,1,4,0) && seat_profile(mut right,2,5,1)
     assert begin(mut data)
     for i in 0..64 {
         let e = input.Event {kind:.PadDown,a:9,device:0u64,t_ns:1u64}
@@ -66,7 +115,31 @@ test "tied events, full session, close releases, no silent rollover" {
         assert input.record(mut data,1,e)>0
     }
     assert input.record(mut data,1,input.Event {kind:.Blur,t_ns:2u64})==0
-    assert local(data,mut summary)
+    assert mixed(data,128,left,right,0,mut summary)
     assert summary[0]==1 && summary[1]==1 && summary[2]==0 && summary[3]==0
-    assert !local(data[0..4111],mut summary)
+    assert !mixed(data[0..4111],1,left,right,0,mut summary)
+}
+
+test "per-player profiles reject conflicting keys unless shared and split timestamp ties" {
+    let left = [0u8;104]
+    let right = [0u8;104]
+    let data = [0u8;112]
+    let summary = [9u32;8]
+    assert begin(mut data)
+    assert seat_profile(mut left,1,4,2) && seat_profile(mut right,2,4,0)
+    let e = input.Event {kind:.Down,a:4,t_ns:7u64}
+    assert input.record(mut data,1,e)==48
+    assert input.record(mut data,1,e)==80
+    e.kind = .Up
+    assert input.record(mut data,1,e)==112
+    assert !mixed(data,2,left,right,0,mut summary) && summary[0]==9
+    assert !mixed(data,2,right,left,1,mut summary)
+    assert !mixed(data,4,left,right,1,mut summary)
+    assert mixed(data,2,left,right,1,mut summary)
+    assert summary[0]==1 && summary[2]==1 && summary[5]==1 && summary[6]==2 && summary[7]==2
+    assert mixed(data,3,left,right,1,mut summary)
+    assert summary[1]==1 && summary[4]==1 && summary[6]==3 && summary[7]==3
+    assert seat_profile(mut right,2,5,1)
+    assert mixed(data,1,left,right,0,mut summary)
+    assert summary[2]==1 && summary[5]==0 && summary[6]==1 && summary[7]==0
 }
