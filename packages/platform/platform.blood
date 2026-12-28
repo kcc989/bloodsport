@@ -1,0 +1,55 @@
+namespace platform
+
+@derive(Copy)
+pub struct Capabilities {
+    window: bool = false
+    keyboard: bool = false
+    pointer: bool = false
+    capture: bool = false
+    fullscreen: bool = false
+    filesystem: bool = false
+}
+
+@derive(Copy)
+pub struct Window {
+    width: i32
+    height: i32
+    focused: bool = false
+    closed: bool = false
+}
+
+@derive(Copy)
+pub struct Clock {
+    now_ns: u64 = 0u64
+}
+
+pub fn advance(mut clock: Clock, now_ns: u64) -> bool {
+    if now_ns < clock.now_ns { return false }
+    clock.now_ns = now_ns
+    true
+}
+
+test "clock rejects a backward sample" {
+    let c = Clock {}
+    assert advance(mut c, 10u64)
+    assert !advance(mut c, 9u64)
+    assert c.now_ns == 10u64
+}
+
+@derive(Copy, Eq)
+pub enum Feature { Window, Keyboard, Pointer, Capture, Fullscreen, Filesystem }
+
+@derive(Copy, Eq)
+pub enum Support { Available, Unsupported }
+
+pub fn support(caps: Capabilities, feature: Feature) -> Support {
+    let available = match feature {
+        .Window => caps.window
+        .Keyboard => caps.keyboard
+        .Pointer => caps.pointer
+        .Capture => caps.capture
+        .Fullscreen => caps.fullscreen
+        .Filesystem => caps.filesystem
+    }
+    if available { .Available } else { .Unsupported }
+}

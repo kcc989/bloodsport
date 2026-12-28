@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodsport input probe</title>
+<style>
+  body { max-width: 42rem; margin: 8vh auto; padding: 1rem; background: #101725; color: #f5f7fb; font: 18px system-ui }
+  canvas { width: 100%; height: 12rem; border-radius: .5rem; outline-color: #97fdd4 }
+  output { display: block; margin-top: 1rem; font: 16px monospace }
+</style>
+<h1>Keyboard probe</h1>
+<p>Focus the canvas and hold Space. Escape stops the probe.</p>
+<canvas tabindex="0" aria-label="Space key state"></canvas>
+<output>Loading Blood WASM…</output>
+<script type="module">
+import { attach } from "./host.js";
+const canvas = document.querySelector("canvas");
+const context = canvas.getContext("2d");
+const output = document.querySelector("output");
+const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
+const queue = [];
+const detach = attach(canvas, event => queue.push(event));
+canvas.focus();
+let held = 0, presses = 0, releases = 0, running = true;
+function frame() {
+  for (const { kind, a, t_ns } of queue) {
+    if (kind === 1 && a === 41) { running = false; break; }
+    if (kind !== 1 && kind !== 2 && kind !== 4) continue;
+    const result = instance.exports.bs_web_button(44, held, kind, a, t_ns);
+    if (result < 0) throw new Error("Invalid event");
+    held = result & 1;
+    presses += (result >> 1) & 1;
+    releases += (result >> 2) & 1;
+  }
+  queue.length = 0;
+  context.fillStyle = held ? "#97fdd4" : "#26354c";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = held ? "#101725" : "#f5f7fb";
+  context.font = "bold 28px system-ui";
+  context.textAlign = "center";
+  context.fillText(held ? "Space down" : "Space up", canvas.width / 2, canvas.height / 2);
+  output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
+  if (running) requestAnimationFrame(frame);
+  else detach();
+}
+requestAnimationFrame(frame);
+</script>
+</html>

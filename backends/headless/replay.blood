@@ -1,0 +1,36 @@
+namespace headless
+
+pub fn capabilities() -> platform.Capabilities { platform.Capabilities {} }
+
+/// Events are borrowed. The caller chooses playback time and owns the cursor.
+pub fn poll(events: [input.Event], mut cursor: u64, clock: platform.Clock) -> Option<input.Event> {
+    if cursor >= events.len() || events[cursor].t_ns > clock.now_ns { return .None }
+    let event = events[cursor]
+    cursor += 1u64
+    .Some { value: event }
+}
+
+test "press, repeat, release and focus loss across playback boundaries" {
+    let press = input.Event { kind: .Down, a: 44, t_ns: 3u64 }
+    let events: [input.Event; 5] = [
+        press, press, input.Event { kind: .Up, a: 44, t_ns: 3u64 },
+        press, input.Event { kind: .Blur, t_ns: 5u64 }
+    ]
+    let clock = platform.Clock {}
+    let cursor = 0u64
+    let button = input.Button { code: 44 }
+    assert poll(events, mut cursor, clock) is .None
+    assert platform.advance(mut clock, 3u64)
+    while poll(events, mut cursor, clock) is .Some(event) {
+        input.sample(mut button, event)
+    }
+    assert cursor == 4u64
+    assert button.held && button.presses == 2u64 && button.releases == 1u64
+    input.reset_edges(mut button)
+    assert platform.advance(mut clock, 5u64)
+    while poll(events, mut cursor, clock) is .Some(event) {
+        input.sample(mut button, event)
+    }
+    assert !button.held && button.presses == 0u64 && button.releases == 1u64
+    assert cursor == 5u64
+}

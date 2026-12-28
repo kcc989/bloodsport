@@ -1,0 +1,11 @@
+Package {
+    name: "platform_only"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "platform" }
+        Dep { name: "input" }
+        Dep { name: "platform_native", allow_ffi: true }
+    ]
+    entry: "platform_only.main"
+    caps: [.Stdio, .Clock]
+}
