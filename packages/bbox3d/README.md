@@ -21,7 +21,8 @@ it in `std.hot`, as [Topple](../../examples/topple/lib.blood) does.
 Know these rules when you come from Rapier:
 
 - A force acts for one step only.
-- A ray does not hit a shape that it starts in, or the back of a mesh triangle.
+- `cast_ray_first` hits a shape that the ray starts in and the back of a triangle,
+  as Rapier does. `cast_ray_closest` hits neither.
 - A ray hits sensors.
 - Triangle meshes have no mass. Height fields and compounds are only for static bodies.
 - Contacts are soft, so a tall stack sinks a little. More substeps and a higher

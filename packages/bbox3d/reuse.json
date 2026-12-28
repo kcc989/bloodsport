@@ -9,6 +9,9 @@
     "rapidhash": "https://github.com/Nicoshev/rapidhash, MIT"
   },
   "integration": "source copied without its examples, benchmarks and documents",
-  "local_changes": [],
+  "local_changes": [
+    "A tree walk for rays that skips boxes behind the nearest hit",
+    "World.cast_ray_first, with hits from inside a shape and from behind a triangle"
+  ],
   "tests": "blood test packages/bbox3d"
 }

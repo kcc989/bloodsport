@@ -29,6 +29,13 @@ priv fn ray_hit(w: World, shape: i32, origin: Pos, out: CastOutput) -> RayHit {
 /// Tells `f` of each shape that a ray meets, in no order. `f` gives back how much of the way to go on looking on: 1 goes on to the
 /// end, the fraction of the hit finds only nearer ones, 0 stops, and -1 goes on as if this shape were not there.
 pub fn World.cast_ray(w: World, origin: Pos, translation: Vec3, filter: QueryFilter, f: |RayHit| -> f32) -> TreeStats fails { WorldError } {
+    w.cast_ray_at_sides(origin, translation, filter, false, { hit => f(hit) })?
+}
+
+@inline
+priv fn World.cast_ray_at_sides(
+    w: World, origin: Pos, translation: Vec3, filter: QueryFilter, both_sides: bool, f: |RayHit| -> f32,
+) -> TreeStats fails { WorldError } {
     if !origin.is_valid() || !translation.is_valid() { fail .InvalidInput }
     let input = RayCastInput { origin: origin.to_vec3(), translation: translation, max_fraction: 1.0 }
     let stats = TreeStats {}
@@ -40,7 +47,9 @@ pub fn World.cast_ray(w: World, origin: Pos, translation: Vec3, filter: QueryFil
             if !shape.filter.accepts(filter) { at.max_fraction } else {
                 // From the origin of the ray, which keeps precision far from that of the world.
                 let transform = w.sim_at(shape.body).transform.relative_to(origin)
-                let out = shape.geometry.ray_cast(w.solids, transform, RayCastInput { translation: at.translation, max_fraction: at.max_fraction })
+                let out = shape.geometry.ray_cast(w.solids, transform, RayCastInput {
+                    translation: at.translation, max_fraction: at.max_fraction, both_sides: both_sides,
+                })
                 if !out.hit { at.max_fraction } else {
                     let fraction = f(ray_hit(w, index, origin, out))
                     if 0.0 <= fraction && fraction <= 1.0 { least = fraction }
@@ -61,6 +70,27 @@ pub fn World.cast_ray_closest(w: World, origin: Pos, translation: Vec3, filter: 
     let best: Option<RayHit> = .None
     let _ = w.cast_ray(origin, translation, filter, { hit =>
         if hit.fraction == 0.0 { -1.0 } else {
+            best = Option.Some(hit)
+            hit.fraction
+        }
+    })?
+    best
+}
+
+/// What `World.cast_ray_first` meets.
+@derive(Copy, Eq)
+pub struct RayOptions {
+    /// A solid shape that the ray begins in is met at once, with a fraction of 0 and no normal.
+    pub inside: bool = true
+    /// The triangles of meshes and height fields are met from behind too.
+    pub both_sides: bool = true
+}
+
+/// The first thing that a ray meets. `World.cast_ray_closest` does the same with both options off.
+pub fn World.cast_ray_first(w: World, origin: Pos, translation: Vec3, filter: QueryFilter, options: RayOptions) -> Option<RayHit> fails { WorldError } {
+    let best: Option<RayHit> = .None
+    let _ = w.cast_ray_at_sides(origin, translation, filter, options.both_sides, { hit =>
+        if hit.fraction == 0.0 && !options.inside { -1.0 } else {
             best = Option.Some(hit)
             hit.fraction
         }
