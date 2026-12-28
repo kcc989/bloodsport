@@ -3,14 +3,14 @@
 /// Caller selects population and the mix between route and avoidance velocities.
 @export("lockgate_crowd")
 pub fn crowd(key:u32,count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    simulate_crowd(key,count,substeps,blend,0,0,0,mut stats)
+    simulate_crowd(key,count,substeps,blend,0,0,0,0,mut stats)
 }
 
 /// Interval between waves of four, in 40 ms simulation steps.
 @export("lockgate_bridge")
 pub fn bridge_run(key:u32,count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
     if interval<4 || interval>40 { return false }
-    simulate_crowd(key,count,substeps,blend,interval.to_u64(),0,0,mut stats)
+    simulate_crowd(key,count,substeps,blend,interval.to_u64(),0,0,0,mut stats)
 }
 
 /// Stop admissions at step 200. Drain all previously admitted crossings,
@@ -18,10 +18,17 @@ pub fn bridge_run(key:u32,count:u32,substeps:u32,blend:f32,interval:u32,mut stat
 @export("lockgate_recover")
 pub fn recover(key:u32,replacement:u32,count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
     if replacement==0 || replacement==key || bonus>100 || stats.len()!=33 { return false }
-    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),mut stats)
+    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),0,mut stats)
 }
 
-priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,replacement:u32,bonus:u64,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+/// Same scenario as recovery. Policy changes only after the mesh swap.
+@export("lockgate_dispatch")
+pub fn dispatch(key:u32,replacement:u32,count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    if replacement==0 || replacement==key || bonus>100 || mode>1 || stats.len()!=33 { return false }
+    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),mode,mut stats)
+}
+
+priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,replacement:u32,bonus:u64,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
     let recovering=replacement!=0
     let crossing=interval!=0
     if substeps<1 || substeps>32 || count<2 || count>200 || !(blend>=0.0 && blend<=1.0) || stats.len()!=(if recovering {33u64} else if crossing {20u64} else {12u64}) { return false }
@@ -93,6 +100,7 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,rep
     let overrides:u64=0
     let budget=if recovering {800+28*n} else if crossing {400+10*n} else {400u64}
     for tick in 0..budget {
+        let fast=tick>=340 && mode==1
         let shut=recovering && tick>=200 && tick<340
         if recovering && tick==200 {
             drain_count=entered-acked
@@ -130,7 +138,7 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,rep
         let closest=n
         let senior=n
         let oldest:u64=100000
-        let expired=recovering && ticket!=n && tick-granted>=18
+        let expired=recovering && ticket!=n && tick-granted>=(if fast {10u64} else {18u64})
         if expired {
             ticket=n
             expiries+=1
@@ -188,13 +196,13 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,rep
                         let score=joined[i]+(if i%5==0 {0u64} else {bonus})
                         if !shut {
                             if d<best { best=d; closest=i }
-                            if p.x>=12.02 && d<=0.95 {
+                            if (fast && p.x>=12.4 && d<=0.4) || (!fast && p.x>=12.02 && d<=0.95) {
                                 if score<rank { rank=score; next=i }
                                 if joined[i]<oldest { oldest=joined[i]; senior=i }
                             }
                         }
                     } else if d<best { best=d; next=i }
-                    target=at(if recovering {12.1} else {12.5},p.z)
+                    target=at(if recovering && !fast {12.1} else {12.5},p.z)
                 }
                 if crossing && phase[i]==0 && ticket==i && d<0.035 {
                     if recovering {
