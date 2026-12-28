@@ -847,6 +847,20 @@ export function adapterInfo(adapter) {
   });
 }
 
+// Both adapters require a live activation. Picker UI may itself blur the page,
+// so only clipboard results expire on blur. Freeze and pagehide revoke both.
+function gestureGate(signal,invalidate) {
+  let parked=false, frozen=false;
+  window.addEventListener("pagehide",()=>{ parked=true; invalidate(); },{signal});
+  window.addEventListener("pageshow",()=>{ parked=false; },{signal});
+  document.addEventListener("freeze",()=>{ frozen=true; invalidate(); },{signal});
+  document.addEventListener("resume",()=>{ frozen=false; },{signal});
+  return event=>!signal.aborted && !parked && !frozen && event instanceof Event &&
+    event.isTrusted && event.eventPhase!==0 &&
+    (event.type==="click" || (event.type==="keydown" && !event.repeat)) &&
+    navigator.userActivation?.isActive && !document.hidden && document.hasFocus();
+}
+
 // Explicit grant for a focused, secure document. Constructing the adapter
 // does not query permissions, read text or launch a permission prompt.
 export function attachClipboard() {
@@ -855,7 +869,7 @@ export function attachClipboard() {
   const invalidate = () => { generation++; };
   const options = {signal:lifetime.signal};
   window.addEventListener("blur", invalidate, options);
-  window.addEventListener("pagehide", invalidate, options);
+  const allowed=gestureGate(lifetime.signal,invalidate);
   document.addEventListener("visibilitychange", invalidate, options);
   function access() {
     const clipboard = !closed && window.isSecureContext && navigator.clipboard;
@@ -868,10 +882,7 @@ export function attachClipboard() {
     const epoch = generation;
     try {
       if (!access()[op]) return {status:-6};
-      if (!(event instanceof Event) || !event.isTrusted || !event.eventPhase ||
-          !(event.type === "click" || (event.type === "keydown" && !event.repeat)) ||
-          !navigator.userActivation?.isActive || document.hidden || !document.hasFocus())
-        return {status:-4};
+      if (!allowed(event)) return {status:-4};
       busy = true;
       const reading = op === "read";
       if (reading && (!Number.isSafeInteger(value) || value < 0 || value > 65536))
@@ -890,7 +901,8 @@ export function attachClipboard() {
       return {status:closed ? -5 : epoch !== generation ? -4 : bytes.length};
     } catch (error) {
       if (closed) return {status:-5};
-      return {status:["NotAllowedError","SecurityError"].includes(error.name) ? -4 : -1};
+      if (epoch!==generation) return {status:-4};
+      return {status:["NotAllowedError","SecurityError"].includes(error?.name) ? -4 : -1};
     } finally { busy = false; }
   }
   return {
@@ -908,7 +920,7 @@ export function attachExports() {
   const lifetime = new AbortController();
   let selected = null;
   const invalidate = () => { generation++; selected = null; };
-  window.addEventListener("pagehide", invalidate, {signal:lifetime.signal});
+  const allowed=gestureGate(lifetime.signal,invalidate);
   const urls = new Set();
   function release(url) {
     if (urls.delete(url)) URL.revokeObjectURL(url);
@@ -924,9 +936,7 @@ export function attachExports() {
   function validate(event,name,bytes) {
     if (closed) return -5;
     if (busy) return -7;
-    if (!(event instanceof Event) || !event.isTrusted || !event.eventPhase ||
-        !(event.type === "click" || (event.type === "keydown" && !event.repeat)) ||
-        !navigator.userActivation?.isActive || document.hidden || !document.hasFocus()) return -4;
+    if (!allowed(event)) return -4;
     if (!(bytes instanceof Uint8Array) || typeof name !== "string" || !name ||
         name.length > 255 || /[\\/:*?"<>|\x00-\x1f\uD800-\uDFFF]|[. ]$/u.test(name)) return -2;
     if (bytes.byteLength > 16777216) return -9;
@@ -1006,28 +1016,32 @@ export function attachExports() {
     busy = true;
     const ticket = generation;
     const stopped = () => closed ? -5 : ticket !== generation ? -8 : 0;
-    let writer;
+    let writer, committing=false;
     try {
       // Snapshot before any await, including possible WASM memory growth.
       const payload = new Blob([bytes],{type:"application/octet-stream"});
       const handle = selection?.handle ?? await window.showSaveFilePicker({suggestedName:name});
       if (selection) {
-        if (handle.requestPermission &&
-            await handle.requestPermission({mode:"readwrite"})!=="granted") return -4;
-        if (stopped()) return stopped();
-        if (!await unchanged(selection)) return -12;
+        if (handle.requestPermission) {
+          const permission=await handle.requestPermission({mode:"readwrite"});
+          if (stopped()) return stopped();
+          if (permission!=="granted") return -4;
+        }
+        if (!await unchanged(selection)) return stopped() || -12;
       }
       if (stopped()) return stopped();
       writer = await handle.createWritable({keepExistingData:false,mode:"exclusive"});
       if (stopped()) return stopped();
       await writer.write(payload);
       if (stopped()) return stopped();
-      if (selection && !await unchanged(selection)) return -12;
+      if (selection && !await unchanged(selection)) return stopped() || -12;
       if (stopped()) return stopped();
-      await writer.close(); // Commit has started. Report its outcome even on later teardown.
+      // Once submitted, report the actual close result even on later teardown.
+      committing=true;
+      await writer.close();
       writer = null;
       return payload.size;
-    } catch (error) { return stopped() || failure(error); }
+    } catch (error) { return (!committing && stopped()) || failure(error); }
     finally {
       if (writer) { try { await writer.abort(); } catch { /* already closed */ } }
       busy = false;
