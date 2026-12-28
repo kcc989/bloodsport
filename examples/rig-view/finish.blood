@@ -10,8 +10,15 @@ pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
     let cloth=gfx.SurfaceMaterial {tint:[0.5,0.8,1.0],roughness:0.84,normal_scale:scale,normal_repeat:18.0,bands:4}
     let leather=gfx.SurfaceMaterial {tint:[1.0,0.64,0.31],roughness:0.64,normal_scale:scale,normal_repeat:8.0}
     let head=if flags&2==2 { cloth } else { gfx.SurfaceMaterial {
-        tint:[1.0,0.91,0.66],metallic:0.3,roughness:0.36,normal_scale:scale,normal_repeat:6.0 } }
+        tint:[1.0,0.91,0.66],metallic:0.62,roughness:0.68,
+        metallic_roughness_map:flags&4==0,emissive_map:flags&8==0,base_map:flags&16==0,
+        emission:[0.24,0.09,0.025],normal_scale:scale,normal_repeat:6.0 } }
     let light=gfx.SunLight {irradiance:[4.5,4.18,3.8],ambient:[0.24,0.31,0.45],exposure:1.2}
+    // Isolate the sRGB emission transfer for a quantitative pixel check.
+    if flags&32!=0 {
+        light=gfx.SunLight {irradiance:[0.0;3],ambient:[0.0;3]}
+        head=gfx.SurfaceMaterial {emission:[1.0;3]}
+    }
     gfx.material_frame(mut out,view[0],light,12444,[
         gfx.MaterialRange {indices:1782,material:steel},gfx.MaterialRange {indices:1782,material:steel},
         gfx.MaterialRange {indices:3156,material:cloth},gfx.MaterialRange {indices:2868,material:head},

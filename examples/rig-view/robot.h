@@ -15,7 +15,7 @@ static bool linear=true;
 static bool morph, directions, paint;
 static gfx_MaterialFrame surface_packet;
 static uint32_t finish_flags;
-static unsigned char detail[64*64*4];
+static unsigned char detail[64*64*4], rough_map[256*256*4], emission_map[256*256*4];
 static float offsets[25*Rows], curves[240], weights[2*MaxInstances];
 static unsigned char bytes[1<<20];
 static size_t file_size;
@@ -75,7 +75,11 @@ static void load_rig(void) {
                            shell ? "web/shell.glb" : "web/robot.glb",bytes,sizeof bytes);
     if (knight) {
       CHECK(read_asset("web/knight.rgba",pixels,sizeof pixels)==sizeof pixels);
-      if (paint) CHECK(read_asset("web/detail.rgba",detail,sizeof detail)==sizeof detail);
+      if (paint) {
+        CHECK(read_asset("web/detail.rgba",detail,sizeof detail)==sizeof detail);
+        CHECK(read_asset("web/metal-rough.rgba",rough_map,sizeof rough_map)==sizeof rough_map);
+        CHECK(read_asset("web/emissive.rgba",emission_map,sizeof emission_map)==sizeof emission_map);
+      }
       file_size=size;
       if (morph) CHECK(rig_morph(bytes,size,50,bind_rows,Rows,poses,Samples,indices,MaxIndices,
                                  counts,3,offsets,directions ? 25*Rows : 6*Rows,curves,240));
@@ -104,6 +108,13 @@ static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32
   atlas.frames = directions;
   if (paint) {
     atlas.format=LitSRGB8;
+    WGPULimits caps=WGPU_LIMITS_INIT;
+    CHECK(wgpuDeviceGetLimits(c.device,&caps)==WGPUStatus_Success);
+    const char *missing=lit_surface_limits(&caps);
+    if (missing) fprintf(stderr,"lit paint unavailable: %s\n",missing);
+    CHECK(!missing);
+    atlas.metallic_roughness=(LitMap){rough_map,256,256,sizeof rough_map};
+    atlas.emissive=(LitMap){emission_map,256,256,sizeof emission_map};
     atlas.normal=detail;
     atlas.normal_width=atlas.normal_height=64;
     atlas.normal_bytes=sizeof detail;

@@ -34,8 +34,28 @@ export function litCache(device, capacity) {
   };
 }
 
+// Resolve the packaged shader beside this module even when imported from a
+// nested page. Callers can still pass their own WGSL string to litTarget.
+export async function litShader(url=new URL("./lit.wgsl",import.meta.url)) {
+  const response=await fetch(url);
+  if (!response.ok) throw Error("lit.wgsl HTTP "+response.status+" at "+response.url);
+  const code=await response.text();
+  if (!code.trim() || code.trimStart().startsWith("<")) throw Error("Expected WGSL at "+response.url);
+  return code;
+}
+
+// Required core limits for the paint pipeline, including its morph compute pass.
+export function checkSurfaceLimits(limits) {
+  for (const [name,need] of Object.entries({maxBindingsPerBindGroup:13,
+      maxSampledTexturesPerShaderStage:5, maxSamplersPerShaderStage:1,
+      maxUniformBufferBindingSize:3232, maxStorageBuffersPerShaderStage:5,
+      maxComputeInvocationsPerWorkgroup:64, maxComputeWorkgroupSizeX:64})) {
+    if (!(limits[name]>=need)) throw RangeError("lit paint requires "+name+" >= "+need+", got "+limits[name]);
+  }
+}
+
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
-    {bind = null, normal = null, joints = 0, morph = null, shadowSize = 1024, cache = null, revision = "default",
+    {bind = null, normal = null, metallicRoughness = null, emissive = null, joints = 0, morph = null, shadowSize = 1024, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
      frames = false, smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
      blend = "over", overlay = false,
@@ -90,12 +110,25 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     throw RangeError("Invalid morph storage");
   if (frames && morph) for (let i=6;i<7*stride;i+=7)
     if (Math.abs(morph[i])!==1) throw RangeError("Invalid tangent handedness");
-  if (normal!==null && (!frames || pixelFormat!=="rgba8unorm-srgb" || casterCount>16777216 ||
-      device.limits.maxBindingsPerBindGroup<11 || device.limits.maxSampledTexturesPerShaderStage<3 ||
-      ![normal.width,normal.height].every(x=>Number.isInteger(x) && x>0 && x<=device.limits.maxTextureDimension2D) ||
-      !(normal.rgba instanceof Uint8Array) || normal.rgba.length!==normal.width*normal.height*4 ||
-      (normal.format ?? "rgba8unorm")!=="rgba8unorm")) throw RangeError("Invalid linear normal map");
-  const cost = (normal?.rgba.length ?? 0) + (morph?.byteLength ?? 0) + indices.byteLength + (joints ? bind.length : 0) + rgba.length;
+  if (!normal && (metallicRoughness!==null || emissive!==null)) throw RangeError("Missing surface frame maps");
+  if (normal!==null) {
+    checkSurfaceLimits(device.limits);
+    if (!frames || pixelFormat!=="rgba8unorm-srgb" || casterCount>16777216)
+      throw RangeError("Surface maps require frames and an sRGB atlas");
+    const map=(input,name,format)=>{
+      const data=input ?? {width:1,height:1,rgba:new Uint8Array([255,255,255,255])};
+      if (![data.width,data.height].every(x=>Number.isInteger(x) && x>0 && x<=device.limits.maxTextureDimension2D) ||
+          !(data.rgba instanceof Uint8Array) || data.rgba.length!==data.width*data.height*4 ||
+          (data.format ?? format)!==format) throw RangeError("Invalid "+name+" map, expected "+format);
+      return data;
+    };
+    normal=map(normal,"normal","rgba8unorm");
+    metallicRoughness=map(metallicRoughness,"metallicRoughness","rgba8unorm");
+    emissive=map(emissive,"emissive","rgba8unorm-srgb");
+  }
+  const maps=[normal,metallicRoughness,emissive].filter(Boolean);
+  const cost = maps.reduce((sum,m)=>sum+m.rgba.length,0) + (morph?.byteLength ?? 0) +
+    indices.byteLength + (joints ? bind.length : 0) + rgba.length;
   const tail = indices.length - casterCount;
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext("webgpu");
@@ -131,22 +164,26 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const texture = (w, h, usage = 0) => device.createTexture({size: [w, h], format: "depth32float",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | usage});
   const pool = cache ?? litCache(device, 1);
-  const shape = [stride, joints, targets, indices.length, casterCount, receivers, width, height, pixelFormat, smooth, frames, normal?.width, normal?.height].join("/");
+  const shape = [stride, joints, targets, indices.length, casterCount, receivers, width, height, pixelFormat, smooth, frames, ...maps.flatMap(m=>[m.width,m.height])].join("/");
   const lease = pool.acquire(revision, shape, () => {
     if (cost > initialLimit) throw RangeError("Initial transfer budget exceeded");
     const index = buffer(indices.byteLength, GPUBufferUsage.INDEX);
     device.queue.writeBuffer(index, 0, indices);
     const rows = compute ? buffer(bind.length, GPUBufferUsage.STORAGE) : null;
     if (rows) device.queue.writeBuffer(rows, 0, bind);
-    const colorMap = device.createTexture({size: [width,height], format: pixelFormat,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
-    device.queue.writeTexture({texture: colorMap}, rgba, {bytesPerRow: width*4}, [width,height]);
+    function upload(map,format) {
+      if (!map) return null;
+      const {width,height,rgba}=map;
+      const texture=device.createTexture({size:[width,height],format,
+        usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
+      device.queue.writeTexture({texture},rgba,{bytesPerRow:width*4},[width,height]);
+      return texture;
+    }
+    const colorMap=upload(atlas,pixelFormat);
     const offsets = targets ? buffer(morph.byteLength,GPUBufferUsage.STORAGE) : null;
     if (offsets) device.queue.writeBuffer(offsets,0,morph);
-    const detail=normal ? device.createTexture({size:[normal.width,normal.height],format:"rgba8unorm",
-      usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST}) : null;
-    if (detail) device.queue.writeTexture({texture:detail},normal.rgba,{bytesPerRow:normal.width*4},[normal.width,normal.height]);
-    return {index, rows, colorMap, offsets, detail};
+    return {index, rows, colorMap, offsets, detail:upload(normal,"rgba8unorm"),
+      mr:upload(metallicRoughness,"rgba8unorm"), glow:upload(emissive,"rgba8unorm-srgb")};
   });
   const {index, rows, colorMap} = lease;
   const view = buffer(3232, GPUBufferUsage.UNIFORM);
@@ -172,7 +209,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const caster = device.createBindGroup({layout: sun.getBindGroupLayout(0), entries});
   const surface = device.createBindGroup({layout: color.getBindGroupLayout(0),
     entries: [...entries, {binding: 2, resource: lightView}, {binding: 6, resource: colorMap.createView()},
-      {binding:7, resource:sampler}, ...(normal ? [{binding:10,resource:lease.detail.createView()}] : [])]});
+      {binding:7, resource:sampler}, ...(normal ? [
+        {binding:10,resource:lease.detail.createView()}, {binding:11,resource:lease.mr.createView()},
+        {binding:12,resource:lease.glow.createView()}] : [])]});
   let depth, closed = false, reading = false, active = 0;
   return {
     initialBytes: lease.hit ? 0 : cost,
@@ -199,8 +238,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           const row=Array.from({length:12},(_,j)=>header.getFloat32(160+i*48+j*4,true));
           const end=row[11];
           if (!row.every((v,j)=>Number.isFinite(v) && v>=0 && (j===11 || v<=65504)) ||
-              row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>8 ||
-              row[7]===1 || !Number.isInteger(row[7]) || end<=(ends.at(-1)??0) || end>casterCount || end%3)
+              row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>=128 ||
+              (row[7]&15)>8 || (row[7]&15)===1 || !Number.isInteger(row[7]) || end<=(ends.at(-1)??0) || end>casterCount || end%3)
             throw RangeError("Invalid material row "+i);
           ends.push(end);
         }

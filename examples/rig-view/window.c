@@ -44,6 +44,10 @@ int main(void) {
         shadow_key = true;
       }
       if (paint && tag==1 && code==SDL_SCANCODE_M) finish_flags^=2;
+      if (paint && tag==1 && code==SDL_SCANCODE_G) finish_flags^=4;
+      if (paint && tag==1 && code==SDL_SCANCODE_E) finish_flags^=8;
+      if (paint && tag==1 && code==SDL_SCANCODE_B) finish_flags^=16;
+      if (paint && tag==1 && code==SDL_SCANCODE_Q) finish_flags^=32;
       if (paint && tag==1 && code==SDL_SCANCODE_N) finish_flags^=1;
       if (paint && tag==1 && code==SDL_SCANCODE_R) rebuild=true;
       if (studio && tag == 1 && code == SDL_SCANCODE_D) light_flags ^= 1;

@@ -103,6 +103,17 @@ idx = store(dict(componentType=5123, count=len(indices), type="SCALAR"),
 paint = "--paint" in sys.argv
 frames = paint or "--frames" in sys.argv
 if paint:
+    # Original companion maps keyed to the licensed atlas. glTF uses G/B for
+    # roughness/metallic. Vary both independently with the underlying pigment.
+    rgb = np.asarray(image.resize((256,256)))[:,:,:3].astype(np.int32)
+    mr = np.full((256,256,4),255,dtype="u1")
+    mr[:,:,0] = 0
+    mr[:,:,1] = 224 - rgb[:,:,0]//2
+    mr[:,:,2] = 60 + rgb[:,:,1]*3//4
+    (out / "metal-rough.rgba").write_bytes(mr.tobytes())
+    emit = np.full_like(mr,255)
+    emit[:,:,:3] = np.where(rgb[:,:,:1]>=120,[128,64,32],[24,12,6])
+    (out / "emissive.rgba").write_bytes(emit.tobytes())
     # A small periodic dimple texture in the authored brush frame.
     y,x = np.mgrid[0:64,0:64]*np.pi/8
     normal_map = np.stack([.43*np.sin(x)*np.cos(y),.43*np.cos(x)*np.sin(y),

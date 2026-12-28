@@ -13,6 +13,24 @@ typedef struct {
   const void *rgba;
   uint32_t width, height;
   size_t bytes;
+} LitMap;
+
+static inline const char *lit_surface_limits(const WGPULimits *l) {
+  if (!l) return "missing device limits";
+  if (l->maxBindingsPerBindGroup<13) return "maxBindingsPerBindGroup < 13";
+  if (l->maxSampledTexturesPerShaderStage<5) return "maxSampledTexturesPerShaderStage < 5";
+  if (l->maxSamplersPerShaderStage<1) return "maxSamplersPerShaderStage < 1";
+  if (l->maxUniformBufferBindingSize<3232) return "maxUniformBufferBindingSize < 3232";
+  if (l->maxStorageBuffersPerShaderStage<5) return "maxStorageBuffersPerShaderStage < 5";
+  if (l->maxComputeInvocationsPerWorkgroup<64) return "maxComputeInvocationsPerWorkgroup < 64";
+  if (l->maxComputeWorkgroupSizeX<64) return "maxComputeWorkgroupSizeX < 64";
+  return NULL;
+}
+
+typedef struct {
+  const void *rgba;
+  uint32_t width, height;
+  size_t bytes;
   LitFormat format;
   LitFilter filter;
   LitAddress address;
@@ -22,6 +40,8 @@ typedef struct {
   const void *normal;
   uint32_t normal_width, normal_height;
   size_t normal_bytes;
+  // Optional linear G roughness / B metallic and sRGB emission. Zero means white.
+  LitMap metallic_roughness, emissive;
 } LitAtlas;
 
 typedef struct {
@@ -45,7 +65,7 @@ typedef struct {
   WGPUBuffer rows, palette, offsets, coefficients;
   uint32_t targets;
   uint32_t joints;
-  WGPUTextureView shadow, depth, atlas, normal;
+  WGPUTextureView shadow, depth, atlas, normal, metallic_roughness, emissive;
   WGPUDevice owner; // borrowed for the lifetime of the pass
   size_t initial_bytes, frame_bytes, frame_limit;
   WGPUBuffer constants, vertices, indices;
@@ -66,6 +86,8 @@ static void lit_close(LitPass *p) {
   if (p->caster) wgpuBindGroupRelease(p->caster);
   if (p->sun) wgpuRenderPipelineRelease(p->sun);
   if (p->color) wgpuRenderPipelineRelease(p->color);
+  if (p->metallic_roughness) wgpuTextureViewRelease(p->metallic_roughness);
+  if (p->emissive) wgpuTextureViewRelease(p->emissive);
   if (p->normal) wgpuTextureViewRelease(p->normal);
   if (p->atlas) wgpuTextureViewRelease(p->atlas);
   if (p->depth) wgpuTextureViewRelease(p->depth);
@@ -93,7 +115,7 @@ static inline bool lit_resize(LitPass *p,WGPUDevice device,uint32_t width,uint32
 static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   WGPUBindGroupEntry entries[] = {
     WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-    WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT
+    WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT
   };
   entries[0].binding = 0;
   entries[0].buffer = p->constants;
@@ -107,10 +129,14 @@ static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   entries[4].sampler = p->sampler;
   entries[5].binding = 10;
   entries[5].textureView = p->normal;
+  entries[6].binding = 11;
+  entries[6].textureView = p->metallic_roughness;
+  entries[7].binding = 12;
+  entries[7].textureView = p->emissive;
   WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   bg.layout = wgpuRenderPipelineGetBindGroupLayout(shadow ? p->sun : p->color, 0);
   if (!bg.layout) return NULL;
-  bg.entryCount = shadow ? 2 : p->normal ? 6 : 5;
+  bg.entryCount = shadow ? 2 : p->normal ? 8 : 5;
   bg.entries = entries;
   WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bg);
   wgpuBindGroupLayoutRelease(bg.layout);
@@ -154,6 +180,23 @@ static bool lit_compute(WGPUDevice device, WGPUQueue queue, LitPass *p,
   return p->deform != NULL;
 }
 
+static WGPUTextureView lit_map_upload(WGPUDevice device,WGPUQueue queue,LitMap map,WGPUTextureFormat format) {
+  WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+  td.size=(WGPUExtent3D){map.width,map.height,1};
+  td.format=format;
+  td.usage=WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+  WGPUTexture tex=wgpuDeviceCreateTexture(device,&td);
+  if (!tex) return NULL;
+  WGPUTexelCopyTextureInfo dest=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  dest.texture=tex;
+  WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+  layout.bytesPerRow=map.width*4;
+  wgpuQueueWriteTexture(queue,&dest,map.rgba,map.bytes,&layout,&td.size);
+  WGPUTextureView view=wgpuTextureCreateView(tex,NULL);
+  wgpuTextureRelease(tex);
+  return view;
+}
+
 // indices contains count shared caster indices followed by tail receiver indices.
 // Each receiver index is relative to the end of a single instance.
 static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
@@ -193,8 +236,8 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     if (indices[i] < stride || indices[i] >= stride+receivers) return p;
   if (!atlas.rgba || !atlas.width || !atlas.height || atlas.width > 8192 || atlas.height > 8192 ||
       atlas.bytes != 4ull*atlas.width*atlas.height) return p;
+  WGPULimits l = WGPU_LIMITS_INIT;
   if (floats) {
-    WGPULimits l = WGPU_LIMITS_INIT;
     uint64_t prefix = atlas.frames ? 7ull*stride : 0;
     uint64_t step = (atlas.frames ? 9ull : 3ull)*stride;
     if (!offsets || !joints || atlas.smooth || floats <= prefix || floats > (128ull<<20)/4 ||
@@ -208,16 +251,26 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
-  if (atlas.normal) {
-    WGPULimits l=WGPU_LIMITS_INIT;
-    if (!atlas.frames || atlas.coverage || atlas.format!=LitSRGB8 || count>16777216 ||
-        (format!=WGPUTextureFormat_RGBA8Unorm && format!=WGPUTextureFormat_BGRA8Unorm) ||
-        wgpuDeviceGetLimits(device,&l)!=WGPUStatus_Success || l.maxBindingsPerBindGroup<11 ||
-        l.maxSampledTexturesPerShaderStage<3 || !atlas.normal_width || !atlas.normal_height ||
-        atlas.normal_width>l.maxTextureDimension2D || atlas.normal_height>l.maxTextureDimension2D ||
-        atlas.normal_bytes!=4ull*atlas.normal_width*atlas.normal_height) return p;
-  } else if (atlas.normal_bytes || atlas.normal_width || atlas.normal_height) return p;
-  size_t initial = atlas.normal_bytes + 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
+  uint32_t white=UINT32_MAX;
+  LitMap maps[]={{atlas.normal,atlas.normal_width,atlas.normal_height,atlas.normal_bytes},
+                 atlas.metallic_roughness,atlas.emissive};
+  size_t initial = 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
+  if (atlas.normal && (!atlas.frames || atlas.coverage || atlas.format!=LitSRGB8 || count>16777216 ||
+      (format!=WGPUTextureFormat_RGBA8Unorm && format!=WGPUTextureFormat_BGRA8Unorm) ||
+      lit_surface_limits(&l) ||
+      atlas.width>l.maxTextureDimension2D || atlas.height>l.maxTextureDimension2D)) return p;
+  for (unsigned i=0;i<3;i++) {
+    LitMap m=maps[i];
+    if (!m.rgba) {
+      if (m.width || m.height || m.bytes) return p;
+      if (!atlas.normal) continue;
+      m=maps[i]=(LitMap){&white,1,1,4};
+    }
+    if (!atlas.normal || !m.width || !m.height || m.width>l.maxTextureDimension2D ||
+        m.height>l.maxTextureDimension2D || m.bytes!=4ull*m.width*m.height ||
+        m.bytes>SIZE_MAX-initial) return p;
+    initial+=m.bytes;
+  }
   if (initial > limits.initial) return p;
   static const char code[] = {
 #embed "lit.wgsl"
@@ -298,9 +351,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.frames ? 3 : p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
   p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
   p.indices = lit_buffer(device, 4ull*(count+tail), WGPUBufferUsage_Index);
-  WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-  td.size = (WGPUExtent3D){atlas.width, atlas.height, 1};
-  td.format = atlas.format == LitSRGB8 ? WGPUTextureFormat_RGBA8UnormSrgb :
+  WGPUTextureFormat base_format = atlas.format == LitSRGB8 ? WGPUTextureFormat_RGBA8UnormSrgb :
               atlas.format == LitBGRA8 ? WGPUTextureFormat_BGRA8Unorm : WGPUTextureFormat_RGBA8Unorm;
   WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
   sd.minFilter = sd.magFilter = atlas.filter == LitLinear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
@@ -319,35 +370,16 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
       wgpuBindGroupLayoutRelease(bg.layout);
     }
   }
-  td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-  WGPUTexture tex = wgpuDeviceCreateTexture(device, &td);
-  if (tex) {
-    WGPUTexelCopyTextureInfo dest = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-    dest.texture = tex;
-    WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-    layout.bytesPerRow = atlas.width*4;
-    wgpuQueueWriteTexture(queue, &dest, atlas.rgba, atlas.bytes, &layout, &td.size);
-    p.atlas = wgpuTextureCreateView(tex, NULL);
-    wgpuTextureRelease(tex);
-  }
+  p.atlas=lit_map_upload(device,queue,(LitMap){atlas.rgba,atlas.width,atlas.height,atlas.bytes},base_format);
   if (atlas.normal) {
-    td.size=(WGPUExtent3D){atlas.normal_width,atlas.normal_height,1};
-    td.format=WGPUTextureFormat_RGBA8Unorm;
-    WGPUTexture normal=wgpuDeviceCreateTexture(device,&td);
-    if (normal) {
-      WGPUTexelCopyTextureInfo dest=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-      dest.texture=normal;
-      WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-      layout.bytesPerRow=atlas.normal_width*4;
-      wgpuQueueWriteTexture(queue,&dest,atlas.normal,atlas.normal_bytes,&layout,&td.size);
-      p.normal=wgpuTextureCreateView(normal,NULL);
-      wgpuTextureRelease(normal);
-    }
+    p.normal=lit_map_upload(device,queue,maps[0],WGPUTextureFormat_RGBA8Unorm);
+    p.metallic_roughness=lit_map_upload(device,queue,maps[1],WGPUTextureFormat_RGBA8Unorm);
+    p.emissive=lit_map_upload(device,queue,maps[2],WGPUTextureFormat_RGBA8UnormSrgb);
   }
   p.owner=device;
   p.initial_bytes = initial;
   p.frame_limit = limits.frame;
-  if ((!atlas.normal || p.normal) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
+  if ((!atlas.normal || (p.normal && p.metallic_roughness && p.emissive)) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
     p.caster = lit_bind(device, &p, true);
     p.surface = lit_bind(device, &p, false);
   }
@@ -414,8 +446,8 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
       memcpy(row,src+160+48*i,sizeof row);
       for (unsigned j=0;j<12;j++) if (!isfinite(row[j]) || row[j]<0 ||
           (j!=11 && row[j]>65504)) return false;
-      if (row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>8 ||
-          row[7]==1 || row[7]!=(uint32_t)row[7] || row[11]<=start || row[11]>p->count ||
+      if (row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>=128 ||
+          ((uint32_t)row[7]&15)>8 || ((uint32_t)row[7]&15)==1 || row[7]!=(uint32_t)row[7] || row[11]<=start || row[11]>p->count ||
           row[11]!=(uint32_t)row[11] || (uint32_t)row[11]%3) return false;
       pending.ends[i]=start=(uint32_t)row[11];
     }
