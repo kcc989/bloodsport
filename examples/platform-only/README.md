@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [caller-polled tuning reload](transfer/) for native and browser file changes.
+
 See [desktop smoke checks](DESKTOP.md) for Windows x64, macOS arm64 and Linux.
 
 See [viewport mapping](viewport/) for aspect fitting, display scaling and pointer hit tests.

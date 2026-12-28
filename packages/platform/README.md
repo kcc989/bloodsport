@@ -216,3 +216,51 @@ offering later events. BSIR v1 and `input.Event` are unchanged and do not
 store this additional data. For replay keep a parallel bounded stream keyed
 by source and FIFO ordinal, including empty entries, or record the resolved
 app action. Timestamps alone cannot identify simultaneous samples.
+
+## Poll for validated local changes
+
+Use [reload.blood](reload.blood) for bounded tuning files. Keep one
+`reload_state()`, one fixed live buffer and a stable validation function
+per source. Each poll needs separate scratch space. All state changes run
+serially on the application thread. No timer, directory scan or event
+subscription is installed.
+
+```blood
+let .Some(ticket) = platform.begin_reload(mut state) else { return }
+let result = platform_native.read_asset(root,b"tuning.txt",mut scratch)
+let update = platform.finish_reload(mut state,ticket,result,scratch,mut live,valid)
+if update is .Applied(generation) {
+    apply_settings(generation,live[0..platform.reload_size(state)])
+}
+```
+
+The application supplies `valid([u8]) -> bool` and decides when to apply
+the result. Call from a safe point. The native example synchronously
+opens the rooted key on each poll. Use separate staging and asynchronous
+reads outside the frame loop for larger files. Pass Ready only after EOF.
+For cooked assets retain the catalog's digest checks.
+
+* Generation zero has no accepted bytes. The first valid file (even empty)
+  publishes generation one. Identical bytes skip validation and callbacks.
+  Only the used prefix is live. Ignore any old tail after a shorter update.
+* Each new ticket supersedes outstanding ones even if the new read later
+  fails. Consume each ticket once. `cancel_reload` invalidates a ticket.
+  Stop and release the underlying request separately. Never reset state
+  while old completions can still reach it or mix tickets across sources.
+  Exhaustion returns None instead of recycling tickets.
+* Missing, denied, unsupported, invalid, stale and oversized results retain
+  the last accepted revision. Deletion does not unload anything automatically.
+  Reappearing identical bytes are unchanged. Changes between polls can be
+  missed. Exact comparison costs a full bounded read and detects equal-size
+  edits even if the timestamp is unchanged. It cannot guarantee a coherent
+  snapshot against a concurrent in-place writer.
+
+In the browser call `readCurrent(handle, capacity, signal)` from
+`platform-web/host.js` with an already authorized FileSystemFileHandle.
+Pass the returned status through `read_result` and handle abort (−8)
+with `cancel_reload`. An ordinary File is a snapshot and gives Unsupported
+(−6) for refresh. Use explicit re-selection and `readSelected` instead.
+The adapter never requests permission or opens a picker.
+
+See the [independent tuning example](../../examples/platform-only/transfer/)
+for working native and WASM calls.
