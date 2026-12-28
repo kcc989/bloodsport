@@ -84,9 +84,49 @@ def commands():
             print("Enter five numbers or quit")
 
 
+lib.drive_trace.argtypes = [c.c_uint32]+[c.c_float]*4+buffer
+
+
+def drive(slope, accel, friction, drag, degrees):
+    data = (c.c_float*1260)()
+    assert lib.drive_trace(slope,accel,friction,drag,math.radians(degrees),data,1260)==180
+    assert all(map(math.isfinite,data))
+    rows = [list(data[i:i+7]) for i in range(0,len(data),7)]
+    stop = next(i for i in range(60,180) if abs(rows[i][2])<1e-5)
+    turn = next(i for i in range(60,180) if abs(rows[i][3])<1e-5)
+    for i,(_,_,speed,x,z,_,incline) in enumerate(rows):
+        angle = min(math.pi/2,math.radians(degrees)*max(0,i-59)/60)
+        assert abs(x-math.cos(angle))<1e-5 and abs(z+math.sin(angle))<1e-5
+        assert abs(incline-math.cos(math.radians(slope*20)))<.002
+        assert -1e-5<=speed<=2.00001
+    distance = rows[stop][5]
+    drift = rows[-1][5]-distance
+    assert 0<=drift<.006
+    print(f"Drive on {20*slope} deg, brake from {rows[59][2]:.3f} m/s in {(stop-59)/60:.3f} s over {distance:.5f} m, "
+          f"90 deg turn {(turn-59)/60:.3f} s, post-stop travel {drift*1000:.2f} mm")
+    return dict(args=[slope,accel,friction,drag,degrees],data=list(data),distance=distance)
+
+
+if sys.argv[1:2]==["--drive"]:
+    if len(sys.argv)!=7:
+        sys.exit("lab.py --drive slope(0/1) acceleration(1–10) friction(2–10) drag(0–3) turn-deg/s(50–360)")
+    try:
+        slope = int(sys.argv[2])
+        accel,friction,drag,turn = map(float,sys.argv[3:])
+        if slope not in (0,1) or not (1<=accel<=10 and 2<=friction<=10 and 0<=drag<=3 and 50<=turn<=360):
+            raise ValueError
+    except ValueError:
+        sys.exit("Use grade 0/1, acceleration 1–10, friction 2–10, drag 0–3 and turn rate 50–360")
+    drive(slope,accel,friction,drag,turn)
+    sys.exit(0)
+
 if len(sys.argv)==1:
     run(int(input("0 wall / 1 turntable / 2 gentle / 3 steep / 4 ledge / 5 steps / 6 moving wall / 7 deck drop: ")),commands(),True)
 else:
+    drives = [drive(*args) for args in [(0,4,4,0,90),(1,4,4,0,90),(0,6,2,1,180),(0,4,4,2,135)]]
+    assert abs(drives[0]["distance"]-29/60)<1e-5
+    assert .51<drives[1]["distance"]<.53 and drives[3]["distance"]<drives[0]["distance"]
+    assert lib.drive_trace(0,4,4,0,1,(c.c_float*1259)(),1259)==0
     cases = []
     for mode,inputs in [
         (0,[[120,0,0,5,1],[52,0,2,8,1],[25,0,0,8,1]]),
@@ -168,4 +208,4 @@ else:
     times.sort()
     print(f"128 motion controllers native p50 {times[29]:.3f} ms p95 {times[56]:.3f} ms")
     assert all(abs(v)<1e-5 for v in batch[3::4])
-    Path(sys.argv[1]).write_text(json.dumps(dict(samples=list(samples),cases=cases,batch=list(batch)),allow_nan=False))
+    Path(sys.argv[1]).write_text(json.dumps(dict(drives=drives,samples=list(samples),cases=cases,batch=list(batch)),allow_nan=False))

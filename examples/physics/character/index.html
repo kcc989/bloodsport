@@ -34,6 +34,21 @@ output{color:#8ce7d1;font:16px monospace}strong{color:#ffbd79}#feedback{font:16p
 <nav><button id="play">Run</button><button id="one">Step</button><button id="cycle">+1 cycle</button><button id="stop">Brake</button><button id="reset">Reset</button></nav>
 <p id="help"></p>
 <small>Dots mark measured surfaces. Amber marks a blocked, steep or out-of-range target. The wall approach uses knee sweeps. Foot cues mark authored touchdown times. Capsule support and wall contact are measured separately.</small>
+<h2>Braking and facing</h2>
+<p>After one second at a target of 2 m/s, the capsule brakes and turns 90° independently. The plot spans three seconds. The dashed line marks the start of braking.</p>
+<section>
+<label>Track<select id="grade"><option value="0">Level</option><option value="1">20° descent</option></select></label>
+<label>Acceleration <output id="accelVal"></output><input id="accel" type="range" min="1" max="10" step=".5" value="4"></label>
+<label>Friction <output id="frictionVal"></output><input id="friction" type="range" min="2" max="10" step=".5" value="4"></label>
+<label>Drag <output id="dragVal"></output><input id="drag" type="range" min="0" max="3" step=".25" value="0"></label>
+<label>Turn rate <output id="rateVal"></output><input id="rate" type="range" min="50" max="360" step="5" value="90"></label>
+</section>
+<footer><output>Drive speed · 0–2 m/s</output><strong>Facing · 0–90°</strong></footer>
+<svg viewBox="0 0 900 145" role="img" aria-label="Drive speed and facing over three seconds" style="width:100%;background:#192930;border-radius:12px">
+<path d="M300 8V134" stroke="#94afbc" stroke-dasharray="5 4"/>
+<g fill="none" stroke-width="3"><path id="speedPlot" stroke="#8ce7d1"/><path id="turnPlot" stroke="#ffbd79"/></g>
+</svg>
+<output id="braking" aria-live="polite"></output>
 </main>
 <script type="module">
 const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d')
@@ -158,8 +173,33 @@ $('cycle').onclick=()=>{pause();for(let i=0;i<60;i++)if(!step())break;draw()}
 $('stop').onclick=()=>{$('x').value=$('z').value=$('gain').value=0;labels()}
 $('mode').onchange=$('reset').onclick=reset
 for(const el of document.querySelectorAll('input'))el.oninput=labels
+const driveBuffer=app.blood_alloc(1260*4,16)
+function driveTrace(grade,a,f,d,rate){
+  if(!driveBuffer||app.drive_trace(grade,a,f,d,rate*Math.PI/180,driveBuffer,1260)!==180)
+    throw Error('Drive trace failed')
+  return new Float32Array(app.memory.buffer,driveBuffer,1260).slice()
+}
+function braking(){
+  for(const [key,unit] of [['accel',' m/s²'],['friction',' m/s²'],['drag',' /s'],['rate','°/s']])
+    $(key+'Val').textContent=$(key).value+unit
+  const data=driveTrace(...['grade','accel','friction','drag','rate'].map(id=>+$(id).value))
+  const frames=Array.from({length:180},(_,i)=>data.subarray(i*7,i*7+7))
+  const stop=frames.findIndex((r,i)=>i>=60&&Math.abs(r[2])<1e-5)
+  const turn=frames.findIndex((r,i)=>i>=60&&Math.abs(r[3])<1e-5)
+  const path=read=>'M0 132 '+frames.map((r,i)=>'L'+(i+1)*5+' '+(132-120*read(r))).join(' ')
+  $('speedPlot').setAttribute('d',path(r=>r[2]/2))
+  $('turnPlot').setAttribute('d',path(r=>Math.atan2(-r[4],r[3])*2/Math.PI))
+  const distance=frames[stop][5]
+  $('braking').textContent='Stop '+distance.toFixed(3)+' m in '+((stop-59)/60).toFixed(3)+' s · Turn '+((turn-59)/60).toFixed(3)+' s · Post-stop travel '+((frames[179][5]-distance)*1000).toFixed(2)+' mm'
+}
+for(const id of ['grade','accel','friction','drag','rate'])$(id).oninput=braking
+braking()
 if(location.search==='?test'){
   const ref=await(await fetch('trace.json')).json()
+  for(const trace of ref.drives){
+    const data=driveTrace(...trace.args)
+    if(!data.every((v,i)=>Math.abs(v-trace.data[i])<1e-4))throw Error('Drive mismatch '+trace.args)
+  }
   for(let phase=0;phase<60;phase++){
     if(!app.stride_pose(phase,0,clip,660,adjusted,9))throw Error('Stance failed')
     const pose=new Float32Array(app.memory.buffer,adjusted,9)

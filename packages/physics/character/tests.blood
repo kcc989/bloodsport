@@ -7,6 +7,7 @@ test "semi implicit acceleration uses seconds and leaves world time alone" {
         let s = State { center: physics.Vector {} }
         let input = Intent { acceleration: physics.Vector { x: 4.0 },gravity: physics.Vector { y: -10.0 } }
         let a = advance(w,shape.clone(),s,input.clone(),0.1,0.1).get()?
+        assert a.surface_motion(shape.up,physics.Vector {}) is .None
         assert a.support == .Airborne && std.f32.abs(a.next.center.x-0.04)<0.00001 && a.next.velocity.y == -1.0
         let b = advance(w,shape,a.next,input,0.2,0.1).get()?
         assert std.f32.abs(b.next.center.y+0.7)<0.00001 && std.f32.abs(b.actual_velocity.x-1.2)<0.00001
@@ -206,5 +207,52 @@ test "ground attachment ignores sensors and refuses a steep first hit" {
         let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:1.2 },sensor:true,shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
         let miss = advance(w,shape,p,input,0.1,0.8).get()?
         assert miss.snapped==0.0 && miss.probe is .None && miss.support==.Airborne && w.close()
+    }
+}
+
+test "drive resolves asymmetric axes with independent drag and preserves up" {
+    let u = physics.Vector { z:2.0 }
+    let f = physics.Vector { x:1.0,z:0.2 }
+    let v = physics.Vector { x:1.0,y:-2.0,z:4.0 }
+    let a = AxisResponse { acceleration:2.0,friction:7.0,drag:1.0 }
+    let b = AxisResponse { acceleration:8.0,friction:3.0 }
+    let next = axis_velocity(v,f,u,6.0,0.0,a,b,0.5).get()?
+    assert (next.x-2.0/1.5).abs()<0.00001 && next.y== -0.5 && next.z==4.0
+    let stop = axis_velocity(next,f,u,0.0,0.0,a,b,0.5).get()?
+    assert stop.x==0.0 && stop.y==0.0 && stop.z==4.0
+    assert axis_velocity(v,f,u,1.0,0.0,a,AxisResponse { acceleration:0.0,friction:-1.0 },0.1) is .None
+    assert axis_velocity(v,u,u,1.0,0.0,a,b,0.1) is .None
+    assert axis_velocity(v,f,u,1.0,0.0,a,b,0.0) is .None
+}
+
+test "turn holds at rest, takes the short arc and breaks a half turn tie around up" {
+    let up = physics.Vector { y:2.0 }
+    let x = physics.Vector { x:2.0 }
+    let z = physics.Vector { z:1.0 }
+    let opposite = turn(x,physics.Vector { x:-1.0 },up,3.14159265,0.5).get()?
+    assert opposite.x.abs()<0.00001 && opposite.z< -0.99999
+    let reverse = turn(x,z,up,1.0,0.5).get()?
+    assert (reverse.z-std.f32.sin(0.5)).abs()<0.00001
+    assert turn(reverse,z,up,4.0,0.5).get()?.z==1.0
+    assert turn(x,physics.Vector {},up,1.0,1.0).get()?.x==1.0
+    assert turn(x,z,up,0.0,1.0).get()?.x==1.0
+    assert turn(x,z,up,std.f32.from_bits(0x7fc00000u32),1.0) is .None
+    assert turn(x,up,up,1.0,0.5) is .None
+    assert turn(up,z,up,1.0,0.5) is .None
+}
+
+test "surface travel subtracts support carry before projecting along the ground" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },
+            shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+        let state = State { center:physics.Vector { y:1.01 } }
+        let carry = physics.Vector { x:0.05 }
+        let input = Intent { support_delta:carry.clone(),root_delta:physics.Vector { x:0.03 },gravity:physics.Vector { y:-9.81 } }
+        let tick = advance(w,shape.clone(),state,input,0.016,0.2).get()?
+        let result = tick.surface_motion(shape.up,carry).get()?
+        assert result.incline_cosine>0.999 && result.separation.abs()<0.001
+        assert (result.tangent.x-0.03).abs()<0.0001 && w.close()
     }
 }

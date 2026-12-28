@@ -1,0 +1,48 @@
+namespace motion_demo
+
+priv fn measure_drive(w:physics.World,slope:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let initial = [0.0f32;24]
+    if !course(w,if slope==1 { 2u32 } else { 7u32 },mut initial)? { return false }
+    let state = character.State { center:physics.Vector { y:initial[1] } }
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.2 }
+    let forward = physics.Vector { x:1.0 }
+    let facing = forward.clone()
+    let response = character.AxisResponse { acceleration:accel,friction,drag }
+    let lateral = character.AxisResponse { acceleration:3.0,friction:5.0 }
+    let dt = 1.0f32/60.0
+    let distance = 0.0f32
+    for i in 0u64..180u64 {
+        let target = if i<60 { 2.0f32 } else { 0.0f32 }
+        state.velocity = character.axis_velocity(state.velocity,forward,shape.up,target,0.0,response,lateral,dt).get()?
+        let desired = if i<60 { forward.clone() } else { physics.Vector { z:-1.0 } }
+        facing = character.turn(facing,desired,shape.up,rate,dt).get()?
+        let tick = character.advance(w,shape.clone(),state,character.Intent { snap_limit:.Some(0.1),gravity:physics.Vector { y:-9.81 } },dt,0.25).get()?
+        let surface = tick.surface_motion(shape.up,physics.Vector {}).get()?
+        if tick.support!=.Walkable || !w.step(dt,1) { return false }
+        let d = surface.tangent
+        if i>=60 { distance+=std.f32.sqrt(d.x*d.x+d.y*d.y+d.z*d.z) }
+        state = tick.next
+        let k = 7*i
+        rows[k] = state.center.x
+        rows[k+1] = state.center.y
+        rows[k+2] = state.velocity.x
+        rows[k+3] = facing.x
+        rows[k+4] = facing.z
+        rows[k+5] = distance
+        rows[k+6] = surface.incline_cosine
+    }
+    true
+}
+
+@export("drive_trace")
+pub fn drive_trace(slope:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> u32 {
+    if rows.len()!=1260 || slope>1 || !(accel>=1.0 && accel<=10.0 && friction>=2.0 && friction<=10.0 && drag>=0.0 && drag<=3.0 && rate>=0.8 && rate<=6.3) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { measure_drive(w,slope,accel,friction,drag,rate,mut rows)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            180u32
+        } catch { _ => 0u32 }
+    }
+}
