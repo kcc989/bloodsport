@@ -12,9 +12,12 @@ from playwright.sync_api import sync_playwright
 from transport import emit
 
 
-def play(directory, schema, setup, step, size, entry="index.html", provenance=None):
+def play(directory, schema, setup, step, size, entry="index.html", provenance=None, interactive=False):
     web = Path(__file__).resolve().parents[3] / "target" / directory / "web"
-    request = json.load(sys.stdin)
+    if interactive and sys.argv[1:] == ["--interactive"]:
+        request = dict(start=0, snapshot=None, commands=(line.strip() for line in sys.stdin))
+    else:
+        request = json.load(sys.stdin)
     if callable(schema):
         schema = schema(request)
     if request["start"] or request["snapshot"] is not None:

@@ -119,6 +119,16 @@ inspect `checks.json`, then run `play` with the saved `case.json`. A successful
 `replay` proves repeatability even when the expected behavior is wrong.
 Review local screenshots and observations before sharing.
 
+For a live session choose a trusted entry from `describe` → `record_players`.
+Run `record --adapter PLAYER --suite PLAYER.json --output NEW_DIR` and wait
+for `ready`. Send one registered input per JSON line. For Relay start with
+`{"input":"route"}`. Check the crossing status before sending
+`{"input":"jump","expect":[{"stream":"mission.jumps","values":[1]}]}`.
+Read each sample, then send `{"op":"finish"}` and verify the summary and
+exit code. Use `play --suite NEW_DIR/case.json --scenario session --adapter PLAYER`
+to repeat the checks. Report the first failing action and application tick
+separately. Keep incomplete captures out of regression baselines.
+
 ## Turn a verified decision trace into a focused regression
 
 Use a fresh directory and a known-good policy. For a generated router,

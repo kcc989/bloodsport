@@ -3,6 +3,7 @@ namespace motion_demo
 priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
     for i in 0u64..out.len() { out[i]=0.0 }
     out[1] = 1.01
+    out[20] = if mode==7 { 0.45f32 } else { -1.0f32 }
     let deck = mode==1
     let slope = mode==2 || mode==3
     let half = if mode==4 { 1.0f32 } else { 4.0f32 }
@@ -10,9 +11,17 @@ priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { phys
         motion: if deck { .Dynamic } else { .Fixed },position: physics.Vector { y: -0.2 },
         shape: .Box { half: physics.Vector { x: half,y: 0.2,z: 4.0 } }
     }).get()?
-    if mode==0 {
-        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.5,y: 1.0 },
+    if mode==5 {
+        for i in 0u64..2u64 {
+            let h = 0.1*(i+1).to_f32()
+            let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.5+i.to_f32(),y:h },
+                shape:.Box { half:physics.Vector { x:0.5,y:h,z:2.0 } } }).get()?
+        }
+    }
+    if mode==0 || mode==6 {
+        let wall = w.add(physics.Description { motion: if mode==0 { .Fixed } else { .Dynamic },position: physics.Vector { x: 2.5,y: 1.25 },
             shape: .Box { half: physics.Vector { x: 0.1,y: 1.2,z: 1.0 } } }).get()?
+        if mode==6 && (!w.set_auto_sleep(wall,false) || !w.set_velocity(wall,physics.Vector { x:0.25 })) { return false }
     }
     if deck || slope {
         let angle = if deck { 0.0f32 } else if mode==2 { -0.34906585f32 } else { -0.9599311f32 }
@@ -31,7 +40,7 @@ priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { phys
 
 @export("course_open")
 pub fn course_open(mode: u32, mut out: [f32]) -> u32 {
-    if out.len()!=16 || mode>4 { return 0 }
+    if out.len()!=24 || mode>7 { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
@@ -52,28 +61,66 @@ pub fn course_close(id: u32) -> u32 {
 // Hosts select targets, gain, phase and whether to combine root and steering.
 @export("course_tick")
 pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
-    if out.len()!=16 || !(std.f32.abs(root)<=0.2) { return 0 }
+    if out.len()!=24 || !(std.f32.abs(root)<=0.2) { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.from_host_token(id).get()?
             let state = character.State { center: physics.Vector { x:out[0],y:out[1],z:out[2] },velocity: physics.Vector { x:out[3],y:out[4],z:out[5] } }
-            let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.15 }
+            let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.25,step_height:0.3,step_width:0.35 }
             let dt = 1.0f32/60.0
             let acceleration = character.steer(state.velocity.clone(),physics.Vector { x,z },shape.up.clone(),limit,dt).get()?
-            let body = w.body_at(0).get()?
-            let before = w.capture(body).get()?
+            // Simulate a discontinuous support change before capturing carry.
+            // The host may authorize attachment only on the first unsupported tick.
+            let drop = out[20]>=0.0
+            if drop {
+                if out[20]>0.9 { return 0 }
+                let frame = w.frame()
+                if frame==29 || frame==89 {
+                    let body = w.body_at(0).get()?
+                    let deck = w.capture(body).get()?
+                    deck.position.y = if frame==29 { -0.6f32 } else { -1.4f32 }
+                    if !w.set_state(body,deck) { return 0 }
+                    out[21]=deck.position.y+0.2
+                }
+            }
             let ground = w.ground(shape.clone(),state.center.clone(),0.02)
+            let support: Option<character.Anchor> = match ground {
+                .Some(g) => if g.walkable { character.anchor(w,g.hit.collider,state.center.clone()) } else { .None }
+                .None => .None
+            }
             if !w.step(dt,2) { return 0 }
-            let carry = match ground {
-                .Some(g) => if g.walkable && g.hit.body==body { w.point_delta(body,before,state.center.clone()).get()? } else { physics.Vector {} }
+            let carry = match support {
+                .Some(a) => a.travel(w,physics.Vector {}).get()?.carry
                 .None => physics.Vector {}
             }
             let input = character.Intent { acceleration,gravity: physics.Vector { y:-9.81 },
                 root_delta: physics.Vector { x:root },support_delta: carry.clone() }
-            let report = character.advance_root(w,shape,state,input,dt,0.15).get()?
+            // Approve only the two static treads in this example. Keep the
+            // previous lift while crossing the lip at a small per-tick speed.
+            let previous = out[19]
+            out[19]=0.0
+            if w.body_at(2) is .Some(last) && (support is .Some(_) || previous>0.0) && state.velocity.y<=0.0 {
+                let delta = physics.Vector { x:root+(state.velocity.x+input.acceleration.x*dt)*dt,z:(state.velocity.z+input.acceleration.z*dt)*dt }
+                if character.probe_step(w,shape.clone(),state.center.clone(),delta) is .Some(step) {
+                    let number = if step.collider.owner()==last { 2.0f32 } else if step.collider.owner()==w.body_at(1).get()? { 1.0f32 } else { 0.0f32 }
+                    if number>0.0 && ((step.lift.y>0.0 && support is .Some(_)) || (number==previous && support is .None)) {
+                        state.center=step.raised
+                        state.velocity.y=0.0
+                        input.gravity.y=0.0
+                        shape.snap=0.0
+                        out[19]=number
+                    }
+                }
+            }
+            if drop {
+                input.snap_limit=.Some(if out[9]==1.0 { out[20] } else { 0.0f32 })
+            }
+            let report = character.advance_root(w,shape,state,input,dt,if drop { 1.0f32 } else { 0.15f32 }).get()?
             let f = report.tick
             let p = f.next.center
             let v = f.next.velocity
+            out[22]=f.snapped
+            out[23]=if f.support==.Airborne { out[23]+1.0 } else { 0.0f32 }
             out[0]=p.x
             out[1]=p.y
             out[2]=p.z
@@ -88,11 +135,25 @@ pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) 
             out[11]=f.movement.displacement.z
             out[12]=carry.x
             out[13]=carry.z
+            let body = w.body_at(0).get()?
             out[14]=w.rotation(body).get()?.y
             out[15]=0.0
             for i in 0u64..f.movement.contacts.len() {
-                if f.movement.contacts[i].body!=body { out[15]=1.0 }
+                if std.f32.abs(f.movement.contacts[i].normal.x)>0.9 { out[15]=1.0 }
             }
+            let travel = match support {
+                .Some(a) => a.travel(w,f.movement.displacement.clone()).get()?.relative
+                .None => f.movement.displacement.clone()
+            }
+            out[16]=travel.x
+            out[17]=travel.z
+            let normal = match f.probe {
+                .Some(g) => bloodshot.v3(g.hit.normal.x,g.hit.normal.y,g.hit.normal.z)
+                .None => bloodshot.v3(0.0,1.0,0.0)
+            }
+            let d = f.movement.displacement
+            out[18]=animation.travel_feedback(bloodshot.v3(f.requested.x-carry.x,0.0,f.requested.z-carry.z),
+                bloodshot.v3(d.x,d.y,d.z),bloodshot.v3(carry.x,carry.y,carry.z),normal)?.progress
             1u32
         } catch { _ => 0u32 }
     }

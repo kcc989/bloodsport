@@ -11,7 +11,7 @@ and [swapped inks](evidence/swapped.png) show the other tested states.
 
 ## One submitted frame
 
-The [Blood program](graph.blood) allocates 15 resources during setup and
+The [Blood program](graph.blood) allocates 17 resources during setup and
 returns a 22-command frame with no per-frame uploads. The caller chooses
 the order. The SDK records no scene, scheduling policy or hidden draws.
 
@@ -20,11 +20,13 @@ the order. The SDK records no scene, scheduling policy or hidden draws.
    triangle. Both pipelines use the same uniform buffer at different
    dynamic offsets. Fragments write a base color and an accent.
 2. Load both colors. Load or clear depth, draw another scissored
-   triangle, store both colors and discard depth.
-3. [Compute](weave.wgsl) samples both stored images and writes a striped
-   composite to an RGBA8 storage texture.
+   triangle, store both colors and the new depth.
+3. [Compute](weave.wgsl) loads both colors and the stored depth.
+   It narrows stripes where depth is below 0.375 and writes the composite
+   into an RGBA8 storage texture. Clearing depth also changes the spacing.
 4. [Present](present.wgsl) samples the storage texture at twice its
-   original dimensions. The caller owns the single-sample destination.
+   original dimensions. The six border sections sample the axis directions
+   of an RGBA8 cube with a nearest sampler. The caller owns the surface.
 
 ## Pass contract
 
@@ -64,6 +66,27 @@ also work outside explicit passes with their original clear behavior.
   next mutation. The browser's `read` uses the same aligned staging
   budget as storage textures. Dispose bind groups before their inputs.
 
+A stored single-sample `depth_texture` binds as `texture_depth_2d` for
+`textureLoad`. Binding a depth view before the first write is fine. Reading
+an unstored, discarded or currently attached depth view fails preflight.
+This does not expose stencil sampling or comparison samplers.
+
+## Native keyboard controls
+
+After building, run `examples/draw/field/native.sh --window` on Linux with
+SDL2 development headers and a Vulkan presentation driver. The fixed
+512×320 [window](window.c) uses the platform SDL bridge, the same WGSL
+and Blood command lists, and a non-sRGB RGBA8 or BGRA8 surface. Press
+**D** to change depth loading, **S** to swap inks and **Escape** to exit.
+
+After the offscreen test, install Xvfb, XTest, xwininfo, Pillow and Mesa
+lavapipe for the isolated keyboard and screenshot check. Select the local
+lavapipe ICD path for VK_ICD_FILENAMES if multiple drivers are installed.
+
+```sh
+xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'FIELD_XVFB="$DISPLAY" python3 examples/draw/field/check_window.py'
+```
+
 ## Checks
 
 On Linux SwiftShader, [Playwright](graph_test.py) observed one queue
@@ -71,6 +94,7 @@ submission, three render passes, one compute pass, two indexed draws and
 three procedural draws for the first frame. All three 512×320 visible
 canvas captures matched native output and a CPU reference at every pixel.
 The two stored color outputs and the compute result also matched the CPU
-and native references byte for byte. The [benchmark](../reuse.json)
+and native references byte for byte. Three SDL window captures on Mesa
+llvmpipe (LLVM 19.1.7) also matched the SwiftShader reference exactly. The [benchmark](../reuse.json)
 measures Blood/WASM command planning and validation on a shared guest.
 It excludes the graphics driver and GPU. Hardware performance is untested.

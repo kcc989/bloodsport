@@ -20,18 +20,20 @@ output{color:#8ce7d1;font:16px monospace}strong{color:#ffbd79}#feedback{font:16p
 <main>
 <header><span>Bloodsport &nbsp; / &nbsp; Motion lab</span><span>60 Hz · 1 s cycle</span></header>
 <footer><h1>Stride study</h1>
-<select id="mode" aria-label="Surface"><option value="0">Wall &amp; bypass</option><option value="1">Rotating support</option><option value="2">20° descent</option><option value="3">55° descent</option><option value="4">Ledge</option></select></footer>
+<select id="mode" aria-label="Surface"><option value="0">Wall &amp; bypass</option><option value="1">Rotating support</option><option value="2">20° descent</option><option value="3">55° descent</option><option value="4">Ledge</option><option value="5">Two steps</option><option value="6">Moving wall</option><option value="7">Deck drop</option></select></footer>
 <canvas width="1000" height="366" aria-label="Side view of the rig with overhead view of capsule movement"></canvas>
 <footer><output id="metrics">Loading…</output><strong id="feedback"></strong></footer>
+<footer><output id="feet"></output><span id="travel"></span></footer>
 <section>
 <label>Root gain <output id="gainVal"></output><input type="range" id="gain" min="0" max="2" step=".1" value="1"></label>
 <label>Forward <output id="xVal"></output><input type="range" id="x" min="-3" max="3" step=".25" value="0"></label>
 <label>Strafe <output id="zVal"></output><input type="range" id="z" min="-3" max="3" step=".25" value="0"></label>
 <label>Acceleration limit <output id="aVal"></output><input type="range" id="a" min="0" max="20" step=".5" value="8"></label>
+<label id="limit">Drop snap <output id="snapVal"></output><input type="range" id="snap" min="0" max=".9" step=".05" value=".45"></label>
 </section>
 <nav><button id="play">Run</button><button id="one">Step</button><button id="cycle">+1 cycle</button><button id="stop">Brake</button><button id="reset">Reset</button></nav>
 <p id="help"></p>
-<small>Near the wall the leg targets ease into a stationary stance while clip time continues. Foot cues mark authored touchdown times. Capsule support and wall contact are measured separately.</small>
+<small>Dots mark measured surfaces. Amber marks a blocked, steep or out-of-range target. The wall approach uses knee sweeps. Foot cues mark authored touchdown times. Capsule support and wall contact are measured separately.</small>
 </main>
 <script type="module">
 const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d')
@@ -41,40 +43,43 @@ async function load(path,env={}){
   return instance.exports
 }
 const app=await load('motion',await load('solver'))
-const pos=app.blood_alloc(64,16),clip=app.blood_alloc(2640,16)
+const pos=app.blood_alloc(96,16),clip=app.blood_alloc(2640,16)
 if(!pos||!clip||app.stride_samples(clip,660)!==60)throw Error('Stride sampling failed')
 const samples=new Float32Array(app.memory.buffer,clip,660).slice()
+const terrain=app.blood_alloc(128,16)
 const adjusted=app.blood_alloc(36,16)
-const state=()=>new Float32Array(app.memory.buffer,pos,16)
+const state=()=>new Float32Array(app.memory.buffer,pos,24)
 let w,mode,count,requested,achieved,handle,clock,cue
 function pause(){cancelAnimationFrame(handle);handle=0;$('play').textContent='Run'}
 function open(m){
   pause()
   if(w&&!app.course_close(w))throw Error('Close failed')
-  w=app.course_open(m,pos,16)
+  w=app.course_open(m,pos,24)
   if(!w)throw Error('Course failed')
   mode=m;count=requested=achieved=cue=0
 }
 function labels(){
-  for(const [key,unit] of [['gain','×'],['x',' m/s'],['z',' m/s'],['a',' m/s²']])
+  for(const [key,unit] of [['gain','×'],['x',' m/s'],['z',' m/s'],['a',' m/s²'],['snap',' m']])
     $(key+'Val').textContent=Number($(key).value).toFixed(2)+unit
 }
 function reset(){
   open(+$('mode').value)
   $('x').value=$('z').value=0
-  $('gain').value=mode===1||mode===3?0:1
+  $('gain').value=mode===1||mode===3||mode===7?0:1
   $('a').value=8
-  $('help').textContent=['Run two cycles to reach the wall. Set strafe to 2 m/s to walk around it.','The deck carries the capsule at a radius of 1.5 m. The overhead square shows its orientation.','Watch the resolved height follow a walkable incline.','Root gain starts at zero. Gravity alone causes sliding here.','Follow the change from supported motion to free fall.'][mode]
+  $('limit').style.display=mode===7?'grid':'none'
+  $('help').textContent=['Run two cycles to reach the wall. Set strafe to 2 m/s to walk around it.','The deck carries the capsule at a radius of 1.5 m. The overhead square shows its orientation.','Watch the resolved height follow a walkable incline.','Root gain starts at zero. Gravity alone causes sliding here.','Follow the change from supported motion to free fall.','Watch the foot probes change levels before the capsule clears each 20 cm step.','The wall travels at 0.25 m/s. Watch the stride shorten as the capsule catches it.','The deck drops 40 cm at tick 30, then 80 cm at tick 90. Change the snap limit and reset to compare landing times.'][mode]
   labels();draw()
 }
 function tick(x,z,a,g){
   const j=count%60*11
-  if(!app.course_tick(w,x,z,a,g*samples[j],pos,16))throw Error('Invalid tick')
+  if(mode===7)state()[20]=+$('snap').value
+  if(!app.course_tick(w,x,z,a,g*samples[j],pos,24))throw Error('Invalid tick')
   if(samples[j+1])cue=samples[j+1]
   requested+=state()[6];achieved+=state()[7];count++
 }
 function draw(){
-  const s=state(),x=s[0],y=s[1],z=s[2],j=((count+59)%60)*11
+  const s=state().slice(),x=s[0],y=s[1],z=s[2],j=((count+59)%60)*11
   const mint='#8ce7d1',gold='#ffbd79',pale='#edf1e9',muted='#7898a4',grid='#2b434e'
   function box(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
   function line(x,y,u,v,width,c){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.lineWidth=width;ctx.strokeStyle=c;ctx.stroke()}
@@ -85,26 +90,29 @@ function draw(){
   const sy=mode===3?76:111,ox=286-x*sy,oy=180+y*sy
   for(let i=-7;i<8;i++)line(ox+i*sy,0,ox+i*sy,366,1,grid)
   const slope=mode===2?20:mode===3?55:0
-  ctx.save();ctx.translate(ox,oy+.2*sy);ctx.rotate(slope*Math.PI/180)
+  ctx.save();ctx.translate(ox,oy+(.2-s[21])*sy);ctx.rotate(slope*Math.PI/180)
   const extent=(mode===4?1:4)*sy
   box(-extent,-.2*sy,2*extent,.4*sy,'#385861');box(-extent,-.2*sy,2*extent,3,mint);ctx.restore()
-  if(mode===0){
-    ctx.globalAlpha=Math.abs(z)>1.25 ? .2 : 1
-    box(ox+2.4*sy,oy-2.2*sy,.2*sy,2.4*sy,s[15]?gold:muted);ctx.globalAlpha=1
+  if(!app.terrain_pose(w,j/11,clip,660,pos,24,terrain,32))throw Error('Surface query failed')
+  const pose=new Float32Array(app.memory.buffer,terrain,32),weight=pose[9]
+  for(const k of [20,26]){
+    const width=pose[k+3]-pose[k],height=pose[k+4]-pose[k+1]
+    if(width<=0)continue
+    ctx.globalAlpha=z<pose[k+2]-.25||z>pose[k+5]+.25 ? .2 : 1
+    box(ox+pose[k]*sy,oy-pose[k+4]*sy,width*sy,height*sy,s[15]?gold:muted)
+    box(ox+pose[k]*sy,oy-pose[k+4]*sy,width*sy,3,mint)
+    ctx.globalAlpha=1
   }
   ctx.translate(286,180)
   ctx.strokeStyle=s[15]?gold:'#63828b';ctx.lineWidth=1;ctx.setLineDash([4,5])
   ctx.beginPath();ctx.roundRect(-sy*.25,-sy,sy*.5,sy*2,sy*.25);ctx.stroke();ctx.setLineDash([])
-  const clearance=mode===0&&Math.abs(z)<1.25&&x<2.4 ? 2.4-x : 1
-  const weight=Math.max(0,Math.min(1,(clearance-.31)/.36))
-  if(!app.stride_pose(j/11,weight,clip,660,adjusted,9))throw Error('Pose failed')
-  const pose=new Float32Array(app.memory.buffer,adjusted,9)
   const hip=-pose[0]*sy
   for(const leg of [1,0]){
     const k=1+leg*4,c=leg?muted:mint
     const u=pose[k]*sy,v=-pose[k+1]*sy,a=pose[k+2]*sy,b=-pose[k+3]*sy
     line(0,hip,u,v,11,c);line(u,v,a,b,8,c);dot(u,v,6,c)
-    line(a,b,a+13,b,7,cue===leg+1?gold:c)
+    if(pose[14+leg])dot(a,(1.01-pose[10+leg])*sy,4,pose[14+leg]===1&&Math.abs(pose[10+leg])<=.25?mint:gold)
+    line(a,b,a+13,b-13*pose[16+leg],7,cue===leg+1?gold:c)
     const arm=-a*.78
     line(6,hip-.49*sy,arm*.5-7,hip-.25*sy,8,c)
     line(arm*.5-7,hip-.25*sy,arm+4,hip-.05*sy,6,c)
@@ -117,16 +125,19 @@ function draw(){
   box(mode===4?-31:-124,-124,mode===4?62:248,248,grid)
   box(mode===4?-31:-124,-124,mode===4?62:248,3,mint)
   ctx.restore()
-  if(mode===0)box(843+2.4*31,148,.2*31,62,gold)
+  for(const k of [20,26])box(843+pose[k]*31,179+pose[k+2]*31,(pose[k+3]-pose[k])*31,(pose[k+5]-pose[k+2])*31,gold)
   dot(843+x*31,179+z*31,8,pale)
-  text('SIDE   /   '+['Airborne','Walkable','Steep'][s[9]],22,29,pale)
+  text('SIDE   /   '+(s[19]?'Stepping':['Airborne','Walkable','Steep'][s[9]]),22,29,pale)
   text('PLAN   /   X, Z',720,29,mint)
   text(x.toFixed(2)+' m, '+z.toFixed(2)+' m',720,337,pale)
   text('Cue   '+['—','Left','Right'][cue],22,337,gold)
   text('Stride '+Math.round(weight*100)+'%',172,337,pale)
   text('Velocity   '+s[3].toFixed(2)+' / '+s[5].toFixed(2)+' m/s',358,337,pale)
   $('metrics').textContent='Frame '+count+'   ·   Root X   '+requested.toFixed(3)+' m requested   /   '+achieved.toFixed(3)+' m achieved'
-  $('feedback').textContent=s[15]?'Wall contact':''
+  const foot=i=>['Miss',((100*pose[10+i]).toFixed(1)+' cm'),'Steep','Blocked'][pose[14+i]]
+  $('feet').textContent='Sole height   ·   L '+foot(0)+'   /   R '+foot(1)
+  $('travel').textContent='Relative X, Z   '+(100*s[16]).toFixed(2)+' / '+(100*s[17]).toFixed(2)+' cm per tick'
+  $('feedback').textContent=mode===7 ? 'Drop '+(-s[21]).toFixed(2)+' m · Snap '+s[22].toFixed(3)+' m · Air ticks '+s[23] : s[15]?'Wall contact':''
 }
 function step(){
   tick(+$('x').value,+$('z').value,+$('a').value,+$('gain').value)
@@ -158,10 +169,14 @@ if(location.search==='?test'){
   let total=0
   for(const c of ref.cases){
     open(c.mode)
+    if(c.mode===7)$('snap').value=c.snap
     for(const [n,...input] of c.inputs)for(let i=0;i<n;i++){
       tick(...input)
       const expected=c.frames[count-1]
-      if(!state().every((v,k)=>Math.abs(v-expected[k])<.0001))throw Error('Mismatch '+mode+' / '+count)
+      if(!app.terrain_pose(w,(count-1)%60,clip,660,pos,24,terrain,32))throw Error('Probe failed')
+      const footPose=new Float32Array(app.memory.buffer,terrain,32)
+      if(!footPose.every((v,k)=>Math.abs(v-expected[k+20])<.0001))throw Error('Pose mismatch '+mode+' / '+count)
+      if(!state().every((v,k)=>Math.abs(v-expected[k<20?k:k+32])<.0001))throw Error('Mismatch '+mode+' / '+count)
       total++
     }
   }
@@ -175,6 +190,7 @@ if(location.search==='?test'){
   if(!new Float32Array(app.memory.buffer,batch,512).every((v,i)=>Math.abs(v-ref.batch[i])<1e-4))throw Error('Batch mismatch')
   times.sort((a,b)=>a-b)
   document.body.dataset.ms=[times[29],times[56]].map(v=>v.toFixed(3)).join(' / ')
+  $('snap').value=.45
   document.body.dataset.frames=total
 }
 reset()

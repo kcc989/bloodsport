@@ -59,14 +59,18 @@ def verify(page,out,url):
       const shaders=await Promise.all(["press","stamp","copy"].map(async s=>(await fetch(s+".wgsl")).text()));
       const ctx=commandDevice(device,"rgba8unorm",app,app.tile_validate,shaders,true);
       const target=device.createTexture({size:[512,320],format:"rgba8unorm",usage:GPUTextureUsage.RENDER_ATTACHMENT});
-      const view=target.createView(),op=app.blood_alloc(896,16),data=app.blood_alloc(160,16);
+      const view=target.createView(),op=app.blood_alloc(896,16),data=app.blood_alloc(320,16);
       const expect=ok=>{if (!ok) throw Error("Transfer conformance failure");};
-      const plan=phase=>app.press_plan(op,28,data,40,phase,0,1);
-      const submit=count=>ctx.submit(op,count,data,160,view,512,320);
+      const plan=phase=>app.press_plan(op,28,data,80,phase,0,1);
+      const submit=count=>ctx.submit(op,count,data,320,view,512,320);
       const reject=async fn=>{
         try {await fn();} catch {return;}
         throw Error("Unexpected readback success");
       };
+      const setup=plan(0);
+      // A three-layer 2D array cannot be bound as a cube.
+      new Uint32Array(app.memory.buffer,op,224)[11*8+7]^=(5^6)<<5;
+      expect(!submit(setup) && !ctx.live);
       expect(submit(plan(0)) && ctx.live===19);
       const n=plan(1);
       const words=new Uint32Array(app.memory.buffer,op,224);
@@ -86,7 +90,7 @@ def verify(page,out,url):
       ctx.close();
       expect(!(await device.popErrorScope()));
       app.blood_free(op,896);
-      app.blood_free(data,160);
+      app.blood_free(data,320);
       target.destroy();
       device.destroy();
     }""")

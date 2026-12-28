@@ -61,6 +61,42 @@ Use a clear initial pose. Resolve initial overlap separately with
   This is a single pass. Use short steps for corners and fast rotation.
   The application owns speed limits, steering and all behavior decisions.
 
+## Drops and explicit ground attachment
+
+`Intent.snap_limit` defaults to None, preserving the capsule controller's
+own snap behavior. Set Some(0.0) to disable snapping for this tick, or
+Some(meters) to authorize a bounded downward correction. Either explicit
+setting disables the underlying Rapier snap. The value must be finite,
+nonnegative and no larger than probe reach. Include enough extra reach
+for the capsule clearance above a slope.
+
+The helper resolves ordinary movement first. It rejects attachment while
+the requested displacement or integrated velocity points upward. For a
+walkable first sweep hit it computes the travel needed to leave the
+configured normal offset. Corrections above 2 mm and within the limit
+require a second walkable hit on the same collider at the proposed pose.
+No correction is applied across a miss, steep first hit or excessive gap.
+A fall due to velocity and gravity is separate from this correction.
+The limit bounds only the extra snap.
+
+Read `Feedback.snapped` for the positive downward correction in meters.
+The center, movement, residual, actual_velocity and final probe all
+include the correction. Integrated velocity excludes the snap. The
+original movement contact list does not gain a synthetic contact. Use
+the final probe for the supporting collider. A probe can see a floor
+during free fall while support is still Airborne.
+
+The **Deck drop** course changes floor height before sampling carry on
+ticks 30 and 90. Its application authorizes positive snap only when the
+previous tick was Walkable. Use a 45 cm limit, then reset and try 85 cm.
+The 40 cm drop needs about 39.7 cm of extra travel after gravity. The
+80 cm drop exceeds the smaller limit and produces 23 airborne ticks.
+The larger limit follows both changes immediately. A host that continues
+to authorize positive snap while falling will attach earlier.
+
+This package has no foot-lock state. Ground attachment moves the capsule.
+Pose and stance ownership stay with the application and animation package.
+
 ## Root motion and rotating supports
 
 Sample `animation.root_motion(asset, root, start, end)` for a top-level
@@ -136,20 +172,85 @@ the start once per loop. Cues are authored timing metadata. They may occur
 in midair, during braking or while blocked. Use the independent support
 sample to decide how to react.
 
-The browser eases leg targets into a stationary stance between 0.67 and
-0.31 m from the front face of the demonstration wall. It solves both leg
-chains again and leaves simulation state unchanged. This visual correction
-uses known wall coordinates. It does not pin feet to arbitrary terrain or
-perform limb collision detection. The clip continues on its own clock.
-The overhead view shows the physical capsule and deck for comparison.
+### Terrain and support-relative travel
+
+Pass a slice of world-space nominal sole positions to
+`character.sample_feet(world, soles, character.FootProbe {})`. The defaults
+cast from 30 cm above each sole to 45 cm below it along negative Y.
+Set `up` for another orientation, `max_angle` in radians for the slope
+cutoff and `filter` for collision groups or an excluded body. The query
+always skips sensors. Use at most 256 positions. The outer option
+indicates request success. The vector keeps the original order and
+contains one optional sample per position.
+
+* A missing slot is a miss. For hits, positive height means the ground
+  lies above the nominal sole along normalized up. The sample includes
+  the world point, normal, collider and material-point velocity.
+* The nearest solid wins even if steep. A zero-distance hit is Blocked,
+  including a start on or inside a collider. Avoid planting on that
+  result. Choose enough starting clearance to clear the expected tread.
+* These are point samples. Check several positions for a wide sole.
+  Samples alone cannot establish continuous clearance or stability.
+
+Capture `character.anchor(world, hit.collider, point)` before the host
+steps the world. Use the previous capsule center for rigid carry or the
+old foot point for slip. After the step,
+`anchor.travel(world, displacement)` returns the rigid displacement of
+that point and the actual displacement minus that carry. Pass zero
+displacement when only carry is needed. The reference pose stays fixed
+until the caller captures again. Removed colliders invalidate anchors.
+Recheck support on every transfer. Kinematic motion can already be part
+of the controller response. The example uses explicit dynamic carry.
+[The course](../../../examples/physics/character/course.blood) passes
+the same interval to animation.travel_feedback for projected progress.
+
+### Short steps
+
+The 60 Hz stride originally stalled against a 20 cm riser when individual
+requests covered only 2–3 cm. `character.probe_step(world, shape, center,
+travel)` handles short planar requests no longer than the capsule radius.
+Enable a positive step_height and step_width. Two downward probes near
+and beyond the leading edge must meet the same nearly level collider at
+the same height. The helper checks the requested rise against the height
+budget, sweeps upward for headroom and checks the raised forward path.
+A miss, excessive height, obstruction or invalid input returns None.
+The helper never moves a body.
+
+The host approves only the two static treads. It starts a lift from
+walkable support, then holds height across the lip while the same tread
+continues to pass the probe. It resolves the actual horizontal request
+from the raised center. This vertical adjustment is separate from the
+per-tick root and carry measurements. Recheck each tick. Two samples do
+not prove continuous tread width across holes or disjoint shapes.
+The base controller remains responsible for ordinary movement.
+
+### Presentation and correction limits
+
+Select **Two steps** or **Moving wall** in the browser, or enter 5 or 6
+in the terminal. The lab sweeps two 9 cm spheres forward along the knee
+lanes. It shortens the stride as measured clearance falls from 67 to
+31 cm. Live collider bounds drive the obstacle display. The wall can
+move independently. The two downward samples use 40 cm above and 50 cm
+below the nominal sole. Leg goals adjust only on walkable surfaces
+during support or an approved step. The animation package solves both
+leg chains with reach3d. These changes leave the physical center alone.
+
+The host caps goal corrections at ±25 cm and pelvis descent at 23 cm.
+On the 40 cm drop the low target can therefore remain 15 cm above the
+surface. A near-zero IK residual means the limited target was reached.
+It does not establish actual foot contact. The lab does not lock feet
+through stance or check every limb against arbitrary obstacles.
 
 ### Replay and profile
 
-The independent hosts compare 60 pose records to 1e-5 per component and
-617 ticks to 1e-4 across acceleration, braking, strafe, rotating support,
-20° and 55° slopes, a ledge and the wall. The first two cycles request
-2.8000 m of root X and achieve 2.1401 m before the bypass. The native
-test checks the shortened knee and toe extents at eleven blend weights.
+The hosts compare 60 authored poses to 1e-5 per component. They compare
+1,437 ticks of physical state, probe and pose data to 1e-4 across braking,
+strafe, rotating support, 20° and 55° slopes, a ledge, stairs and fixed
+and moving walls. Two cycles requested 2.8000 m and achieved 2.1402 m
+before bypassing the fixed wall. Native radius drift on the 1.5 m deck
+was 0.0022 mm over 120 ticks. After two 20 cm rises and the drop, the
+3.5 m course finished within 0.71 mm of requested X travel. Maximum
+vertical IK error against the limited goals was below 0.001 mm.
 
 The separate 128-controller run uses one host call per tick, one shared
 floor, staggered clip phases on half the actors, steering on all actors,
@@ -158,5 +259,5 @@ hosts. Actors do not collide with one another. Timers include the solver
 step, steering, collision and probe queries, and state writeback. Clip
 preparation and rendering are excluded. After ten warm-up frames, 60
 samples on Linux x86-64 (Xeon Platinum 8573C) measured median / p95
-0.304 / 0.405 ms native and 0.900 / 1.400 ms in Chromium 156. Timing
+0.307 / 0.366 ms native and 0.700 / 1.000 ms in Chromium 156. Timing
 includes host overhead and depends on browser clock resolution.

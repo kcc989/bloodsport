@@ -9,8 +9,14 @@ priv fn hid(letter:u8) -> i32 {
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
-    let file = std.sys.Stdio.read_all_bytes(16441)?
+    let file = std.sys.Stdio.read_all_bytes(16505)?
     let data = file.view_of()
+    if data.len()==1 && data[0]==2 {
+        let profile = [0u8;104]
+        if !runner.save_pad(mut profile,4095,16384,0) { fail Error.Invalid }
+        std.sys.Stdio.write_out(profile)?
+        return
+    }
     if data.len()==3 {
         let profile:[u8;40] = [0;40]
         if !runner.save(mut profile,hid(data[0]),hid(data[1]),hid(data[2])) { fail Error.Invalid }
@@ -18,8 +24,10 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
         return
     }
     if data.len()<56 { fail Error.Invalid }
-    let north = runner.score(data[0..40],data[40..data.len()],1)
-    let south = runner.score(data[0..40],data[40..data.len()],2)
+    let size = if std.bytes.load_u32_le(data,4)==131072u32 { 104u64 } else { 40u64 }
+    if data.len()<size+16 { fail Error.Invalid }
+    let north = runner.score(data[0..size],data[size..data.len()],1)
+    let south = runner.score(data[0..size],data[size..data.len()],2)
     if north<0 || south<0 { fail Error.Invalid }
     std.sys.Stdio.write_out("North $north South $south\n")?
 }

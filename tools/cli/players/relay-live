@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Stable Relay checkpoints controlled only through its visible keyboard and buttons."""
+import hashlib
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+from browser import play
+
+HERE = Path(__file__).resolve().parent
+WEB = HERE.parents[2] / "target/relay/web"
+
+
+def provenance(version):
+    files = [HERE / "browser.py", HERE / "transport.py"]
+    files.extend(WEB / name for name in ("index.html", "app.js", "mission.wasm", "solver.wasm",
+                                        "nav.wasm", "robot.glb", "lit.wgsl", "lit.js", "host.js",
+                                        "host.mjs", "output.mjs"))
+    files.extend(WEB / "node_modules/@recast-navigation" / name for name in
+                 ("core/dist/index.mjs", "generators/dist/index.mjs", "wasm/dist/recast-navigation.wasm-compat.js"))
+    hashes = {}
+    for path in files:
+        key = str(path.relative_to(WEB)) if path.is_relative_to(WEB) else path.name
+        hashes[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return dict(chromium=version, renderer="Chromium WebGPU, SwiftShader requested", sha256=hashes)
+
+
+def setup(page):
+    page.get_by_text("Ready", exact=True).wait_for()
+
+
+def step(page, action):
+    if action not in ("observe", "route", "pause", "resume", "jump", "key-jump", "reset"):
+        sys.exit("unknown Relay action")
+    canvas = page.locator("canvas")
+    status = page.locator("output")
+    before = status.text_content()
+    accepted = True
+    if action == "route" and before == "Ready":
+        page.keyboard.press("Space")
+        page.get_by_text("Jump to cross", exact=True).wait_for()
+    elif action == "pause" and before == "Jump to cross":
+        page.keyboard.press("Space")
+        page.get_by_text("Paused", exact=True).wait_for()
+    elif action == "resume" and before == "Paused":
+        page.locator("#run").click()
+        page.get_by_text("Jump to cross", exact=True).wait_for()
+    elif action in ("jump", "key-jump") and before == "Jump to cross":
+        if action == "jump":
+            page.locator("#jump").click()
+        else:
+            page.keyboard.press("j")
+        page.get_by_text("Delivered", exact=True).wait_for()
+    elif action == "reset":
+        page.locator("#reset").click()
+        page.get_by_text("Ready", exact=True).wait_for()
+    elif action != "observe":
+        accepted = False
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))")
+    return {"action.name": action, "action.accepted": accepted, "mission.before": before,
+            "mission.status": status.text_content(), "mission.jumps": int(canvas.get_attribute("data-jumps")),
+            "mission.tick": int(canvas.get_attribute("data-tick")),
+            "mission.progress": page.locator("#progress").text_content()}
+
+
+play("relay", "relay.milestones.v1", setup, step, (1000, 760),
+     provenance=provenance, interactive=True)

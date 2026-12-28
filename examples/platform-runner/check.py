@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess as sp
 from threading import Thread
 import time
@@ -27,7 +28,7 @@ def save(button, path):
     return Path(path).read_bytes()
 
 
-def native():
+def native(mixed=False):
     x = c.CDLL("libX11.so.6")
     xt = c.CDLL("libXtst.so.6")
     x.XOpenDisplay.restype = c.c_void_p
@@ -64,18 +65,26 @@ def native():
         focus(n)
         key(32)
         key(ord("a"))
-        assert wait("North 1")==n
+        assert wait("North 0" if mixed else "North 1")==n
         key(0xff1b)
         time.sleep(.12)
         assert hex(n)+' "North' not in sp.check_output(["xwininfo","-root","-tree"],text=True)
         focus(s)
-        key(ord("b"),(1,))
-        key(ord("c"))
-        assert wait("South 1")==s
-        time.sleep(.06)
-        key(ord("c"))
-        key(ord("b"),(0,))
-        assert wait("South 2")==s
+        if mixed:
+            x.XWarpPointer(d,0,s,0,0,0,0,80,80)
+            for down in (1,0):
+                xt.XTestFakeButtonEvent(d,1,down,0)
+            x.XSync(d,0)
+            time.sleep(.1)
+            assert wait("South 0")==s
+        else:
+            key(ord("b"),(1,))
+            key(ord("c"))
+            assert wait("South 1")==s
+            time.sleep(.06)
+            key(ord("c"))
+            key(ord("b"),(0,))
+            assert wait("South 2")==s
         key(0xff1b)
         app.wait(timeout=6)
         stderr = app.stderr.read()
@@ -149,6 +158,72 @@ with sync_playwright() as pw:
     full=save("#log","full.bsir")
     assert len(full)==16400 and replay(full).endswith("South 1")
     assert sp.run(["./replay"],input=profile+full+b"x",capture_output=True).returncode!=0
+    page.reload()
+    page.wait_for_selector("canvas[data-score='0']")
+    page.click("#pad")
+    profile=save("#save","controls.bsip")
+    assert len(profile)==104 and profile==sp.check_output(["./replay"],input=b"\x02")
+    page.click("#apply")
+    page.set_input_files("#load","controls.bsip")
+    page.get_by_text("Focus a panel and press Start",exact=True).wait_for()
+    invalid=bytearray(profile)
+    invalid[88]=2  # valid SDK slot, invalid application slot
+    Path("invalid.bsip").write_bytes(invalid)
+    page.set_input_files("#load","invalid.bsip")
+    page.get_by_text("Invalid or oversized",exact=False).first.wait_for()
+    assert save("#save","kept.bsip")==profile
+    page.evaluate("""()=>{
+        window.pads=[3,7].map(index=>({index,id:'virtual'+index,mapping:'standard',
+            connected:true,axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false}))}));
+        Object.defineProperty(navigator,'getGamepads',{configurable:true,
+            value:()=>{throw new DOMException('denied','SecurityError')}});
+    }""")
+    north.click()
+    page.get_by_text("Controller access denied",exact=True).wait_for()
+    page.evaluate("Object.defineProperty(navigator,'getGamepads',{value:()=>pads})")
+    page.get_by_text("2 visible",exact=False).first.wait_for()
+
+    def sample(change):
+        page.evaluate("async()=>{"+change+";await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}")
+
+    def claim(i):
+        sample(f"pads[{i}].buttons[9].pressed=true")
+        sample(f"pads[{i}].buttons[9].pressed=false")
+
+    claim(0)
+    sample("pads[1].axes[0]=1; pads[0].axes[0]=18431/32767")
+    assert north.get_attribute("data-score")=="0"
+    sample("pads[0].axes[0]=18432/32767; pads[1].axes[0]=0")
+    assert north.get_attribute("data-score")=="1"
+    claim(1)
+    sample("pads[1].axes[0]=1")
+    assert north.get_attribute("data-score")=="2"
+    south.click()
+    claim(1)
+    south.hover()
+    page.mouse.down()
+    sample("pads[1].buttons[0].pressed=true")
+    assert south.get_attribute("data-score")=="1"
+    sample("pads[1].connected=false")
+    sample("pads[1].connected=true")
+    assert south.get_attribute("data-score")=="1"
+    page.evaluate("Object.defineProperty(navigator,'getGamepads',{value:undefined})")
+    page.get_by_text("Controller API unavailable",exact=True).wait_for()
+    page.mouse.up()
+    padlog=save("#log","browser-pad.bsir")
+    assert replay(padlog)=="North 2 South 1"
+    pointer=native(mixed=True)
+    assert replay(pointer)=="North 0 South 0"
+    assert [(src,kind,a) for t,dev,src,kind,a,b in struct.iter_unpack("<QQIIii",pointer[16:])
+            if kind in (9,10)]==[(2,9,1),(2,10,1)]
+    trace=sp.check_output(["./controller"],env={**os.environ,"SDL_VIDEODRIVER":"x11"},text=True)
+    records=[struct.pack("<QQIIii",*map(int,line.split())) for line in trace.splitlines()]
+    log=struct.pack("<4sIII",b"BSIR",65536,len(records),0)+b"".join(records)
+    assert replay(log)=="North 2 South 1"
+    Path("native-pad.bsir").write_bytes(log)
+    page.set_input_files("#inspect","native-pad.bsir")
+    page.get_by_text("North 2 South 1",exact=True).wait_for()
+    print("SDL virtual pads and Chromium Gamepad fixture: claim, cutoff, chord, reconnect, replay passed")
     assert not errors,errors
     browser.close()
 server.shutdown()

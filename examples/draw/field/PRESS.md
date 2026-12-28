@@ -14,7 +14,7 @@ uniform buffer or copied RGBA8 result using the buttons below the canvas.
 The [Blood example](press.blood) owns 19 resources and records 19 commands
 per frame, including a four-byte upload and the final submission marker.
 
-1. [Compute](press.wgsl) loads a selected BGRA8 mip, an R8 intensity and
+1. [Compute](press.wgsl) loads a generated BGRA8 array mip, an R8 intensity and
    an sRGB tint. It writes two palette records and two shape records.
 2. Clear a 1,024-byte uniform buffer. Copy four 16-byte records to offsets
    0, 256, 512 and 768. Clear the last storage record after the copy.
@@ -46,8 +46,27 @@ leaves the table untouched and issues no commands.
   choices are RGBA8, BGRA8, SRGB8 (RGBA8 with sRGB decoding) and R8.
   The caller supplies top-first tightly packed rows, largest level first.
   Halve each dimension with integer division and clamp to one. A chain
-  may stop early. No mip generation, compression or filtering conversion
-  occurs. The example uses explicit integer level loads.
+  may stop early. For arrays and cubes, pack every layer of level zero,
+  then every layer of level one, and so on. Use `view:.Array2D` for 1–256
+  layers or `view:.Cube` for six square faces in +X, −X, +Y, −Y, +Z, −Z
+  order. Plane views have one layer. Each view spans the whole texture.
+* [check_mips](../../../packages/gfx/mip.blood) accepts actual device
+  dimension and array-layer limits and the total source byte length.
+  It checks the SDK cap of 8192 texels per axis and the entire upload
+  range, including the source offset. The returned `MipStatus` separates
+  bad extents, view shapes, level counts, unsupported limits and capacity.
+* `generate_mips` writes the lower levels into the caller's word buffer
+  before upload. Use a four-byte aligned source and linear RGBA8 or
+  BGRA8. Every channel is averaged independently with nearest integer
+  rounding. Odd trailing rows and columns participate. No blending occurs
+  across layers or cube seams. Premultiply alpha first if required. Supply
+  sRGB and R8 chains manually. The example averages checkerboard layers
+  once during setup, then selects both level and layer with **Next mip**.
+* [typed_group](../../../packages/gfx/bindings.blood) pairs four handles
+  with their expected binding kinds, padding unused trailing entries with
+  `.Empty`. The table checks live resource kinds and sample dimensions
+  before host calls. Use `.StorageImage` for a storage texture even for
+  its later sampled read. WebGPU validates actual WGSL layout and access.
 * **uniform_pipeline** accepts one or two dynamic ranges at consecutive
   group-zero bindings. Sizes are 16-byte multiples up to 65,536 bytes.
   Set the second size to zero to omit binding 1. **uniform_offsets** uses

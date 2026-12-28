@@ -1,0 +1,80 @@
+namespace motion_demo
+
+// The sample walks along +X. Sweep the two knee lanes, then sample ground
+// beneath each authored target. The animation package solves both leg chains.
+priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut out:[f32])
+    needs { physics.Solver } fails { std.NotFound,bloodshot.RigError } {
+    for i in 0u64..out.len() { out[i]=0.0 }
+    let p = physics.Vector { x:state[0],y:state[1],z:state[2] }
+    let clearance = 1.0f32
+    for leg in 0u64..2u64 {
+        let z = if leg==0 { -0.12f32 } else { 0.12f32 }
+        let origin = physics.Vector { x:p.x,y:p.y-0.42,z:p.z+z }
+        let hits = w.filtered_sweep_ball(origin,0.09,physics.Vector { x:0.7 },physics.Filter { sensors:false }).get()?
+        if hits.len()>0 && hits[0].distance+0.09<clearance { clearance=hits[0].distance+0.09 }
+    }
+    let weight = if clearance<=0.31 { 0.0f32 } else if clearance>=0.67 { 1.0f32 } else { (clearance-0.31)/0.36 }
+    let j = phase.to_u64()*11
+    let soles = Vec.with_capacity<physics.Vector>(2)
+    for leg in 0u64..2u64 {
+        let stance = if leg==0 { -0.05f32 } else { -0.14f32 }
+        let z = if leg==0 { -0.12f32 } else { 0.12f32 }
+        let x = samples[j+5+leg*4]*weight+stance*(1.0-weight)
+        soles.push(physics.Vector { x:p.x+x,y:p.y-1.01,z:p.z+z })
+    }
+    let feet = character.sample_feet(w,soles,character.FootProbe { above:0.4,below:0.5 }).get()?
+    out[9]=weight
+    let hip = samples[j+2]*weight
+    let offsets = [0.0f32;2]
+    for leg in 0u64..2u64 {
+        if feet[leg] is .Some(g) {
+            out[10+leg]=g.height
+            out[12+leg]=g.hit.normal.y
+            out[14+leg]=match g.kind { .Walkable => 1.0f32,.Steep => 2.0f32,.Blocked => 3.0f32 }
+            if g.kind==.Walkable && (state[9]==1.0 || state[19]>0.0) {
+                let h = if g.height>0.25 { 0.25f32 } else if g.height< -0.25 { -0.25f32 } else { g.height }
+                offsets[leg]=h
+                out[16+leg]=-g.hit.normal.x/g.hit.normal.y
+                if h<hip { hip=h }
+            }
+        }
+    }
+    if hip< -0.23 { hip= -0.23 }
+    out[0]=hip
+    for leg in 0u64..2u64 {
+        let x = soles[leg].x-p.x
+        let y = samples[j+6+leg*4]*weight-0.95*(1.0-weight)+offsets[leg]
+        let joint = animation.reach3d(bloodshot.v3(0.0,hip,0.0),bloodshot.v3(x,y,0.0),bloodshot.v3(1.0,hip,0.0),
+            0.52,0.52,bloodshot.TwoBoneOptions {})?
+        let i = 1+leg*4
+        out[i]=joint.lower.origin.x
+        out[i+1]=joint.lower.origin.y
+        out[i+2]=joint.end.x
+        out[i+3]=joint.end.y
+        out[18+leg]=joint.end.y-y
+    }
+    // Two extra boxes at most in these courses. Use the live bounds for display.
+    for i in 0u32..2u32 {
+        if w.body_at(i+1) is .Some(b) {
+            let c = w.collider(b).get()?
+            let k = 20+i.to_u64()*6
+            out[k]=c.minimum.x
+            out[k+1]=c.minimum.y
+            out[k+2]=c.minimum.z
+            out[k+3]=c.maximum.x
+            out[k+4]=c.maximum.y
+            out[k+5]=c.maximum.z
+        }
+    }
+}
+
+@export("terrain_pose")
+pub fn terrain_pose(id:u32,phase:u32,samples:[f32],state:[f32],mut out:[f32]) -> u32 {
+    if phase>=60 || samples.len()!=660 || state.len()!=24 || out.len()!=32 { return 0 }
+    provide { physics.Solver } {
+        try {
+            terrain(physics.World.from_host_token(id).get()?,phase,samples,state,mut out)?
+            1u32
+        } catch { _ => 0u32 }
+    }
+}
