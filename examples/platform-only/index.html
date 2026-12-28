@@ -23,6 +23,10 @@ const output = document.querySelector("output");
 const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
 const queue = [];
 const app = instance.exports;
+const bins = 251;
+const delays = app.blood_alloc(bins * 4, 4) >>> 0;
+if (!delays) throw Error("Histogram allocation failed");
+new Uint32Array(app.memory.buffer, delays, bins).fill(0);
 const record = document.querySelector("#record");
 const note = document.querySelector("#note");
 const capacity = 16 + 32 * 65536;
@@ -75,7 +79,9 @@ canvas.focus();
 let state = 0, held = 0, presses = 0, releases = 0, running = true;
 function frame() {
   detach.pollPads();
+  const now = BigInt(Math.round(performance.now() * 1e6));
   for (const { kind, a, b, t_ns, sequence } of queue) {
+    if (!app.bs_web_delay(delays, bins, t_ns, now)) throw Error("Invalid event clock");
     if (t_ns < last || sequence !== next++) throw new Error("Out of order");
     last = t_ns;
     if (kind === Kind.Focus) active = true;
@@ -100,14 +106,20 @@ function frame() {
   context.textAlign = "center";
   context.fillText(held ? "Action down" : "Action up", canvas.width / 2, canvas.height / 2);
   const metrics = detach.metrics();
+  const monitor = detach.monitor();
+  const screenSize = monitor.status === 1 ? "Display " + monitor.words[2] + "×" + monitor.words[3] :
+    "Display information unavailable";
+  const p95 = app.bs_web_percentile_ms(delays, bins, 95);
+  const delay = p95 < 0 ? "No samples" : "Queue p95 bin " + p95 + (p95 === 250 ? "+" : "") + " ms";
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
-    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible"].join(" · ");
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, screenSize].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {
     canvas.removeEventListener("keydown", control);
     detach();
+    app.blood_free(delays, bins * 4);
     finish("Stopped");
     record.disabled = true;
   }

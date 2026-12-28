@@ -550,3 +550,21 @@ uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden) {
     s->hidden = hidden;
     return 1;
 }
+
+// Query a fresh snapshot. Display indices may change between calls.
+int32_t bs_window_monitor(uint32_t id, int32_t index, int32_t *words, size_t count) {
+    SDL_Window *window = bs_window_borrow(id);
+    if (!window || !words || count != 7) return -1;
+    int displays = SDL_GetNumVideoDisplays();
+    if (displays < 0) return -1;
+    if (index < -1 || (index >= 0 && index >= displays)) return -2;
+    if (!displays) return 0;
+    if (index == -1) index = SDL_GetWindowDisplayIndex(window);
+    SDL_DisplayMode mode;
+    if (index < 0 || index >= displays || SDL_GetCurrentDisplayMode(index, &mode)) return -1;
+    SDL_Rect usable;
+    if (SDL_GetDisplayUsableBounds(index, &usable)) usable = (SDL_Rect){0};
+    int32_t snapshot[7] = {index, displays, mode.w, mode.h, mode.refresh_rate, usable.w, usable.h};
+    memcpy(words, snapshot, sizeof snapshot);
+    return 1;
+}

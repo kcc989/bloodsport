@@ -235,6 +235,15 @@ export function attach(canvas, emit, config = null) {
     cursorChanged = true;
     return 1;
   };
+  // Baseline Screen does not enumerate monitors or request extra permissions.
+  detach.monitor = (index = -1) => {
+    if (options.signal.aborted) return {status:-1};
+    if (!Number.isInteger(index) || index < -1) return {status:-2};
+    if (index !== -1 || !capabilities(canvas).display) return {status:0};
+    if (!(screen.width > 0 && screen.height > 0)) return {status:-1};
+    return {status:1, words:Int32Array.of(-1, 0, screen.width, screen.height, 0,
+                                         screen.availWidth, screen.availHeight)};
+  };
   detach.suspended = suspended;
   detach.metrics = () => {
     if (options.signal.aborted || !capabilities(canvas).display) return null;

@@ -1,0 +1,41 @@
+namespace platform
+
+/// One-millisecond bins. The final bin also counts all larger values.
+/// Use one clock domain and a zeroed caller-owned histogram.
+pub fn observe_delay(mut bins: [u32], stamp_ns: u64, now_ns: u64) -> bool {
+    if bins.len() == 0 || bins.len() > 65536 || stamp_ns > now_ns { return false }
+    let ms = (now_ns - stamp_ns) / 1000000u64
+    let i = if ms < bins.len() { ms } else { bins.len() - 1u64 }
+    if bins[i] == 0xffffffffu32 { return false }
+    bins[i] += 1u32
+    true
+}
+
+/// Lower bound in milliseconds for a nearest-rank percentile, 1 through 100.
+pub fn delay_ms(bins: [u32], percentile: u32) -> Option<u32> {
+    if percentile < 1 || percentile > 100 || bins.len() > 65536 { return .None }
+    let n = 0u64
+    for i in 0..bins.len() { n += bins[i].to_u64() }
+    if n == 0u64 { return .None }
+    let rank = (n * percentile.to_u64() + 99u64) / 100u64
+    let seen = 0u64
+    for i in 0..bins.len() {
+        seen += bins[i].to_u64()
+        if seen >= rank { return .Some(i.to_u32()) }
+    }
+    .None
+}
+
+test "delay distinguishes an invalid clock from zero, and reports a bounded tail" {
+    let bins: [u32; 4] = [0; 4]
+    assert delay_ms(bins, 95) is .None
+    assert !observe_delay(mut bins, 9u64, 8u64)
+    for _ in 0..19 { assert observe_delay(mut bins, 10u64, 2000009u64) }
+    assert observe_delay(mut bins, 0u64, 0xffffffffffffffffu64)
+    assert bins[1] == 19 && bins[3] == 1
+    if delay_ms(bins, 95) is .Some(p) { assert p == 1 } else { assert false }
+    if delay_ms(bins, 99) is .Some(p) { assert p == 3 } else { assert false }
+    bins[0] = 0xffffffffu32
+    assert !observe_delay(mut bins, 0u64, 0u64)
+    assert delay_ms(bins, 101) is .None
+}

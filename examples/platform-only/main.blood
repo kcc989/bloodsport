@@ -1,6 +1,6 @@
 namespace platform_only
 
-priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs { std.sys.Clock, platform_native.Host } {
+priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut delays: [u32]) needs { std.sys.Clock, platform_native.Host } {
     let text: [u8; 1024] = [0u8; 1024]
     let typing = false
     let total = 0u64
@@ -35,6 +35,10 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
                     continue
                 }
                 _ => continue
+            }
+            if !platform.observe_delay(mut delays, event.t_ns, platform_native.Host.now_ns()) {
+                window.closed = true
+                break
             }
             if !typing && event.kind is .Up && event.a == 23 {
                 typing = platform_native.text_input(handle, true)
@@ -98,8 +102,17 @@ pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     provide { platform_native.Host } {
         let window = platform.Window { width: 480, height: 300 }
         if platform_native.create(platform.WindowConfig { width: window.width, height: window.height }) is .Some(handle) {
-            run(handle, mut window)
+            if platform_native.monitor(handle, -1) is .Available(info) {
+                std.sys.Stdio.write_out("Display ${info.display.width}x${info.display.height}\n")?
+            } else {
+                std.sys.Stdio.write_out("Display information unavailable\n")?
+            }
+            let delays: [u32; 251] = [0; 251]
+            run(handle, mut window, mut delays)
             platform_native.close(move handle)
+            if platform.delay_ms(delays, 95) is .Some(ms) {
+                std.sys.Stdio.write_out("Queue p95 bin ${ms} ms (250+ last)\n")?
+            }
             std.sys.Stdio.write_out("Closed at ${window.width}x${window.height}\n")?
         } else {
             std.sys.Stdio.write_out("Window unavailable\n")?

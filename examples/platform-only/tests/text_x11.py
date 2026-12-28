@@ -78,6 +78,9 @@ try:
     wait("Action up")
     key(0xff1b)
     output = app.communicate(timeout=10)[0]
+    assert re.search(r"Queue p95 bin [0-9]+ ms", output), output
+    assert "Display 1024x768" in output, output
+    print(output)
     assert app.returncode == 0 and "Closed at 620x320" in output, output
 finally:
     if app.poll() is None:
