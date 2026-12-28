@@ -1,0 +1,62 @@
+namespace bs_replay
+
+/// Payload stays opaque to the runner. Applications own version checks,
+/// migration and validation of the decoded state before resuming a loop.
+@derive(std.Json)
+pub struct Snapshot {
+    pub schema: str
+    pub payload: str
+}
+
+pub fn save<T: std.Json>(schema: str, state: T) -> Snapshot {
+    Snapshot { schema: schema.clone(), payload: std.json.encode(state) }
+}
+
+pub fn restore<T: std.Json>(snapshot: Snapshot, schema: str) -> Option<T> fails { std.json.Bad } {
+    if snapshot.schema != schema { return .None }
+    .Some(std.json.decode<T>(snapshot.payload)?)
+}
+
+/// Portable diagnostic fingerprint over UTF-8 bytes, including the length.
+pub fn fingerprint(text: str) -> FrameHash {
+    let bytes = std.bytes.of_str(text)
+    let h = fold(seed(), bytes.len(), WY_S3)
+    for i in 0..bytes.len() { h = fold(h, i, bytes[i].to_u64()) }
+    h
+}
+
+/// Resume after a completed tick. Requests contain only the remaining inputs.
+/// The first invocation has no snapshot and uses tick zero.
+@derive(std.Json)
+pub struct Request {
+    pub start: u64
+    pub previous: FrameHash
+    pub snapshot: Option<Snapshot>
+    pub commands: Vec<str>
+}
+
+pub fn state_hash(snapshot: Snapshot) -> FrameHash {
+    let state = fingerprint(snapshot.payload)
+    fold(fingerprint(snapshot.schema), state.lo, state.hi)
+}
+
+pub fn record_json(previous: FrameHash, tick: u64, command: str, snapshot: Snapshot) -> Checkpoint {
+    let input = fingerprint(command)
+    Checkpoint {
+        tick
+        input_hash: fold(fold(previous, tick, input.lo), input.hi, WY_S0)
+        state_hash: state_hash(snapshot)
+    }
+}
+
+test "snapshot roundtrip checks schema before decoding" {
+    let state: Vec<str> = ["a", "nested"]
+    let saved = save("fixture.v1", state)
+    assert restore<Vec<str>>(saved, "fixture.v2")? is .None
+    if restore<Vec<str>>(saved, "fixture.v1")? is .Some(decoded) {
+        assert decoded[1] == "nested"
+    } else { assert false }
+    assert fingerprint("a") != fingerprint("b")
+    let request = std.json.decode<Request>("{\"start\":0,\"previous\":{\"lo\":0,\"hi\":0},\"snapshot\":null,\"commands\":[]}")?
+    assert request.snapshot is .None
+}

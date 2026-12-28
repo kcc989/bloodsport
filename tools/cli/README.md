@@ -12,6 +12,8 @@ tools/cli/bloodsport run --example platformer --record jump.json
 tools/cli/bloodsport inspect jump.json --stream player.height --ticks 7:10
 ```
 
+## Scalar examples (v1)
+
 Record files must be new. Use `--inputs path.json` with `run` for a JSON array
 of 1–100,000 integer commands, one per simulation tick. Defaults exercise
 movement and a buffered jump. Both applications own initialization and stepping.
@@ -22,7 +24,7 @@ movement and a buffered jump. Both applications own initialization and stepping.
 * **platformer** is a vertical jump simulation. 1 requests a jump and 0 waits.
   Each command drives one step. An application-owned body vector uses a
   generational ID and accepts jump requests for three ticks including the press.
-  Its snapshot covers height, biased velocity and request start/duration.
+  Its state hash covers height, biased velocity and request start/duration.
 
 The Python launcher builds a temporary Blood workspace containing only the selected
 packages, invokes the native entry and captures its stdout. Add examples explicitly
@@ -32,7 +34,63 @@ application-selected scalar streams are visible. The v1 trace stores example,
 inputs and ticks with cumulative input hashes, post-update state hashes and samples.
 Preserve unsigned 64-bit JSON integers when editing. Replay starts at initialization
 and compares all ticks against the current binary. Hashes are diagnostic and provide
-no authentication. There is no snapshot restore, live control, GPU or video capture.
+no authentication. The v1 examples have no snapshot restore. All examples are headless.
+
+## Structured replay and restoration (v2)
+
+```sh
+tools/cli/bloodsport run --example dispatch --record queue.json
+tools/cli/bloodsport inspect queue.json --list
+tools/cli/bloodsport inspect queue.json --snapshot 0
+tools/cli/bloodsport inspect queue.json --stream queue.released --ticks 1:3
+tools/cli/bloodsport replay queue.json --from-tick 1
+```
+
+The [dispatch fixture](dispatch/main.blood) owns a pending deadline vector and
+a logical clock. Each input schedules jobs relative to the current time, then
+advances by an arbitrary interval (including zero), emitting all due deadlines in
+insertion order. For example, use
+`[{"advance":2,"delays":[5]},{"advance":3,"delays":[]}]` as the inputs file.
+Delays and advances are unsigned integers up to 1,000,000. At most 256 jobs may
+be queued including arrivals. The interval stream is logical time, not CPU time.
+
+`--from-tick N` passes the post-update snapshot and input hash from tick N−1
+and **only** the remaining commands to the adapter. It compares the restored
+state hash before comparing the suffix checkpoints, snapshots and streams.
+The prefix is trusted. Omit the option to verify the full recording from startup.
+A v2 trace includes every serialized snapshot, so use short captures and exclude
+private state. Replay depends on matching application schemas, deterministic
+serialization and compatible backend settings.
+
+### Register an application for one invocation
+
+```sh
+tools/cli/bloodsport run --example my-app --adapter ./my-program --inputs commands.json --record app.json
+tools/cli/bloodsport replay app.json --adapter ./my-program --from-tick 1
+```
+
+Choose a non-built-in example name. The runner executes the explicitly selected
+trusted program with your permissions, with no shell or arguments. The trace
+cannot select an executable path. Offline inspection needs no program. Use
+the [Blood request and snapshot types](../../extras/replay/snapshot.blood)
+and [observation helpers](../inspector/observe.blood), or implement this wire format.
+
+1. Read one JSON request on stdin. `start` is the zero-based tick, `previous` is
+   a pair of unsigned 64-bit fields `lo` and `hi` (both zero at startup),
+   `snapshot` is null or an object with string fields `schema` and `payload`
+   (serialized JSON), and `commands` is an array of JSON strings, each encoding
+   one application input. Commands use Python JSON with sorted keys, ASCII
+   escaping, compact separators and finite numbers. Maximum request size is
+   16 MiB and the recording may contain 1–100,000 commands.
+2. Initialize or restore and validate the state, including schema and invariants.
+   Write its hash as the first JSON line on stdout. Use diagnostics on stderr.
+3. For each input write one JSON line with `checkpoint` (tick, input_hash,
+   state_hash), `snapshot` and `streams`. Hash the full post-update state.
+   Each stream entry has a name in `stream`, matching `tick`, `kind` and
+   a JSON string in `payload`. Use `counter` for integers, `event` for any
+   JSON data, or `span` for unsigned start/end pairs with end ≥ start.
+   The recorded trace exposes decoded observation payloads under `value`.
+   Snapshot payloads remain strings to preserve application serialization.
 
 ## Provenance and measurement
 

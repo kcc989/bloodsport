@@ -9,6 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+import adapters
+
 ROOT = Path(__file__).resolve().parents[2]
 # Each registration specifies its optional dependencies, command range and demo.
 APPS = {
@@ -22,6 +25,9 @@ def stage(directory, apps):
     """Isolate examples from unrelated workspace members and build outputs."""
     paths = {"extras/replay", "tools/inspector"}
     for app in apps:
+        if app == "dispatch":
+            paths.add("tools/cli/dispatch")
+            continue
         paths.add(f"examples/{app}")
         paths.update(f"extras/{dep}" for dep in APPS[app][0])
     for path in paths:
@@ -62,33 +68,60 @@ def execute(directory, app, commands):
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
 
 
+def launch(directory, app, commands, adapter, start=0, prior=None):
+    if app in APPS or app == "dispatch":
+        if adapter:
+            raise ValueError("choose a distinct name for an external adapter")
+        stage(directory, [app])
+        if app in APPS:
+            return execute(directory, app, commands)
+        blood(directory, "build", "bs_dispatch.main", "-o", "dispatch")
+        adapter = directory / "dispatch"
+    elif not adapter:
+        raise ValueError("external example requires an explicit --adapter executable")
+    return adapters.execute_adapter(adapter, app, commands, start, prior)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     for cmd in ("check", "test"):
         subs.add_parser(cmd)
     run = subs.add_parser("run")
-    run.add_argument("--example", required=True, choices=APPS)
+    run.add_argument("--example", required=True)
     run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
     run.add_argument("--record", type=Path, help="create a new headless trace")
-    subs.add_parser("replay").add_argument("trace", type=Path)
+    replay = subs.add_parser("replay")
+    replay.add_argument("trace", type=Path)
+    replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
+    for command in (run, replay):
+        command.add_argument("--adapter", type=Path, help="trusted external v2 program")
     inspect = subs.add_parser("inspect")
     inspect.add_argument("trace", type=Path)
-    inspect.add_argument("--stream", required=True)
+    mode = inspect.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--stream")
+    mode.add_argument("--list", action="store_true")
+    mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         if args.command in ("check", "test"):
-            stage(directory, APPS)
+            stage(directory, [*APPS, "dispatch"])
             blood(directory, args.command)
             return
         if args.command == "run":
             app = args.example
-            commands = json.loads(args.inputs.read_text()) if args.inputs else APPS[app][2]
-            stage(directory, [app])
-            result = execute(directory, app, commands)
+            if args.inputs:
+                commands = json.loads(args.inputs.read_text())
+            elif app in APPS:
+                commands = APPS[app][2]
+            elif app == "dispatch":
+                commands = adapters.DEMO
+            else:
+                raise ValueError("external example requires --inputs")
+            result = launch(directory, app, commands, args.adapter)
             if args.record:
                 with args.record.open("x") as file:
                     json.dump(result, file)
@@ -96,24 +129,44 @@ def main():
             return
         trace = json.loads(args.trace.read_text())
         app = trace["example"]
-        if trace["format"] != FORMAT or app not in APPS:
+        legacy = trace["format"] == FORMAT
+        if ((legacy and app not in APPS) or
+                (not legacy and (trace["format"] != adapters.FORMAT or app in APPS))):
             raise ValueError("unsupported format or example")
+        ticks = trace["ticks"]
+        if not isinstance(ticks, list) or not ticks or len(ticks) != len(trace["inputs"]):
+            raise ValueError("incomplete trace")
         if args.command == "inspect":
+            if args.snapshot is not None:
+                if legacy or not 0 <= args.snapshot < len(ticks):
+                    raise ValueError("no snapshot at requested tick")
+                print(json.dumps(ticks[args.snapshot]["snapshot"]))
+                return
             lo, hi = map(int, args.ticks.split(":"))
-            samples = [t["sample"] for t in trace["ticks"] if
-                       t["sample"]["stream"] == args.stream and lo <= t["tick"] <= hi]
+            samples = [sample for t in ticks if lo <= t["tick"] <= hi
+                       for sample in ([t["sample"]] if legacy else t["streams"])
+                       if args.list or sample["stream"] == args.stream]
             if not samples:
                 raise ValueError("no samples in requested stream and range")
+            if args.list:
+                print(json.dumps(sorted({sample["stream"] for sample in samples})))
+                return
             for sample in samples:
                 print(json.dumps(sample))
             return
-        stage(directory, [app])
-        result = execute(directory, app, trace["inputs"])
-        for i, (expected, actual) in enumerate(zip(trace["ticks"], result["ticks"], strict=True)):
-            for key in ("tick", "input_hash", "state_hash", "sample"):
-                if json.dumps(expected[key], sort_keys=True) != json.dumps(actual[key], sort_keys=True):
+        start = args.from_tick
+        if not 0 <= start < len(ticks) or (legacy and start):
+            raise ValueError("no resume checkpoint for requested tick")
+        result = launch(directory, app, trace["inputs"], args.adapter, start,
+                        ticks[start - 1] if start else None)
+        if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
+            raise ValueError("initial state hash mismatch")
+        fields = ("sample",) if legacy else ("snapshot", "streams")
+        for i, (expected, actual) in enumerate(zip(ticks[start:], result["ticks"], strict=True), start):
+            for key in ("tick", "input_hash", "state_hash", *fields):
+                if adapters.canonical(expected[key]) != adapters.canonical(actual[key]):
                     raise ValueError(f"{key} mismatch at tick {i}")
-        print(f"verified {len(result['ticks'])} ticks")
+        print(f"verified {len(result['ticks'])} ticks starting at {start}")
 
 
 if __name__ == "__main__":

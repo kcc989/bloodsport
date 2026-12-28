@@ -1,0 +1,9 @@
+Package {
+    name: "bs_dispatch"
+    entry: "bs_dispatch.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bs_replay" }
+        Dep { name: "bs_inspector" }
+    ]
+}
