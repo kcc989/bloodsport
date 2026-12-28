@@ -6,6 +6,8 @@ priv fn triangle() -> Vec<u8> {
     json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":36}],")
     json.push_str("\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],")
     json.push_str("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0],\"max\":[1,1,0]}],")
+    json.push_str("\"nodes\":[{\"children\":[1],\"scale\":[2,1,1]},{\"mesh\":0,\"translation\":[3,0,0]}],")
+    json.push_str("\"scenes\":[{\"nodes\":[0]}],")
     json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")
     while json.len() % 4 != 0 { json.push_byte(32u8) }
     let bytes = std.bytes.Bytes.new()
@@ -36,4 +38,15 @@ test "reject truncated GLB, missing primitive and non-finite positions" {
             catch { bloodshot.Error { .. } => true }
         assert rejected
     }
+}
+
+test "scene metadata preserves hierarchy and the caller can share a mesh" {
+    let data = triangle()
+    let instances = assets.load_scene(data.view_of(),.None)?
+    assert instances.len() == 1 && instances[0].node == 1
+    assert instances[0].world.origin.x == 6.0 && instances[0].base[3] == 1.0
+    assert assets.load_colors(data.view_of(),assets.Primitive {})?.len() == 0
+    let invalid = try { let _ = assets.load_scene(data.view_of(),.Some(1))?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert invalid
 }

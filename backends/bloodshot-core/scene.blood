@@ -1,0 +1,137 @@
+namespace bloodshot
+
+/// Absolute byte range in the supplied GLB. The caller owns image decoding.
+@derive(Copy)
+pub struct ImageRange {
+    pub start: u64, pub length: u64, pub png: bool
+    pub wrap_u: Wrap3D, pub wrap_v: Wrap3D
+}
+
+@derive(Copy)
+pub struct ScenePart {
+    pub node: u64, pub mesh: u64, pub part: u64, pub world: Transform3D
+    pub material: Option<u64>, pub base: [f32;4] = [1.0;4]
+    pub metallic: f32 = 1.0, pub roughness: f32 = 1.0
+    pub image: Option<ImageRange> = .None
+}
+
+priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo) -> ImageRange fails { Error } {
+    if info.texCoord != 0 || info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
+    let texture = doc.textures[info.index]
+    let source = texture.source
+    if source >= doc.images.len() { fail invalid("scene: invalid image index") }
+    let sampler = GlbSampler {}
+    if texture.sampler is .Some(i) {
+        if i >= doc.samplers.len() { fail invalid("scene: invalid sampler") }
+        sampler = doc.samplers[i]
+    }
+    let image = doc.images[source]
+    if image.uri is .Some(_) || image.bufferView >= doc.bufferViews.len() {
+        fail err(ErrorKind.Io,"glTF: expected an embedded image bufferView")
+    }
+    let v = doc.bufferViews[image.bufferView]
+    if v.buffer != 0 || v.byteStride != 0 || v.byteLength < 8 || v.byteLength > 268_435_456 ||
+        v.byteOffset > bin.len || v.byteLength > bin.len-v.byteOffset {
+        fail err(ErrorKind.Io,"glTF: invalid image view")
+    }
+    let data = bin[v.byteOffset..v.byteOffset+v.byteLength]
+    let png = image.mimeType == "image/png" && std.bytes.load_u32_le(data,0) == 0x474e5089u32 &&
+              std.bytes.load_u32_le(data,4) == 0x0a1a0a0du32
+    let jpeg = image.mimeType == "image/jpeg" && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8
+    if !png && !jpeg { fail err(ErrorKind.Io,"glTF: expected embedded PNG or JPEG with matching MIME type") }
+    ImageRange { start:start+v.byteOffset, length:v.byteLength, png,
+        wrap_u:glb_wrap(sampler.wrapS)?, wrap_v:glb_wrap(sampler.wrapT)? }
+}
+
+priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part: u64,
+    world: Transform3D) -> ScenePart fails { Error } {
+    let prim = doc.meshes[mesh].primitives[part]
+    if prim.mode != 4 { fail invalid("scene: expected triangle primitive") }
+    let out = ScenePart { node, mesh, part, world, material:prim.material }
+    if prim.material is .Some(id) {
+        if id >= doc.materials.len() { fail invalid("scene: invalid material") }
+        if doc.materials[id].pbrMetallicRoughness is .Some(p) {
+            if p.baseColorFactor is .Some(a) {
+                let rgb = glb_rgb(a.view_of(),4)?
+                out.base = [rgb.x,rgb.y,rgb.z,a[3]]
+            }
+            if !glb_unit(p.metallicFactor) || !glb_unit(p.roughnessFactor) { fail invalid("scene: invalid factors") }
+            out.metallic = p.metallicFactor
+            out.roughness = p.roughnessFactor
+            if p.baseColorTexture is .Some(info) {
+                if prim.attributes.TEXCOORD_0 is .None { fail invalid("scene: missing UVs") }
+                out.image = .Some(base_map(doc,bin,start,info)?)
+            }
+        }
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct SceneRequirements { extensionsRequired: Vec<str> = [] }
+
+/// Return metadata only. Repeated mesh instances can share one geometry decode.
+pub fn scene_parts(data: [u8], selected: Option<u64>) -> Vec<ScenePart> fails { Error } {
+    let (doc,start) = glb_document(data)?
+    if selected is .Some(i) { doc.scene = .Some(i) }
+    placements(doc,data[20..start-8],data[start..start+doc.buffers[0].byteLength],start)?
+}
+
+priv fn external_doc(json: [u8], uri: str, bin: [u8]) -> GlbRoot fails { Error } {
+    let doc = gltf_json(json)?
+    let name = doc.buffers[0].uri ?? ""
+    let size = doc.buffers[0].byteLength
+    if name.len==0 || name!=uri || size>bin.len {
+        fail err(ErrorKind.Io,"glTF: missing, mismatched or short external buffer")
+    }
+    doc
+}
+
+/// Caller resolves the declared buffer. Image ranges are relative to bin.
+pub fn external_scene(json: [u8], uri: str, bin: [u8], selected: Option<u64>) -> Vec<ScenePart> fails { Error } {
+    let doc = external_doc(json,uri,bin)?
+    if selected is .Some(i) { doc.scene = .Some(i) }
+    placements(doc,json,bin[0..doc.buffers[0].byteLength],0)?
+}
+
+pub fn external_primitive(json: [u8], uri: str, bin: [u8], mesh: u64, part: u64) -> Mesh3D fails { Error } {
+    let doc = external_doc(json,uri,bin)?
+    if mesh >= doc.meshes.len() || part >= doc.meshes[mesh].primitives.len() { fail invalid("scene: missing part") }
+    let prim = doc.meshes[mesh].primitives[part]
+    if prim.mode != 4 { fail invalid("scene: expected triangles") }
+    glb_triangles(doc,bin[0..doc.buffers[0].byteLength],prim)?
+}
+
+priv fn placements(doc: GlbRoot, json: [u8], bin: [u8], start: u64) -> Vec<ScenePart> fails { Error } {
+    let required = try { std.json.decode_bytes<SceneRequirements>(json)? }
+        catch { std.json.Bad { .. } => fail invalid("scene: invalid requirements") }
+    if required.extensionsRequired.len() != 0 { fail invalid("scene: unsupported required extension") }
+    let placed = glb_placements(doc)?
+    let out: Vec<ScenePart> = []
+    for p in placed {
+        for j in 0..doc.meshes[p.index].primitives.len() {
+            out.push(describe(doc,bin,start,p.node,p.index,j,p.world)?)
+        }
+    }
+    out
+}
+
+/// Linear RGB and optional alpha. An absent COLOR_0 returns an empty vector.
+pub fn vertex_colors(data: [u8], mesh: u64, part: u64) -> Vec<[f32;4]> fails { Error } {
+    let (doc,start) = glb_document(data)?
+    if mesh >= doc.meshes.len() || part >= doc.meshes[mesh].primitives.len() { fail invalid("scene: missing part") }
+    let a = doc.meshes[mesh].primitives[part].attributes
+    let bin = data[start..start+doc.buffers[0].byteLength]
+    let out: Vec<[f32;4]> = []
+    if a.COLOR_0 is .Some(id) {
+        let rgb = glb_stream(doc,id,"COLOR_0",bin.len)?
+        if rgb.count != glb_stream(doc,a.POSITION,"VEC3",bin.len)?.count { fail invalid("scene: color count") }
+        for i in 0..rgb.count {
+            let c = glb_tint(bin,rgb,i)?
+            let alpha = if rgb.channels == 4 { glb_float(bin,rgb.start+i*rgb.step+3*rgb.bytes,rgb.bytes)? }
+                else { 1.0f32 }
+            out.push([c.x,c.y,c.z,alpha])
+        }
+    }
+    out
+}

@@ -1,0 +1,57 @@
+namespace asset_demo
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bloodshot.Error } {
+    let box = std.sys.Fs.read("BoxTextured.glb")?
+    let scene = assets.load_scene(box.view_of(),.None)?
+    assert scene.len() == 1 && scene[0].node == 1 && scene[0].world.y.z == -1.0
+    assert scene[0].metallic == 0.0 && scene[0].roughness == 1.0
+    if scene[0].image is .Some(png) {
+        assert png.png && box[png.start] == 137u8 && png.length > 100
+    } else { assert false }
+    let mesh = assets.load_glb(box.view_of(),assets.Primitive {})?
+    assert mesh.positions.len() == 24 && mesh.indices.len() == 36
+    let json = std.sys.Fs.read("external.gltf")?
+    let bin = std.sys.Fs.read("box.bin")?
+    let uri = "parts/box.bin"
+    let external = assets.load_external_scene(json.view_of(),uri,bin.view_of(),.None)?
+    if external[0].image is .Some(png) {
+        assert bin[png.start] == 137u8 && png.start+png.length <= bin.len()
+    } else { assert false }
+    let same = assets.load_external_mesh(json.view_of(),uri,bin.view_of(),assets.Primitive {})?
+    for i in 0..24 { assert same.positions[i].sub(mesh.positions[i]).length() == 0.0 }
+    let mismatch = try { let _ = assets.load_external_scene(json.view_of(),"box.bin",bin.view_of(),.None)?; false }
+        catch { bloodshot.Error { .. } => true }
+    let short = try { let _ = assets.load_external_mesh(json.view_of(),uri,bin[0..bin.len()-1],assets.Primitive {})?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert mismatch && short
+    let multiple = std.sys.Fs.read("multiple.glb")?
+    let parts = assets.load_scene(multiple.view_of(),.Some(0))?
+    assert parts.len() == 4 && parts[3].node == 2 && parts[3].part == 1
+    assert parts[3].base[0] == 0.25 && parts[3].base[3] == 0.5 && parts[3].world.origin.z == -2.0
+    assert assets.load_scene(multiple.view_of(),.Some(1))?.len() == 0
+    for i in 0..8 {
+        let bytes = std.sys.Fs.read("bad$i.glb")?
+        let rejected = try { let _ = assets.load_scene(bytes.view_of(),.None)?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
+    let invalid = std.sys.Fs.read("badColor.glb")?
+    let bad = try { let _ = assets.load_colors(invalid.view_of(),assets.Primitive {})?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert bad
+    let color = std.sys.Fs.read("BoxVertexColors.glb")?
+    let rgba = assets.load_colors(color.view_of(),assets.Primitive {})?
+    let cube = assets.load_glb(color.view_of(),assets.Primitive {})?
+    assert rgba.len() == 24
+    for i in 0..24 {
+        let p = cube.positions[i]
+        assert rgba[i][0] == p.x && rgba[i][1] == p.y && rgba[i][2] == p.z && rgba[i][3] == 1.0
+    }
+    for bits in [8u64,16u64] {
+        let data = std.sys.Fs.read("rgba$bits.glb")?
+        let rows = assets.load_colors(data.view_of(),assets.Primitive {})?
+        let alpha = if bits == 8 { 128.0f32/255.0 } else { 32768.0f32/65535.0 }
+        assert rows[23][0] == 0.0 && rows[23][1] == 1.0 && rows[23][3] == alpha
+    }
+    std.sys.Stdio.write_out("2 Khronos GLBs, 4 instances of primitives, 2 normalized color formats, 8 invalid scenes rejected\n")?
+}
