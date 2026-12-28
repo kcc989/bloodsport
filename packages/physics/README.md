@@ -60,6 +60,32 @@ after mutation or stepping rebuilds the query index.
   an empty vector. Use a sweep when ties matter, as ray ties follow Rapier
   traversal order.
 
+## Virtual capsule controller
+
+`World.move_capsule(shape, center, desired, seconds)` runs Rapier's
+KinematicCharacterController against the current scene. The application
+owns position and velocity. Pass a desired displacement in meters and
+add the returned displacement to the center. Gravity, input, acceleration,
+turning and drag belong to the caller. The query creates no rigid body,
+applies no impulses and advances no time. Start clear of obstacles. Sensors
+are ignored. The mask selects obstacle memberships.
+
+The capsule is aligned to the normalized up vector. Its height is twice
+the sum of radius and half_segment. Both lengths must be in [0.001, 10000].
+Use a nonzero up vector, a clearance offset at least 0.00001 m and below
+the radius, and a duration of 0.000001 to 1 second. Configure slope angles
+in radians with 0 ≤ climb_angle ≤ slide_angle ≤ π/2. A positive step_height
+enables automatic stepping over non-dynamic obstacles with at least
+step_width of space. A positive snap enables ground snapping. Both
+default to off. Invalid inputs return None.
+
+Movement includes grounding, slope sliding and an owned list of obstacle
+handles and world-space normals in Rapier sweep order. A surface can be
+hit more than once. A step can use some horizontal travel and briefly lift
+the capsule above the surface. Include downward motion when appropriate
+to settle onto it. See the curb test in [tests.blood](tests.blood) and the
+landing fixture in [replay.blood](../../examples/physics/replay.blood).
+
 ## Scope and measurements
 
 [Audit and pinned measurements](../../backends/physics-rapier/reuse.json)

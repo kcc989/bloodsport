@@ -13,7 +13,7 @@
     "source": "https://crates.io/crates/rapier3d/0.22.0",
     "license": "Apache-2.0",
     "lock": "Cargo.lock",
-    "paths": ["src/pipeline/physics_pipeline.rs", "src/pipeline/query_pipeline/mod.rs", "src/geometry/narrow_phase.rs"],
+    "paths": ["src/pipeline/physics_pipeline.rs", "src/pipeline/query_pipeline/mod.rs", "src/geometry/narrow_phase.rs", "src/control/character_controller.rs"],
     "integration": "scalar C ABI, native static library or separate WASM module",
     "features": ["default", "enhanced-determinism"],
     "tested_targets": ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"],
