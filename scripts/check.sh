@@ -12,8 +12,8 @@ mkdir -p target
 "$blood" check
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
-    examples/{animation,audio,custom-world,hello,nav,platformer} extras \
-    packages/{animation,assets,audio,input,nav,platform} tools/inspector vendor/blood/pkg/audio
+    examples/{animation,audio,custom-world,draw,hello,nav,platformer} extras \
+    packages/{animation,assets,audio,gfx,input,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
 "$blood" run demo.main
 "$blood" build audio_demo.main -o target/mix

@@ -5,7 +5,7 @@ root = Path(__file__).resolve().parents[1]
 roots = ("backends", "examples", "extras", "packages", "tools")
 members = [p.parent.relative_to(root).as_posix()
            for base in roots for p in (root / base).glob("*/package.blood")]
-members.append("vendor/blood/pkg/audio")
+members.extend(["tools/cli/dispatch", "vendor/blood/pkg/audio"])
 print('Workspace {\n    toolchain: "0.0.25"\n    members: [')
 for path in sorted(members):
     print(f'        "{path}",')

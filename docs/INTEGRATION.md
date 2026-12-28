@@ -14,12 +14,12 @@ include portable tests in `scripts/check.sh`.
 
 | Path | Role |
 | --- | --- |
-| packages/{animation,assets,audio,input,nav,physics,platform} | Public interfaces and typed services |
+| packages/{animation,assets,audio,gfx,input,nav,physics,platform} | Public interfaces and typed services |
 | backends/{bloodshot-core,headless,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
-| tools/{cli,inspector} | Headless runner and trace inspection |
-| examples/{animation,audio,custom-world,hello,nav,physics,platform-only,platformer} | Application-owned entry points |
+| tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |
+| examples/{animation,audio,custom-world,draw,hello,nav,physics,platform-only,platformer} | Application-owned entry points |
 | vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
 
 ## Host boundaries
