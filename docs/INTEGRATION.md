@@ -8,7 +8,8 @@ starts a loop on import. A headless consumer can select only its capabilities.
 `workspace.blood` lists development members. Add a first-level directory
 with a unique package name and an explicit `package.blood`, then run
 `python3 scripts/workspace.py > workspace.blood` from the repository root.
-Regenerate after merging concurrent additions. Declare dependencies and
+Regenerate after merging concurrent additions. Include each new directory
+in [the reuse index](reuse.json) and run `python3 scripts/check-reuse.py`. Declare dependencies and
 minimum grants in each manifest. Add an independent consumer check and
 include portable tests in `scripts/check.sh`.
 

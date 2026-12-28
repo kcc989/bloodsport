@@ -1,5 +1,14 @@
 # Reuse ledger
 
+[The machine-readable index](reuse.json) maps SDK, example and tool
+directories to their integration method, detailed source records,
+benchmark command and limits. The top-level targets describe the SDK.
+Consult each record for the targets actually exercised. After adding a
+directory or updating a dependency, stage it in Git, update the index
+and run `python3 scripts/check-reuse.py`. This checks directory coverage,
+record paths, structured Blood and Bloodshot revisions, and dependency
+lock hashes. It does not inspect legal terms or execute benchmarks.
+
 [Bloodshot at 9cd73ba](https://github.com/anomalyco/bloodshot/tree/9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96)
 is vendored under [vendor/bloodshot](../vendor/bloodshot). The complete
 1,632-file `src` Git tree matches upstream. Also included are the
@@ -60,7 +69,7 @@ and Cargo artifacts.
 | Navigation | Recast, Detour and DetourCrowd 1.6.0 (Zlib) fetched for C++ and steering. Web queries use recast-navigation 0.44.0 (MIT) with a separate Recast fork (Zlib). | [Native paths](../packages/nav/reuse.json), [web revisions and measurements](../backends/nav-web/reuse.json) |
 | Physics | Reviewed Bloodshot rigid simulation. Rapier 3D 0.22.0 (Apache-2.0) supplies missing queries and body management through local bindings. | [Source review and timings](../backends/physics-rapier/reuse.json), [lock](../backends/physics-rapier/Cargo.lock) |
 | Replay, CLI and inspector | Replay hash adapted from Bloodshot `src/host/capture/frame_hash.blood` (MIT). New local tracing, template and inspection code. | [License copy](../extras/replay/LICENSE.bloodshot), [source digest and CLI measurements](../tools/cli/README.md) |
-| Applications and helpers | Local clock, world and action helpers are optional. Fixtures use generated geometry, procedural sound and captures of local tests. Relay combines the adapters above. | [Relay](../examples/relay/README.md), [interactive platform](../examples/interactive-platform/reuse.json), [application checks](VALIDATION.md) |
+| Applications and helpers | Local clock, world and action helpers are optional. Fixtures use generated geometry, procedural sound and captures of local tests. The optional [KayKit Adventurers Knight](../examples/rig-view/CHARACTER.md) is CC0-1.0, verified by hash and excluded from the kit. Relay combines the adapters above. | [Relay](../examples/relay/README.md), [interactive platform](../examples/interactive-platform/reuse.json), [application checks](VALIDATION.md) |
 
 The default check verifies the vendored tree, rig excerpts, three
 [Blood core files](../packages/audio/core.sha256) and the region mixer.

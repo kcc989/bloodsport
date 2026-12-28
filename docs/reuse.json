@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "bloodshot": {
+    "lock": "vendor/bloodshot.lock",
+    "hashes": "vendor/bloodshot.sha256",
+    "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"]
+  },
+  "blood": {
+    "source": "https://github.com/anomalyco/blood",
+    "revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+    "license": "MIT",
+    "notices": ["vendor/blood/LICENSE", "vendor/blood/THIRD-PARTY-NOTICES.md"]
+  },
+  "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+  "areas": [
+    {
+      "paths": ["backends/bloodshot-core", "packages/animation", "packages/assets", "examples/hello", "examples/animation", "examples/mesh", "examples/skin"],
+      "method": "Extract scalar, rational, rig, GLB and geometry sources. Replace UI clamp and adapt pose sampling to caller time and storage.",
+      "upstream": ["src/core/math/scalar.blood", "src/core/math/rational.blood"],
+      "records": ["backends/bloodshot-core/sources.sha256", "backends/bloodshot-core/verify.py", "vendor/patches/scalar.patch", "examples/mesh/reuse.json"],
+      "benchmark": "examples/skin/profile.sh",
+      "limits": "Selected GLB streams and clips. No general film evaluator."
+    },
+    {
+      "paths": ["backends/audio-sdl", "backends/audio-web", "packages/audio", "examples/audio", "examples/audio-sdl"],
+      "method": "Extract Bloodshot mixer and Blood audio helpers. Bind system SDL and Web Audio for device access.",
+      "records": ["packages/audio/reuse.json", "backends/audio-sdl/reuse.json"],
+      "benchmark": "examples/audio/run.sh",
+      "limits": "No physical device latency measurement."
+    },
+    {
+      "paths": ["packages/gfx", "backends/gfx-web", "backends/gfx-wgpu", "examples/draw", "examples/rig-view"],
+      "method": "Reuse triangle shader and instance setup. Implement independent raster, skin and shadow passes on WebGPU and wgpu-native.",
+      "records": ["examples/draw/reuse.json", "examples/rig-view/reuse.json"],
+      "benchmark": "node examples/draw/bench.mjs",
+      "limits": "Software Vulkan comparisons. Optional CC0 character download is separate."
+    },
+    {
+      "paths": ["packages/platform", "packages/input", "backends/headless", "backends/platform-web", "backends/platform-native", "examples/platform-only"],
+      "method": "Adopt viewer polling conventions only. Isolate SDL, DOM and synthetic input from retained UI.",
+      "records": ["examples/platform-only/reuse.json"],
+      "benchmark": "node examples/platform-only/tests/bench.mjs",
+      "limits": "No physical controller measurement."
+    },
+    {
+      "paths": ["packages/nav", "backends/nav-web", "examples/nav", "examples/nav-web"],
+      "method": "Bind Recast and Detour for navmesh baking, queries and avoidance.",
+      "records": ["packages/nav/reuse.json", "backends/nav-web/reuse.json", "backends/nav-web/package-lock.json"],
+      "benchmark": "examples/nav/run.sh",
+      "limits": "Synchronous queries. Application owns agents."
+    },
+    {
+      "paths": ["packages/physics", "backends/physics-rapier", "examples/physics"],
+      "method": "Review Bloodshot rigid simulation. Bind Rapier for explicit removal, queries and sensor pairs.",
+      "records": ["backends/physics-rapier/reuse.json", "backends/physics-rapier/Cargo.lock"],
+      "benchmark": "examples/physics/verify.sh",
+      "limits": "Repeatability checks are per target."
+    },
+    {
+      "paths": ["extras/replay", "extras/action", "extras/clock", "extras/world", "tools/cli", "tools/inspector", "examples/custom-world", "examples/platformer"],
+      "method": "Adapt only the frame hash arithmetic. Local optional state helpers and application-defined trace protocols avoid GPU serialization.",
+      "upstream": ["src/host/capture/frame_hash.blood"],
+      "records": ["extras/replay/LICENSE.bloodshot", "tools/cli/README.md"],
+      "benchmark": "python3 tools/cli/test_projects.py",
+      "limits": "Application supplies state semantics. Replay hashes are diagnostics."
+    },
+    {
+      "paths": ["examples/interactive-platform", "examples/courier", "examples/relay"],
+      "method": "Compose adapters above with original application rules and generated fixtures.",
+      "records": ["examples/interactive-platform/reuse.json", "examples/relay/README.md"],
+      "benchmark": "node examples/interactive-platform/test.mjs",
+      "limits": "Combined step measurements exclude presentation."
+    }
+  ]
+}
