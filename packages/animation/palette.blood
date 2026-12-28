@@ -40,7 +40,7 @@ pub fn pack_bind(asset: bloodshot.SkinAsset, mut out: [BindVertex]) fails { Skin
         let row = asset.influences[i]
         let p = asset.mesh.positions[i]
         let a = asset.mesh.normals[i]
-        if !finite(p) || !finite(a) { fail SkinError.Geometry }
+        if !finite(p) || !finite(a) || !((a.dot(a)-1.0).abs() <= 0.001) { fail SkinError.Geometry }
         let ids = [0u32;4]
         let sum = 0.0f32
         for k in 0..4 {
@@ -69,4 +69,44 @@ test "storage strides and affine column order, including translation and short o
     let short = try { pack_palette([matrix,matrix],mut out)?; false }
         catch { SkinError.Output => true, _ => false }
     assert short
+}
+
+/// Three row vectors for position dot products in the lit renderer.
+/// The fourth component carries translation. Singular affine positions
+/// are allowed. Use surface_map to validate a blended normal transform.
+@inline
+pub fn joint_rows(t: bloodshot.Transform3D) -> [[f32;4];3] fails { SkinError } {
+    if !valid(t) { fail SkinError.Geometry }
+    [
+        [t.x.x,t.y.x,t.z.x,t.origin.x],
+        [t.x.y,t.y.y,t.z.y,t.origin.y],
+        [t.x.z,t.y.z,t.z.z,t.origin.z]
+    ]
+}
+
+/// Convert an existing packed palette entry without dropping perspective.
+@inline
+pub fn compact_joint(matrix: JointMatrix) -> [[f32;4];3] fails { SkinError } {
+    let c = matrix.columns
+    if c[3] != 0.0 || c[7] != 0.0 || c[11] != 0.0 || c[15] != 1.0 { fail SkinError.Geometry }
+    joint_rows(bloodshot.Transform3D {
+        x:bloodshot.v3(c[0],c[1],c[2]), y:bloodshot.v3(c[4],c[5],c[6]),
+        z:bloodshot.v3(c[8],c[9],c[10]), origin:bloodshot.v3(c[12],c[13],c[14])
+    })?
+}
+
+test "affine rows preserve shear and translation and reject perspective and invalid normals" {
+    let t = bloodshot.Transform3D {
+        x:bloodshot.v3(-2.0,0.0,0.0), y:bloodshot.v3(1.0,3.0,0.0),
+        z:bloodshot.v3(0.0,0.0,4.0), origin:bloodshot.v3(5.0,6.0,7.0)
+    }
+    let rows = joint_rows(t)?
+    assert rows[0][1] == 1.0 && rows[1][0] == 0.0 && rows[2][3] == 7.0
+    let row = bloodshot.Influence { joints:[0u64;4], weights:[1.0f32,0.0,0.0,0.0] }
+    let map = surface_map(row,[t])?
+    let normal = surface_normal(map,bloodshot.v3(1.0,0.0,0.0))?
+    assert normal.dot(t.y).abs() < 0.00001 && normal.x < 0.0
+    let rejected = try { let _ = surface_normal(map,bloodshot.v3(0.0,0.0,0.0))?; false }
+        catch { SkinError.Geometry => true, _ => false }
+    assert rejected
 }
