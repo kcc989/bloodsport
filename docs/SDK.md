@@ -23,6 +23,13 @@ native and browser results.
 
 ## Choose a starting point
 
+For an end-to-end Linux and Chromium check, install the
+[Glider prerequisites](../examples/glider/README.md) and run
+`examples/glider/run.sh ../my-glider` from the checkout. Choose a new
+directory. The launcher builds an external project, tests the app and
+leaves the paired captures and `report.json` there. For a smaller
+install use the [package matrix](#select-packages).
+
 | Goal | Start here | Extra requirements |
 | --- | --- | --- |
 | Learn one API without graphics | Run the platform client above, then [select a package](#select-packages) | Blood, Python and Linux build tools |
@@ -86,7 +93,7 @@ Workspace {
 Declare the packages you call directly in `app/package.blood`, for example
 `deps: [Dep { name: "animation" }, Dep { name: "assets" }]`. Run
 `blood check` from the application workspace. The installer never edits
-application files. Omit `--package` to install all eight public libraries
+application files. Omit `--package` to install all nine portable public libraries
 with their internal dependencies. Keep the notices in the installed tree.
 
 The archive includes `sdk.lock.json` format 1 with the Git revision, Blood
@@ -100,7 +107,7 @@ or binary compatibility. Kits predating format 1 need repacking.
 ## Select helpers independently
 
 Add `--with-extras` when packing to include five optional libraries. The
-normal eight-package installation stays unchanged until you explicitly
+normal portable installation stays unchanged until you explicitly
 select a helper. For example, the following installation contains only
 action windows and clock arithmetic.
 
@@ -217,7 +224,7 @@ and compare two independent applications from one archive. The
 [indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
 tests recreating the device with a retained transform hierarchy packet.
 
-Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, Detour steering or
+Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, SDL2, Detour steering or
 Rapier. This produces a format 2 source archive. It requires explicit package selection on install.
 
 ```sh
@@ -249,10 +256,13 @@ and the WebGPU lit renderer with its WGSL shader. The [Crossing benchmark](../sc
 adds `assets` to the selection above and loads a CC0 animated mesh. The
 benchmark, character, compiler and application rules stay outside the kit.
 Older format 2 kits retain their original adapter sets. Check the locked
-paths before using a new host API. The `physics`, `bloodsport.nav`, `nav_web` and `platform_web` packages
+paths before using a new host API. The `physics`, `bloodsport.nav`, `nav_web`,
+`platform_web`, `platform_native` and `audio_sdl` packages
 require an explicit `allow_ffi: true` on their dependency. See the
 [Pilot application](../scripts/conformance/pilot/README.md) for a minimal
-pair of native and browser manifests. The other kit libraries use no FFI.
+pair of native and browser manifests. For a nested physics package, follow
+the [motion consumer](../examples/physics/character/package.blood) for
+relative source paths and transitive FFI grants.
 
 Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
 `cargo build --locked --release` in that directory. Copy
@@ -265,6 +275,21 @@ libraries and browser remain [external prerequisites](VALIDATION.md).
 
 ## Select packages
 
+List what a particular kit can install before creating an application.
+This also works with older archives that lack recent packages.
+
+```sh
+dest=$(mktemp -d)
+python3 scripts/sdk.py "$dest/all.tar.gz" --with-hosts --with-extras
+python3 scripts/sdk.py "$dest/all.tar.gz" --inventory
+```
+
+The JSON report verifies the archive checksums, host lock and package
+metadata with Blood. Read `selectable` for valid `--package` arguments,
+`packages` for paths, dependencies and grants, `hosts` for bundled adapter
+groups and `gfx_adapters` for graphics selections. These describe source
+availability. A separate build exercises native libraries and devices.
+
 After bootstrap, query the current checkout from the root with
 `tools/cli/bloodsport api --package input --symbol input.decode`.
 The [CLI](../tools/cli/README.md) reports the public signature, file,
@@ -272,8 +297,12 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. The first eight directories are in the default kit. Physics, the optional [character helper](INTEGRATION.md#nested-package-boundaries) and navigation
-are available through the optional host kit.
+tests. A complete archive has 25 packages. The first nine roots below and
+their two supporting packages (`bloodshot` and `audio`) ship in the portable
+kit. Add `--with-hosts` for the next eight, `--with-extras` for the
+[five helpers](#select-helpers-independently) and both for `sensing`.
+Selecting one package installs its dependency closure. No core package
+requires the helper world, a particular application or a loop.
 
 | Package name | Selected calls | Dependencies and host obligations |
 | --- | --- | --- |
@@ -285,11 +314,15 @@ are available through the optional host kit.
 | [assets](../packages/assets) | `load_glb`, `load_scene`, `load_skins` | Register `backends/bloodshot-core` as `bloodshot`. Supply GLB bytes. |
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
+| [headless](../backends/headless) | `poll`, `poll_recorded` | Replay caller-supplied events with `platform` and `input`. No SDL dependency. |
+| [platform_native](../backends/platform-native) | `create`, `poll_any`, `close` | SDL2 development files, `platform` and `input`. Includes native window, file and export sources. |
+| [audio_sdl](../backends/audio-sdl) | `open`, `Device.submit`, `Device.close` | Linux SDL2 output. Select `bloodsport.audio` separately for the mixer. |
 | [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |
 | [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries and [BSN1/BSN2 recipe baking](../scripts/conformance/SERVICES.md#rebuild-navigation-recipes-in-chromium) with the included npm lock. No native Detour package. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
 | [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
 | [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |
+| [physical_pose](../packages/physics/rig) | `bind`, `Rig.targets` | Body to skeleton mapping with `physics`, `animation` and `bloodshot`. No controller, asset loader or renderer required. |
 | [sensing](../packages/physics/sensing) | `open_indexed`, `scan` | Requires physics and the optional action window. Include both hosts and extras when packing. |
 
 The kit uses committed HEAD, even with local edits. It records the exact

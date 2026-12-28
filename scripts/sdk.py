@@ -50,6 +50,7 @@ FFI_PACKAGES = {"platform_native": "backends/platform-native", "audio_sdl": "bac
 HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character",
                  "physical_pose": "packages/physics/rig"}
 COMBINED = {"sensing": "packages/physics/sensing"}
+SELECTABLE = PUBLIC | HOST_PACKAGES.keys() | EXTRAS.keys() | COMBINED.keys()
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
 NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
@@ -201,10 +202,8 @@ def sources(files, members):
                 break
 
 
-def install(archive, dest, names, gfx_adapters=None):
-    """Install into a new directory only. Never rewrite the caller's workspace."""
-    if dest.exists() or dest.is_symlink():
-        raise ValueError(f"destination already exists: {dest}")
+def read_kit(archive):
+    """Validate the archive, host source lock and compiler-derived package graph."""
     files = {}
     total = 0
     with tarfile.open(archive, "r:gz") as source:
@@ -232,8 +231,6 @@ def install(archive, dest, names, gfx_adapters=None):
         packages.update({key: path for key, path in EXTRAS.items()
                          if key != "bs_inspector" or path + "/package.blood" in files})
     if lock["format"] == 2:
-        if not names:
-            raise ValueError("host kits require explicit --package selection")
         for name, path in HOST_PACKAGES.items():
             # Early archives could contain an unregistered nested manifest.
             if name in ("character", "physical_pose") and name not in lock.get("packages", {}):
@@ -253,6 +250,30 @@ def install(archive, dest, names, gfx_adapters=None):
     graph = describe(files, packages)
     if graph != lock["packages"]:
         raise ValueError("kit graph differs from compiler metadata")
+    return files, lock
+
+
+def inventory(archive):
+    """Describe the supplied revision without installing any packages."""
+    _, lock = read_kit(archive)
+    graph = lock["packages"]
+    hosts_present = lock.get("hosts", {}) if lock["format"] == 2 else {}
+    gfx_files = hosts_present.get("gfx", {}).keys()
+    return dict(format=lock["format"], revision=lock["revision"], toolchain=lock["toolchain"],
+                packages=graph, selectable=sorted(SELECTABLE.intersection(graph)),
+                hosts=sorted(hosts_present),
+                gfx_adapters=sorted(name for name, paths in GFX_ADAPTERS.items()
+                                    if set(paths) <= gfx_files))
+
+
+def install(archive, dest, names, gfx_adapters=None):
+    """Install into a new directory only. Never rewrite the caller's workspace."""
+    if dest.exists() or dest.is_symlink():
+        raise ValueError(f"destination already exists: {dest}")
+    files, lock = read_kit(archive)
+    graph = lock["packages"]
+    if lock["format"] == 2 and not names:
+        raise ValueError("host kits require explicit --package selection")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - graph.keys():
         missing = sorted(set(roots) - graph.keys())
@@ -261,7 +282,8 @@ def install(archive, dest, names, gfx_adapters=None):
             options.append("--with-extras")
         if (HOST_PACKAGES.keys() | COMBINED.keys()).intersection(missing):
             options.append("--with-hosts")
-        raise ValueError(f"package unavailable in this kit: {missing}. Repack with {' '.join(options)}")
+        advice = "with " + " ".join(options) if options else "from a newer checkout"
+        raise ValueError(f"package unavailable in this kit: {missing}. Repack {advice}")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
@@ -380,22 +402,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="local .tar.gz file")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inventory", action="store_true", help="verify and list packaged capabilities as JSON")
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--gfx-adapter", action="append", choices=sorted(GFX_ADAPTERS),
                         help="select a graphics host family with --package gfx (repeatable)")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
+    parser.add_argument("--package", action="append", choices=sorted(SELECTABLE))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
-    if (args.with_hosts or args.with_extras) and (args.install or args.audit):
+    if (args.with_hosts or args.with_extras) and (args.install or args.audit or args.inventory):
         parser.error("--with-hosts and --with-extras are packing options")
     if args.gfx_adapter and not (args.install or args.audit):
         parser.error("--gfx-adapter requires --install or --audit")
     if args.package and not (args.install or args.audit):
         parser.error("--package requires --install or --audit")
     try:
-        if args.install:
+        if args.inventory:
+            print(json.dumps(inventory(args.archive), indent=2, sort_keys=True))
+        elif args.install:
             print(json.dumps(install(args.archive, args.install, args.package, args.gfx_adapter)))
         elif args.audit:
             audit(args.archive, args.audit, args.package, args.gfx_adapter)

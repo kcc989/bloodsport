@@ -15,6 +15,10 @@ archive = stage / "kit.tar.gz"
 sdk = Path(__file__).with_name("sdk.py").resolve()
 
 
+def inventory(path):
+    return json.loads(subprocess.check_output([sys.executable, sdk, path, "--inventory"]))
+
+
 def install(source, folder, names, error=None):
     args = [sys.executable, sdk, source, "--install", stage / folder]
     for name in names:
@@ -57,8 +61,14 @@ combined = stage / "combined.tar.gz"
 subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"], check=True)
 # Every committed capability manifest, including nested optional adapters,
 # must be independently selectable from a combined kit.
-with tarfile.open(combined) as source:
-    packages = json.load(source.extractfile("bloodsport/sdk.lock.json"))["packages"]
+portable = inventory(archive)
+assert portable["hosts"] == [] and portable["gfx_adapters"] == []
+assert "headless" in portable["selectable"] and "physics" not in portable["selectable"]
+report = inventory(combined)
+packages = report["packages"]
+assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot"}
+assert set(report["gfx_adapters"]) == GFX_ADAPTERS.keys()
+assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
                                   cwd=sdk.parents[1], text=True).splitlines()
 assert {path for path in tracked if path.endswith("/package.blood")} == {
@@ -299,6 +309,8 @@ for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
             item.size = len(data)
             tar.addfile(item, io.BytesIO(data))
     install(bad, "bad", ["platform"], message)
+    rejected = subprocess.run([sys.executable, sdk, bad, "--inventory"], capture_output=True, text=True)
+    assert rejected.returncode and message in rejected.stderr and not rejected.stdout
     assert not (stage / "bad").exists()
 graph["input"]["deps"].append("bs_world")
 try:
