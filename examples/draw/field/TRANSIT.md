@@ -10,6 +10,8 @@ but a permissive depth test and no clipping, old windows remain on the sky.
 [16-sample reference](evidence/transit-2-3-7.png) ·
 [Guarded half-pixel pan](evidence/transit-2-1-15.png)
 
+For indexed geometry and previous morph poses, see [Flight](FLIGHT.md).
+
 Run the [field commands](README.md) and open
 [Transit](http://127.0.0.1:8765/transit.html). Step through either pan,
 compare modes, clear history at the current pose or switch target size.

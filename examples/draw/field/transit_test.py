@@ -5,8 +5,8 @@ from PIL import Image
 from span_test import linear,rmse
 
 
-def raw(out,scale,mode,frame):
-    path=out/f"transit-{scale}-{mode}-{frame}.rgba"
+def raw(out,scale,mode,frame,name="transit"):
+    path=out/f"{name}-{scale}-{mode}-{frame}.rgba"
     return np.fromfile(path,np.uint8).reshape(192*scale,320*scale,4)[:,:,:3]
 
 
@@ -51,23 +51,30 @@ def metrics(out,scale):
 
 def verify(page,out,url):
     for scale in (1,2): metrics(out,scale)
-    page.goto(url+"transit.html?measure")
+    sequence(page,out,url,"transit",17,12,6)
+    import flight_test
+    for scale in (1,2): flight_test.metrics(out,scale)
+    sequence(page,out,url,"flight",27,15,15)
+
+
+def sequence(page,out,url,name,handles,textures,buffers):
+    page.goto(url+"transit.html?measure"+("&flight" if name=="flight" else ""))
     page.wait_for_function("!!window.timings",timeout=60000)
-    print("transit ms",list(map(median,page.evaluate("timings"))))
+    print(name,"ms",list(map(median,page.evaluate("timings"))))
     def capture(scale,mode,frame):
-        page.get_by_text(f"Frame {frame} · {320*scale} px · 17 resources",exact=True).wait_for(timeout=8000)
+        page.get_by_text(f"Frame {frame} · {320*scale} px · {handles} resources",exact=True).wait_for(timeout=8000)
         page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(1))))")
-        file=out/f"transit-{scale}-{mode}-{frame}.png"
+        file=out/f"{name}-{scale}-{mode}-{frame}.png"
         page.locator("canvas").screenshot(path=file)
         web=np.array(Image.open(file).convert("RGB"),dtype=int)
-        delta=np.abs(web-raw(out,scale,mode,frame))
-        print("transit hosts",scale,mode,frame,delta.max(),delta.mean())
+        delta=np.abs(web-raw(out,scale,mode,frame,name))
+        print(name,"hosts",scale,mode,frame,delta.max(),delta.mean())
         assert delta.max()<=1 and delta.mean()<.01
     for mode in (1,2,0,3,4):
         if mode!=1: page.locator("#mode").select_option(str(mode))
         for frame in range(16):
             if frame: page.locator("#step").click()
-            if mode==1 or frame in (7,15): capture(2,mode,frame)
+            if mode==1 or frame in (7,15) or (name=="flight" and mode==3): capture(2,mode,frame)
     page.locator("#mode").select_option("1")
     for _ in range(7): page.locator("#step").click()
     page.locator("#reset").click()
@@ -83,5 +90,5 @@ def verify(page,out,url):
         dispatchEvent(new PageTransitionEvent("pagehide",{persisted:false}));
         return window.stats;
     }""")
-    assert stats["GPUDevice.createTexture"]==stats["GPUTexture.destroy"]==12,stats
-    assert stats["GPUDevice.createBuffer"]==stats["GPUBuffer.destroy"]==6,stats
+    assert stats["GPUDevice.createTexture"]==stats["GPUTexture.destroy"]==textures,stats
+    assert stats["GPUDevice.createBuffer"]==stats["GPUBuffer.destroy"]==buffers,stats
