@@ -1,0 +1,72 @@
+namespace animation
+
+/// Column-major affine matrix. Four float32x4 columns, 64 bytes in WGSL.
+@repr(C)
+@derive(Copy)
+pub struct JointMatrix { pub columns: [f32;16] }
+
+/// Four 16-byte lanes in storage-buffer order. Positions use W=1 and normals W=0.
+@repr(C)
+@derive(Copy)
+pub struct BindVertex {
+    pub position: [f32;4]
+    pub normal: [f32;4]
+    pub joints: [u32;4]
+    pub weights: [f32;4]
+}
+
+/// Pack either a single palette or an instance-major batch from sample_palettes.
+@budget(max_heap_allocs: 0)
+pub fn pack_palette(input: [bloodshot.Transform3D], mut out: [JointMatrix]) fails { SkinError } {
+    if out.len < input.len { fail SkinError.Output }
+    for i in 0..input.len {
+        let p = input[i]
+        if !valid(p) { fail SkinError.Geometry }
+        out[i] = JointMatrix { columns: [
+            p.x.x,p.x.y,p.x.z,0.0, p.y.x,p.y.y,p.y.z,0.0,
+            p.z.x,p.z.y,p.z.z,0.0, p.origin.x,p.origin.y,p.origin.z,1.0
+        ] }
+    }
+}
+
+/// Prepare immutable bind inputs once for any number of shared instances.
+@budget(max_heap_allocs: 0)
+pub fn pack_bind(asset: bloodshot.SkinAsset, mut out: [BindVertex]) fails { SkinError } {
+    let n = asset.mesh.positions.len()
+    if n > out.len || n != asset.mesh.normals.len() || n != asset.influences.len() {
+        fail SkinError.Output
+    }
+    for i in 0..n {
+        let row = asset.influences[i]
+        let p = asset.mesh.positions[i]
+        let a = asset.mesh.normals[i]
+        if !finite(p) || !finite(a) { fail SkinError.Geometry }
+        let ids = [0u32;4]
+        let sum = 0.0f32
+        for k in 0..4 {
+            let j = row.joints[k]
+            let w = row.weights[k]
+            if j >= asset.joints.len() || j > 0xffffffff || !(w >= 0.0 && w <= 1.0) {
+                fail SkinError.Influence
+            }
+            ids[k] = j.to_u32()
+            sum += w
+        }
+        if (sum-1.0).abs() > 0.0001 { fail SkinError.Influence }
+        out[i] = BindVertex {
+            position: [p.x,p.y,p.z,1.0], normal: [a.x,a.y,a.z,0.0], joints: ids, weights: row.weights
+        }
+    }
+}
+
+test "storage strides and affine column order, including translation and short output" {
+    assert std.mem.size_of<JointMatrix>() == 64 && std.mem.size_of<BindVertex>() == 64
+    let matrix = bloodshot.Transform3D.at(bloodshot.v3(2.0,3.0,4.0)).scaled(5.0,6.0,7.0)
+    let out = [JointMatrix { columns: [0.0;16] }]
+    pack_palette([matrix],mut out)?
+    assert out[0].columns[5] == 6.0 && out[0].columns[10] == 7.0
+    assert out[0].columns[13] == 3.0 && out[0].columns[15] == 1.0
+    let short = try { pack_palette([matrix,matrix],mut out)?; false }
+        catch { SkinError.Output => true, _ => false }
+    assert short
+}
