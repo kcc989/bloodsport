@@ -22,20 +22,22 @@ cp packages/nav/*.blood "$stage/nav/"
 cp packages/nav/lib/libbs_detour.a "$stage/nav/lib/"
 cp packages/audio/*.blood "$stage/audio_sdk/"
 cp -r vendor/blood/pkg/audio "$stage/audio"
+cp -r backends/audio-sdl "$stage/sdl"
 cp examples/lockgate/package.native "$stage/demo/package.blood"
 cp examples/lockgate/native.blood "$stage/demo/backend.blood"
 cp examples/lockgate/sound.blood "$stage/demo/"
-sed 's/ EXTRA//' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
-echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo"]}' > "$stage/workspace.blood"
+sed 's/ EXTRA/,audio_sdl.Host,Timer/' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
+echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","sdl"]}' > "$stage/workspace.blood"
 (cd "$stage" && "$blood" check && "$blood" build lockgate --emit cdylib --release -o "$out/run.so")
 python3 examples/lockgate/native.py
 cp packages/nav/package.web "$stage/nav/package.blood"
 cp examples/lockgate/package.web "$stage/demo/package.blood"
 cp examples/lockgate/web.blood "$stage/demo/backend.blood"
-sed 's/ EXTRA/,nav_web.Browser/' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
+sed 's/ EXTRA/,nav_web.Browser,Player/' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
 echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","nav_web"]}' > "$stage/workspace.blood"
 (cd "$stage" && "$blood" check && "$blood" build lockgate --target wasm32-unknown-unknown --emit cdylib --release -o "$out/run.wasm")
-cp examples/lockgate/index.html examples/lockgate/app.mjs "$out/"
+cp backends/audio-web/output.mjs backends/audio-web/queue-processor.mjs "$out/"
+cp examples/lockgate/*.html examples/lockgate/*.mjs "$out/"
 cd "$out"
 npm ci --ignore-scripts --no-audit --no-fund
 python3 prepare-generator.py

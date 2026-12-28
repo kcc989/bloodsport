@@ -1,8 +1,9 @@
 Package {
     name:"lockgate"
     caps:[.Fs]
-    ffi:Ffi { symbols:["lockgate_*"] }
+    ffi:Ffi { symbols:["lockgate_*","SDL_Delay"] }
     deps:[
+        Dep { name:"audio_sdl",allow_ffi:true }
         Dep { name:"physics",allow_ffi:true }
         Dep { name:"bloodsport.nav",allow_ffi:true }
         Dep { name:"bloodsport.audio",caps:[.Fs] }

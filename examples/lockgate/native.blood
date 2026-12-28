@@ -58,3 +58,31 @@ priv fn ack(r:Routes,i:u64) -> bool needs { bloodsport.nav.Detour } {
 }
 
 priv fn close(r:Routes) needs { bloodsport.nav.Detour } { let _=r.mesh.close() }
+
+priv fn start_audio() -> u64 needs { audio_sdl.Host } { audio_sdl.Host.open() }
+priv fn stop_audio(sink:u64) needs { audio_sdl.Host } { let _=audio_sdl.Host.close(sink) }
+
+priv fn wait_room(sink:u64,limit:i32) -> bool needs { audio_sdl.Host,Timer } {
+    for _ in 0..1000 {
+        if audio_sdl.Host.state(sink)<=0 { return false }
+        let pending=audio_sdl.Host.frames(sink)
+        if pending<0 { return false }
+        if pending<=limit { return true }
+        Timer.sleep(2)
+    }
+    false
+}
+
+priv fn prepare(sink:u64,tick:u64,mut control:[f32]) -> bool needs { audio_sdl.Host,Timer } {
+    wait_room(sink,6720)
+}
+
+priv fn submit(sink:u64,tick:u64,block:[f32]) -> bool needs { audio_sdl.Host } {
+    if audio_sdl.Host.submit(sink,block)!=0 { return false }
+    tick!=7 || audio_sdl.Host.pause(sink,0)==0
+}
+
+priv fn drain(sink:u64) -> bool needs { audio_sdl.Host,Timer } {
+    wait_room(sink,0)
+}
+pub extern service Timer { fn sleep(ms:u32) = "SDL_Delay" }
