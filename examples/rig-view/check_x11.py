@@ -61,13 +61,18 @@ def key(sym):
 out = Path(__file__).resolve().parents[2] / "target/rig-view"
 
 
-def capture(name, expected=None):
+def capture(name, expected=None, previous=None):
     _, w, h, left, top = win
     time.sleep(.85 if os.environ.get("RIG_SHELL") == "1" else .35)
     deadline=time.monotonic()+10
     while True:
         image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
-        if expected is None or image.tobytes()==expected.tobytes():
+        # XTest delivery can finish before the GPU presents the pan.
+        if previous is not None:
+            histogram=ImageChops.difference(previous,image).convert("L").histogram()
+            if sum(histogram[16:])>15000:
+                break
+        elif expected is None or image.tobytes()==expected.tobytes():
             break
         if time.monotonic()>=deadline:
             raise AssertionError(f"{name} never presented the expected frame")
@@ -117,6 +122,11 @@ try:
             changed(left,capture("finish-"+letter),4000,4)
             key(ord(letter))
         assert left.tobytes()==capture("original").tobytes()
+        for n in [0,1,4,8,16]:
+            key(ord("l"))
+            changed(left,capture(f"lamps-{n}"),5000)
+        key(ord("l"))
+        capture("lamps-reset",expected=left)
         key(ord("r"))
         time.sleep(1)
         assert left.tobytes()==capture("rebuilt").tobytes()
@@ -138,7 +148,7 @@ try:
     changed(left, crowd, 15000)
     for _ in range(12):
         key(0xff53)  # Right
-    changed(crowd, capture("culled"), 15000)
+    changed(crowd, capture("culled",previous=crowd), 15000)
     key(0xff50)  # Home
     capture("home",expected=crowd)
     if not weston:

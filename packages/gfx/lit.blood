@@ -24,7 +24,7 @@ pub struct Placement {
 pub struct LitView {
     pub camera: Camera
     pub sun: [f32; 4]
-    /// XYZ is the shadow center. W selects translated poses (-1), flat (0), Lighting (1), morph frames (2), materials (3) or fogged materials (4).
+    /// XYZ is the shadow center. W selects translated poses (-1), flat (0), Lighting (1), morph frames (2), materials (3) fogged materials (4), local lamps (5), or both (6).
     pub focus: [f32; 4]
     pub stride: u32
     pub instances: u32

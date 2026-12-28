@@ -186,3 +186,84 @@ test "fog profile validation, linear sky transfer and cleared rows" {
     fog.max_opacity=1.1
     assert fog_frame(mut out,[m],fog)==0 && out[0].profile[0]==0.3
 }
+
+/// Direct-light subset of Bloodshot geometry/mesh/point3d.blood.
+/// Linear intensity, world-space position and squared softening distance.
+/// An outer cosine of -1 selects a point. A spot points away from the lamp.
+@derive(Copy)
+pub struct LocalLight {
+    pub position:[f32;3]
+    pub intensity:[f32;3]
+    pub softening2:f32 = 0.01
+    pub direction:[f32;3] = [0.0,0.0,-1.0]
+    pub inner_cos:f32 = 1.0
+    pub outer_cos:f32 = -1.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LocalFrame {
+    pub base:FogFrame
+    pub lights:[[f32;12];16]
+}
+
+/// Pack an ordered, caller-selected list into the existing View uniform.
+/// No implicit selection or truncation. Submit only the returned prefix.
+pub fn local_frame(mut out:[LocalFrame],source:[MaterialFrame],lights:[LocalLight],
+    air:Option<HeightFog>) -> u32 {
+    if out.len==0 || source.len==0 || source[0].view.focus[3]!=3.0 ||
+        source[0].count==0 || source[0].count>8 || lights.len>16 { return 0 }
+    let z=[0.0f32;4]
+    let base=[FogFrame {materials:source[0],profile:z,scatter:z,clear:z}]
+    let mode=5.0f32
+    if air is .Some(fog) {
+        if fog_frame(mut base,source,fog)==0 { return 0 }
+        mode=6.0
+    } else {
+        for i in source[0].count.to_u64()..8 { base[0].materials.rows[i]=[0.0f32;12] }
+    }
+    let rows=[[0.0f32;12];16]
+    for i in 0..lights.len {
+        let q=lights[i]
+        let p=q.position
+        let e=q.intensity
+        let d=q.direction
+        for v in p { if !(v.abs()<=65504.0) { return 0 } }
+        let norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2]
+        if !valid_rgb(e) || !(q.softening2>=0.0 && q.softening2<=65504.0) ||
+            !(norm>1.0e-12 && std.f32.is_finite(norm)) ||
+            !(q.inner_cos>0.0 && q.inner_cos<=1.0 &&
+              (q.outer_cos== -1.0 || (q.outer_cos>=0.0 && q.outer_cos<q.inner_cos))) { return 0 }
+        let len=std.f32.sqrt(norm)
+        rows[i]=[p[0],p[1],p[2],q.softening2,e[0],e[1],e[2],q.inner_cos,
+            d[0]/len,d[1]/len,d[2]/len,q.outer_cos]
+    }
+    base[0].materials.view.focus[3]=mode
+    base[0].materials.shadow[2]=lights.len.to_f32()
+    out[0]=LocalFrame {base:base[0],lights:rows}
+    592+48*lights.len.to_u32()
+}
+
+test "local light packet direction, capacity and atomic rejection" {
+    let z=[0.0f32;4]
+    let v=LitView {camera:Camera {right:z,up:z,forward:z,eye:z},sun:z,
+        focus:[0.0,0.0,0.0,3.0],stride:3,instances:1,shadows:1,joints:1}
+    let m=MaterialFrame {view:v,sun:[1.0;4],shadow:z,ambient:[0.0;3],count:1,rows:[[1.0f32;12];8]}
+    let out=[LocalFrame {base:FogFrame {materials:m,profile:z,scatter:z,clear:z},lights:[[0.0f32;12];16]}]
+    let q=LocalLight {position:[-2.0,3.0,0.0],direction:[0.0,-2.0,0.0],intensity:[2.0;3],
+        softening2:0.25,outer_cos:0.5,inner_cos:0.9}
+    assert std.mem.size_of<LocalFrame>()==1360
+    assert local_frame(mut out,[m],[],.None)==592
+    assert local_frame(mut out,[m],[q;16],.Some(HeightFog {density:0.2,color:[1.0;3]}))==1360
+    assert out[0].lights[15][9]== -1.0 && out[0].lights[15][3]==0.25
+    assert local_frame(mut out,[m],[q;17],.None)==0
+    q.outer_cos=0.9
+    assert local_frame(mut out,[m],[q],.None)==0
+    q.outer_cos= -1.0
+    q.intensity[0]=std.f32.NAN
+    assert local_frame(mut out,[m],[q],.None)==0
+    q.intensity[0]=1.0
+    q.direction=[0.0;3]
+    assert local_frame(mut out,[m],[q],.None)==0
+    assert out[0].base.materials.shadow[2]==16.0 && out[0].base.materials.view.focus[3]==6.0
+}

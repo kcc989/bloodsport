@@ -4,6 +4,8 @@
   "license": "MIT",
   "notices": ["vendor/bloodshot/LICENSE","vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": {
+    "src/geometry/mesh/point3d.blood": "PointLight3D direct lighting fields adapted in gfx.LocalLight. SHA256 1d654cfeb823fafcbe5d858c8700ca45ae611298874255fe66bf87f45b3288b4",
+    "src/linux/trace/gpu/light.wgsl.inc": "pointFlux without IES, adapted in lit.wgsl. SHA256 7b2153f810d8d44e97cfd13f356080c59223c8b954b6ebe0c4592085c05764eb",
     "src/linux/trace/gpu/air.wgsl.inc": "analyticFog adapted to one camera segment and constant linear in-scattering in lit.wgsl. SHA256 3502729de1d216c083411adb12287223d54e2d933949da4e488bd0ed8a90279a",
     "src/linux/trace/gpu/closure.wgsl.inc": "Smith masking and isotropic GGX specialization in lit.wgsl. SHA256 d8e3e336397f204d05507856ac17434222158c7038ab923ee681d388adafe17f",
     "src/shading/stamps/shader_registry.blood": "bm_to_srgb adapted via packages/gfx/shadow.wgsl. SHA256 326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
@@ -136,6 +138,12 @@
     "p50": [48.812441,142.852609,354.156239],
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
+  },
+  "lamps": {
+    "source": "Bloodshot PointLight3D and pointFlux on the CC0 Knight above.",
+    "method": "Compare point and cone lights to independent floor rays and compare native and browser lighting.",
+    "benchmark": "evidence/lamps.json",
+    "scope": "Software Vulkan, 0 to 16 active local lights. See LAMPS.md."
   },
   "fog": {
     "source": "Bloodshot analyticFog above on the same CC0 material fixture.",

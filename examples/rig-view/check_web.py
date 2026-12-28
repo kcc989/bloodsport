@@ -49,7 +49,7 @@ with sync_playwright() as playwright:
           const write=GPUQueue.prototype.writeBuffer, submit=GPUQueue.prototype.submit;
           let start=0,packet=0;
           GPUQueue.prototype.writeBuffer=function(...args){
-            if (args[2].byteLength===448 || args[2].byteLength===592) {
+            if ([448,592,640,784,976,1360].includes(args[2].byteLength)) {
               start=performance.now();
               packet=args[2].byteLength;
             }
@@ -178,6 +178,27 @@ with sync_playwright() as playwright:
         capture_air("scatter",1,12)
         toggle("q",592)
         toggle("h",448)
+        # Cycle the active prefix at one fixed pose. The first pass warms
+        # the pipeline and records the visible compositor images.
+        from lamp_reference import verify_lamps
+        lamps=[0,1,4,8,16]
+        work={n:[] for n in lamps}
+        for sample in range(6):
+            for i,n in enumerate(lamps):
+                elapsed=toggle("l",592+48*n)
+                if sample:
+                    work[n].append(elapsed)
+                else:
+                    capture_air("lamps-"+str(n),1,14+i)
+                    if n==4:
+                        toggle("f",784)
+                        capture_air("lamps-mist",1,19)
+                        toggle("f",784)
+                    if n==16:
+                        page.screenshot(path=out/"lamps-ui.png")
+            toggle("l",448)
+        verify_lamps({n:Image.open(out/f"lamps-{n}.png").convert("RGB") for n in (0,1,4)})
+        (out/"lamps-web.json").write_text(json.dumps(work))
         # Compare alternating updates at the identical paused pose.
         timings=[]
         for i in range(9):
@@ -290,6 +311,7 @@ with sync_playwright() as playwright:
         page.mouse.click(480,270)
         page.mouse.move(720,300)
         toggle("f",592)
+        for n in (0,1,4): toggle("l",592+48*n)
         old=page.evaluate("stats")
         page.set_viewport_size({"width":640,"height":400})
         page.wait_for_function("document.querySelector('canvas').width===640")
@@ -305,6 +327,9 @@ with sync_playwright() as playwright:
         toggle("f",592)
         page.screenshot(path=out/"mist-rebuilt.png",style=plain)
         assert image("mist-rebuilt").tobytes()==image("mist").tobytes()
+        for n in (0,1,4): toggle("l",592+48*n)
+        page.screenshot(path=out/"lamps-rebuilt.png",style=plain)
+        assert image("lamps-mist").tobytes()==image("lamps-rebuilt").tobytes()
         now=page.evaluate("stats")
         assert old["textures"]==6
         assert old["buffers"]==now["buffers"] and old["textures"]==now["textures"],(old,now)
@@ -345,6 +370,13 @@ with sync_playwright() as playwright:
           view.setFloat32(572,1.1,true);
           await reject(()=>fallback.submit(8,8,packet,new Uint8Array()),"Invalid fog profile");
           await reject(()=>fallback.submit(8,8,packet.subarray(0,448),new Uint8Array()),"Invalid fog size");
+          const lamps=new Uint8Array(640);
+          const block=new DataView(lamps.buffer);
+          block.setFloat32(92,5,true);
+          block.setFloat32(136,17,true);
+          await reject(()=>fallback.submit(8,8,lamps,new Uint8Array()),"Invalid lamp count");
+          block.setFloat32(136,1,true);
+          await reject(()=>fallback.submit(8,8,lamps,new Uint8Array()),"Invalid lamp row");
           fallback.close();
           try {
             await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",

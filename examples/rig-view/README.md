@@ -1,5 +1,7 @@
 # Survey crew
 
+See [local lights](LAMPS.md) for caller-selected point and spot lighting.
+
 See [height fog](FOG.md) for optional linear in-scattering on opaque materials.
 
 See [camera detail](PIXELS.md) for projected size, hysteresis and full-resolution shadows.

@@ -321,6 +321,24 @@ fn height_opacity(p:vec3f,profile:vec4f,maxOp:f32)->f32 {
     return min(maxOp,raw);
 }
 
+// Bloodshot light.wgsl.inc pointFlux without IES. The application
+// supplies a normalized outgoing axis, half-angle cosines and softening².
+fn point_flux(row:Strip,outgoing:vec3f,d2:f32)->vec3f {
+    var cone=1.;
+    if (row.color.w>=0.) {
+        cone=smoothstep(row.color.w,row.b.w,dot(outgoing,row.color.xyz));
+    }
+    return row.b.xyz*(cone/(row.a.w+d2));
+}
+
+fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,bands:f32)->vec3f {
+    if (bands>=2.) {
+        let value=round(saturate(dot(n,l))*(bands-1.))/(bands-1.);
+        return base*value/3.14159265;
+    }
+    return reflectance(base,n,l,eye,metal,rough);
+}
+
 @fragment fn paint(in: Surface) -> @location(0) vec4f {
     let l=normalize(view.sun.xyz);
     var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
@@ -357,13 +375,20 @@ fn height_opacity(p:vec3f,profile:vec4f,maxOp:f32)->f32 {
         }
     }
     let eye=normalize(view.eye.xyz-in.world);
-    var direct=reflectance(base,n,l,eye,metal,rough);
-    if (bands>=2.) {
-        let value=round(saturate(dot(n,l))*(bands-1.))/(bands-1.);
-        direct=base*value/3.14159265;
+    let direct=material_direct(base,n,l,eye,metal,rough,bands);
+    var radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    if (view.focus.w>=5.) {
+        for (var i=0u;i<u32(view.point.z);i++) {
+            let lamp=view.strips[9u+i];
+            let to=lamp.a.xyz-in.world;
+            let d2=dot(to,to);
+            if (d2<=1.e-12 || dot(to,n)<=0.) { continue; }
+            let dir=to*inverseSqrt(d2);
+            let flux=point_flux(lamp,-dir,d2);
+            radiance+=material_direct(base,n,dir,eye,metal,rough,bands)*flux;
+        }
     }
-    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
-    if (view.focus.w==4.) {
+    if (view.focus.w==4. || view.focus.w==6.) {
         let fog=view.strips[8];
         let alpha=height_opacity(in.world,fog.a,fog.b.w);
         let scene=mix(radiance,fog.b.rgb,alpha);
