@@ -2,13 +2,17 @@
 /// Lockgate owns the three physical panels. Their endpoints match the
 /// original navigation recipe. Removing a panel does not change Detour.
 priv fn panel(w:physics.World,slope:f32,x:f32,end:f32) -> Option<physics.Body> needs {physics.Solver} {
+    w.add(physics.Description {motion:.Fixed,shape:ramp(slope,x,end),
+        membership:1,material:physics.Material {friction:0.0}})
+}
+
+priv fn ramp(slope:f32,x:f32,end:f32) -> physics.Shape {
     let vertices:Vec<physics.Vector>=[
         physics.Vector {x,y:x*slope},physics.Vector {x,y:x*slope,z:8.0},
         physics.Vector {x:end,y:end*slope,z:8.0},physics.Vector {x:end,y:end*slope}
     ]
     let triangles:Vec<physics.Triangle>=[physics.Triangle {a:0,b:1,c:2},physics.Triangle {a:0,b:2,c:3}]
-    w.add(physics.Description {motion:.Fixed,shape:.Mesh {vertices,triangles},
-        membership:1,material:physics.Material {friction:0.0}})
+    .Mesh {vertices,triangles}
 }
 
 /// A controller choice. Only a solver contact from a walkable panel can
@@ -36,6 +40,65 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
 @export("lockgate_grade")
 pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
              mut trace:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    let report:Vec<f32>=[]
+    run_grade(key,bytes,slope,speed,traction,lookahead,scenario,mut trace,0,bytes,slope,0,mut report)
+}
+
+/// Mode 1 requests a change, 2 duplicates a replacement handle, 3 supplies
+/// disconnected geometry and 4 waits until the capsule occupies the panel.
+/// Stage the candidate separately. Only the simulation thread can observe
+/// either binding during publication. A failed invariant after commit is fatal.
+@export("lockgate_publish_grade")
+pub fn publish_grade(key:u32,bytes:[u8],slope:f32,next_key:u32,data:[u8],grade_after:f32,mode:u32,
+                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if mode<1 || mode>4 || report.len()!=5 || !(grade_after.abs()<=0.25) {return 0}
+    run_grade(key,bytes,slope,3.0,10.0,0.0,0,mut trace,next_key,data,grade_after,mode,mut report)
+}
+
+priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,foot:bloodsport.nav.Position,
+                 slope:f32,after:f32,key:u32,data:[u8],mode:u32) -> u32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if foot.x+0.2>=8.0 {return 4}
+    let .Some(candidate)=terrain_routes(key,data) else {return 0}
+    let goal=bloodsport.nav.Position {x:18.0,y:8.0*slope+10.0*after,z:4.0}
+    if !ground(mut candidate,0,foot,goal) {
+        if !retire_grade(mut candidate) {return 0}
+        return 3
+    }
+    let line=Vec.filled(6,0.0f32)
+    if !terrain_line(mut candidate,0,mut line) || (line[4]-goal.y).abs()>0.3 {
+        let _=retire_grade(mut candidate)
+        return 0
+    }
+    let .Some(shape)=w.store_shape(ramp(after,0.0,6.0)) else {
+        let _=retire_grade(mut candidate)
+        return 0
+    }
+    defer {let _=w.release_shape(shape)}
+    let first=floors[1]
+    let second=floors[2]
+    let template=physics.InstanceTemplate {motion:.Fixed,shape,membership:1,material:physics.Material {friction:0.0}}
+    let placements=[
+        physics.Placement {position:physics.Vector {x:8.0,y:slope*8.0},replace:.Some(first)},
+        physics.Placement {position:physics.Vector {x:14.0,y:slope*8.0+6.0*after},
+            replace:.Some(if mode==2 {first} else {second})}
+    ]
+    let .Some(ids)=w.publish_instances(template,placements) else {
+        if !retire_grade(mut candidate) {return 0}
+        return 2
+    }
+    floors[1]=ids[0]
+    floors[2]=ids[1]
+    if !retire_grade(mut r) || w.position(first) is .Some || w.position(second) is .Some {
+        let _=retire_grade(mut candidate)
+        return 0
+    }
+    r=move candidate
+    1
+}
+
+priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
+                  mut trace:[f32],next_key:u32,data:[u8],after:f32,mode:u32,mut report:[f32])
+                  -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
     if trace.len()!=7200 || !(slope.abs()<=0.25 && speed>=1.0 && speed<=5.0 &&
         traction>=0.0 && traction<=20.0 && lookahead>=0.0 && lookahead<=2.0) || scenario>4 {return 0}
     let .Some(r)=terrain_routes(key,bytes) else {return 0}
@@ -68,6 +131,7 @@ pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,s
     let .Some(actor)=w.collider_at(body,0) else {return 0}
     let limits=bloodsport.nav.SpeedLimits {speed,acceleration:traction}
     let normal=physics.Vector {}
+    let active=slope
     let missing=false
     for tick in 0..600 {
         if scenario==1 {
@@ -85,7 +149,28 @@ pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,s
         }
         let .Some(p)=w.position(body) else {return 0}
         let .Some(v)=w.velocity(body) else {return 0}
-        let foot=bloodsport.nav.Position {x:p.x,y:p.y-offset,z:p.z}
+        let lift=if p.x<8.0 {offset} else {0.5+0.2*std.f32.sqrt(1.0+active*active)}
+        let foot=bloodsport.nav.Position {x:p.x,y:p.y-lift,z:p.z}
+        if mode!=0 && tick==(if mode==4 {140u64} else {30u64}) {
+            let .Some(left)=w.collider_at(floors[1],0) else {return 0}
+            let .Some(right)=w.collider_at(floors[2],0) else {return 0}
+            let outcome=exchange(w,mut floors,mut r,foot,slope,after,next_key,data,mode)
+            if outcome==0 || !inspect(mut r,0,false) {return 0}
+            if outcome==1 {active=after}
+            if (w.collider_mass(left) is .Some)!=(outcome!=1) ||
+               (w.collider_mass(right) is .Some)!=(outcome!=1) {return 0}
+            let line=Vec.filled(6,0.0f32)
+            if !terrain_line(mut r,0,mut line) {return 0}
+            report[4]=line[4]
+            report[0]=outcome.to_f32()
+            report[1]=p.x
+            for i in 1..3 {
+                let x=if i==1 {10.0f32} else {16.0f32}
+                let .Some(hit)=w.ray(physics.Vector {x,y:8.0,z:4.0},physics.Vector {y: -1.0},16.0,1) else {return 0}
+                if hit.body.host_token()!=floors[i].host_token() {return 0}
+                report[i+1]=8.0-hit.distance
+            }
+        }
         let .Some(route)=aim(mut r,0,foot) else {return 0}
         let wait=0.0f32
         if lookahead>0.0 {
@@ -152,7 +237,7 @@ pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,s
         trace[j+9]=route.pos.x
         trace[j+10]=route.target.x
         trace[j+11]=if inspect(mut r,0,false) {1.0} else {0.0}
-        if q.y<q.x*slope-0.5 {return 2}
+        if q.y<q.x*slope+std.num.max(0.0f32,q.x-8.0)*(active-slope)-0.5 {return 2}
         if (q.x-b.x).abs()<0.04 && (q.z-b.z).abs()<0.1 && (baseline || normal.y>0.0) {
             let .Some(stop)=w.velocity(body) else {return 0}
             if baseline || stop.x.abs()<0.25 {return 1}

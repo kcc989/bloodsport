@@ -1681,6 +1681,48 @@ gap despite requesting a stop. With the drive reduced to 1 m/s² on the
 remained queryable even during falls. Route validity alone cannot establish
 support, braking distance or continuous collision clearance.
 
+### Permanent slope changes
+
+After the same build run `python3 examples/lockgate/publication.py`.
+It compares 16 Linux and Chromium trials using the same dynamic capsule,
+gravity and contact controller. Each trial requests one edit. Following
+the [region publication example](../physics/regions/README.md), Lockgate
+keeps the occupied approach and stages a separate Detour mesh. It plans
+from the measured foot position to the revised goal and checks the endpoint
+height before committing. The native app restores the candidate from BSN2
+at the edit. Chromium prepares both meshes in advance and releases any
+unused mesh after the trial.
+
+At step 30 the capsule is still on the approach. Between solver steps,
+`World.publish_instances` replaces the two downstream bodies in one batch
+with two six-metre instances of a shared triangle mesh. The seam moves
+from x = 12 to x = 14. The app checks that both old bodies and colliders
+are dead and the old corridor reports closed before steering again.
+Rays at x = 10 and 16 must hit the expected panel handles and surface
+heights within 1 mm. The Detour endpoint uses a separate 0.30 m tolerance
+for voxelization. Rapier supplies support. The capsule is never repositioned.
+
+| Initial → new grade beyond x = 8 | Supported steps / arrival step | Final capsule centre Y (m) |
+| --- | ---: | ---: |
+| +12.5% → +25% | 289 / 304 | 4.196 |
+| +12.5% → −12.5% | 272 / 293 | 0.455 |
+| −12.5% → +12.5% | 284 / 294 | 0.946 |
+| −12.5% → −25% | 269 / 287 | −2.788 |
+
+For each row, three other runs supplied a duplicate replacement handle,
+omitted the middle navigation panel, or delayed the edit until step 140.
+The app declines the late request because the capsule already occupies the
+changed region. All 12 rejections kept both original colliders and matched
+the unedited native motion trace exactly (283 supported steps, 297 uphill
+or 289 downhill to arrival). All 16 cross-host traces matched exactly in
+this run. The test permits differences below 0.001 in each trace field.
+
+This policy assumes one writer and no intervening readers. A failed check
+after physics accepts the batch ends the trial. There is no cross-system
+rollback. The occupancy test uses one capsule moving forward on this strip.
+The example assumes matching authored inputs and does not validate arbitrary
+geometry, evacuate occupied panels or establish continuous support.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
