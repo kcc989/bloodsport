@@ -196,6 +196,37 @@ Native restore and obstacle changes preserve this data. Browser recipe
 loading accepts BSN1 and BSN2. The stacked surface regression in
 detail_tests.blood exercises both floors, area costs and all crossing modes.
 
+### Temporarily closing ground areas
+
+Call `mesh.closed_areas([1,2])` to replace the complete set of closed
+ground area IDs on that mesh. Keep the returned mesh. Every success,
+including a repeated set, retires the previous generation and **all**
+corridors and carry candidates. On None the old generation remains live.
+Use an empty u32 slice to reopen every area.
+
+This operation changes live Detour polygon flags, keeping the authored
+flags for reopening. No Recast rasterization occurs. A closed polygon
+cannot pass any include mask. All ground polygons sharing the area are
+affected, so assign distinct areas while baking to control stacked floors
+independently. Off-mesh links retain their own flags. Keep the projection
+radius below the floor spacing to avoid snapping to an open floor.
+
+Submit at most 63 distinct IDs in 0–62. Each must occur on a current ground
+polygon. An area entirely removed by erosion or obstacles cannot be closed.
+The first call captures one record per ground polygon. Subsequent calls
+scan those records, clear retained plans and reuse the mesh and query.
+Snapshots and obstacle edits fail while any area is closed. Reopen before
+editing, persist the caller's closure list separately and reapply it before
+publishing a new mesh to readers. Use ordinary query filters for individual
+agent permissions.
+
+Run `examples/nav-web/portable.sh` to exercise a lower strip below an elevated
+ramp. Closing the strip forces a lower-floor detour while the ramp stays
+usable. Closing only the ramp restores the direct lower path. In one Linux
+run 1,000 alternating changes averaged 0.194 µs native and 4.3 µs Chromium
+156 per call after warmup. This small mesh had no active corridors during
+timing. The benchmark excludes initial ground capture and path replanning.
+
 ### Replanning in a shared intersection
 
 The release demo also replans every 50 ms for sixteen discs heading across

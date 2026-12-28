@@ -82,3 +82,30 @@ pub fn profile(bytes: [u8], mut heights: [f32]) -> bool needs { bloodsport.nav.D
     }
     true
 }
+
+/// Replay the same 1,000 live area changes timed by the browser proof.
+@export("bs_nav_access")
+pub fn access(bytes:[u8]) -> u64 needs {bloodsport.nav.Detour} {
+    let .Some(mesh)=bloodsport.nav.restore(bytes) else {return 0}
+    defer {let _=mesh.close()}
+    let .Some(first)=mesh.closed_areas([1,2]) else {return 0}
+    mesh=first
+    let ids=Vec.filled(1,0u32)
+    let start=std.perf.now_ns()
+    for i in 0u32..1000 {
+        ids[0]=2-i%2
+        let .Some(next)=mesh.closed_areas(ids) else {return 0}
+        mesh=next
+    }
+    let elapsed=std.perf.now_ns()-start
+    let a=bloodsport.nav.Position {x:2.0,y:0.0,z:4.0}
+    let b=bloodsport.nav.Position {x:14.0,y:0.0,z:4.0}
+    let out=Vec.filled(32,a)
+    let f=bloodsport.nav.Filter {radius:0.5}
+    let empty:Vec<u32>=[]
+    if mesh.rasterized()!=0 || !(mesh.route(f,a,b,mut out) is .Found(_)) || out[1].z<8.0 {return 0}
+    let .Some(open)=mesh.closed_areas(empty) else {return 0}
+    mesh=open
+    if !(mesh.route(f,a,b,mut out) is .Found(2)) {return 0}
+    elapsed
+}

@@ -47,6 +47,13 @@ if library := os.environ.get("BS_NAV_RECIPE_LIB"):
         size = build(blocked, buf, len(buf))
         assert size == (232, 256, 376, 376, 376)[blocked]
         recipes.append(buf[:size])
+        if blocked == 2:
+            access = c.CDLL(library).bs_nav_access
+            access.argtypes = [c.c_void_p, c.c_size_t]
+            access.restype = c.c_uint64
+            ns = access(buf, size)
+            assert ns > 0
+            print("Native mean us/area change", ns / 1_000_000)
         if blocked in (3,4):
             sample = c.CDLL(library).bs_nav_profile
             sample.argtypes = [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
