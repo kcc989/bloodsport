@@ -237,3 +237,30 @@ and vector helpers, whose absolute determinant cutoff is 1e-12.
 independent hierarchies for 121 poses, plus singular and missing-primitive
 failure tests. The [large-mesh check](../skin/profile/pair.blood) exercises
 two independent clips against the same 10,280-vertex bind mesh.
+
+### Composing a pose graph
+
+Run `examples/animation/run.sh` to execute [graph.blood](graph.blood).
+The application wires reusable operations in the animation package. It
+owns the clock, transition decisions, clip IDs, masks and scratch buffers.
+No runtime graph manager or extra dependency is required.
+
+* `blend_axis` selects adjacent indices and a linear weight from strictly
+  increasing finite keys. Out-of-range inputs hold the nearest endpoint.
+* `transition` returns the source and destination IDs and a clamped weight
+  at an explicit time. Zero duration cuts immediately at the start.
+* `synchronize` maps elapsed seconds to the follower's looping time using
+  positive periods. Negative elapsed time wraps. Add the clip start to
+  this result when the first key is offset.
+* `additive_locals` adds weighted translation and scale differences and
+  postmultiplies the base rotation by a shortest-arc interpolation from
+  identity to inverse(reference) times layer. Inputs must be compatible
+  local poses with unit rotations. Weight and mask values range from
+  zero to one. An empty mask selects every node. Additive scale can
+  reach zero, so check for singular transforms before shading.
+
+The test evaluates 121 timestamps including the loop boundary. It checks
+the hinge axis and root position against analytic values at every step,
+and checks zero Blood heap allocations after loading. At 1.5 seconds the
+transition produces one unit of root travel and the child layer adds
+22.5 degrees to the 90-degree hinge without changing root travel.

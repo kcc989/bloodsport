@@ -1,0 +1,80 @@
+namespace animation
+
+/// Caller-defined source IDs. Sample just this pair before blending their locals.
+@derive(Copy)
+pub struct BlendPair {
+    pub left: u64
+    pub right: u64
+    pub weight: f32
+}
+
+/// A zero-length transition cuts at start. Rewinding is deterministic.
+@derive(Copy)
+pub struct Transition {
+    pub source: u64
+    pub destination: u64
+    pub start: f32
+    pub duration: f32
+}
+
+@budget(max_heap_allocs: 0)
+pub fn transition(edge: Transition, seconds: f32) -> BlendPair fails { SkinError } {
+    if !std.f32.is_finite(seconds) || !std.f32.is_finite(edge.start) ||
+        !std.f32.is_finite(edge.duration) || edge.duration < 0.0 { fail SkinError.Time }
+    let elapsed = seconds-edge.start
+    let weight = if elapsed < 0.0 { 0.0f32 } else if elapsed >= edge.duration { 1.0f32 }
+        else { elapsed/edge.duration }
+    BlendPair { left:edge.source, right:edge.destination, weight }
+}
+
+/// Piecewise linear blend tree. Endpoints hold outside the authored range.
+@budget(max_heap_allocs: 0)
+pub fn blend_axis(keys: [f32], value: f32) -> BlendPair fails { SkinError } {
+    if keys.len == 0 || !std.f32.is_finite(value) { fail SkinError.Track }
+    let pair = BlendPair { left:0, right:0, weight:0.0 }
+    for i in 0..keys.len {
+        if !std.f32.is_finite(keys[i]) { fail SkinError.Track }
+        if i == 0 { continue }
+        let span = keys[i]-keys[i-1]
+        if span <= 0.0 || !std.f32.is_finite(span) { fail SkinError.Track }
+        if value >= keys[i] { pair = BlendPair { left:i, right:i, weight:0.0 } }
+        else if value > keys[i-1] {
+            pair = BlendPair { left:i-1, right:i, weight:(value-keys[i-1])/span }
+        }
+    }
+    pair
+}
+
+/// Map elapsed seconds to a repeating follower timestamp with shared phase.
+@budget(max_heap_allocs: 0)
+pub fn synchronize(elapsed: f32, period: f32, follower: f32) -> f32 fails { SkinError } {
+    if !(period > 0.0 && follower > 0.0) || !std.f32.is_finite(period) ||
+        !std.f32.is_finite(follower) { fail SkinError.Time }
+    let cycles = elapsed/period
+    if !std.f32.is_finite(cycles) { fail SkinError.Time }
+    bloodshot.fract01(cycles)*follower
+}
+
+test "source selection, interrupted time and exact cut" {
+    let edge = Transition { source:7, destination:9, start:1.0, duration:2.0 }
+    assert transition(edge,4.0)?.weight == 1.0
+    assert transition(edge,2.0)?.weight == 0.5
+    assert transition(edge,0.0)?.weight == 0.0
+    edge.duration = 0.0
+    assert transition(edge,1.0)?.weight == 1.0
+    let keys = [-1.0f32,1.0,5.0]
+    let p = blend_axis(keys,2.0)?
+    assert p.left == 1 && p.right == 2 && p.weight == 0.25
+    assert blend_axis(keys,-2.0)?.right == 0 && blend_axis(keys,6.0)?.left == 2
+    let rejected = try { blend_axis([0.0,1.0,1.0],0.5)?; false }
+        catch { SkinError.Track => true, _ => false }
+    assert rejected
+}
+
+test "phase wraps in both directions" {
+    assert synchronize(-0.5,2.0,6.0)? == 4.5
+    assert synchronize(2.0,2.0,6.0)? == 0.0
+    let rejected = try { synchronize(0.0,0.0,1.0)?; false }
+        catch { SkinError.Time => true, _ => false }
+    assert rejected
+}

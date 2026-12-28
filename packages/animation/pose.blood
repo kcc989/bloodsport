@@ -104,3 +104,43 @@ pub fn subtree_mask(asset: bloodshot.SkinAsset, root: u64, weight: f32, mut out:
         } else { out[i] = 0.0 }
     }
 }
+
+/// Apply a local-space layer relative to a reference pose in the same node order.
+/// Scale uses a difference so even a zero reference component is defined.
+@budget(max_heap_allocs: 0)
+pub fn additive_locals(base: [LocalPose], reference: [LocalPose], layer: [LocalPose],
+    weight: f32, mask: [f32], mut out: [LocalPose]) fails { SkinError } {
+    if base.len != reference.len || base.len != layer.len || out.len < base.len ||
+        (mask.len != 0 && mask.len != base.len) { fail SkinError.Output }
+    if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
+    for i in 0..base.len {
+        let factor = if mask.len == 0 { 1.0f32 } else { mask[i] }
+        if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
+        let t = weight*factor
+        let a = base[i]
+        if t == 0.0 { out[i] = a; continue }
+        let r = reference[i]
+        let b = layer[i]
+        let delta = r.rotation.conjugate().mul(b.rotation).normalized()
+        out[i] = LocalPose {
+            translation: a.translation.add(b.translation.sub(r.translation).mul(t))
+            rotation: a.rotation.mul(bloodshot.RigidQuat {}.slerp(delta,t)).normalized()
+            scale: a.scale.add(b.scale.sub(r.scale).mul(t))
+        }
+    }
+}
+
+test "local additive order, partial mask and scale with a zero reference" {
+    let a = LocalPose { translation: bloodshot.v3(1.0,2.0,3.0), rotation: bloodshot.RigidQuat { x:1.0,w:0.0 } }
+    let r = LocalPose { translation: a.translation, scale: bloodshot.v3(0.0,1.0,1.0), rotation: bloodshot.RigidQuat { y:1.0,w:0.0 } }
+    let b = LocalPose { translation: bloodshot.v3(3.0,2.0,3.0), rotation: r.rotation.mul(bloodshot.RigidQuat { z:1.0,w:0.0 }) }
+    let out = [a;3]
+    additive_locals([a;3],[r;3],[b;3],1.0,[0.0,0.5,1.0],mut out)?
+    assert out[0].rotation.x == 1.0 && out[0].translation.x == 1.0
+    assert out[1].translation.x == 2.0 && out[1].scale.x == 1.5
+    assert (out[1].rotation.x-0.70710678).abs() < 0.00001 && out[1].rotation.y < -0.707
+    assert out[2].rotation.y.abs() == 1.0 && out[2].scale.x == 2.0
+    let rejected = try { additive_locals([a],[r],[b],1.0,[1.1],mut out)?; false }
+        catch { SkinError.Influence => true, _ => false }
+    assert rejected
+}
