@@ -33,6 +33,49 @@ class ReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong quality"):
             summarize(case, 60, False, "preview", "spatial")
 
+    def test_selection_receipts(self):
+        def read(name):
+            return json.loads(Path(__file__).with_name(name).read_text())
+
+        quality, timing = read("palette-error.json"), read("selection.json")
+        self.assertEqual(quality["revision"], timing["build"]["revision"])
+        self.assertEqual(quality["app"], timing["build"]["sha256"]["app.wasm"])
+        self.assertEqual(quality["matching_palettes"], quality["steps"] * 50)
+        self.assertEqual(quality["vertices"], 48 * timing["vertices"])
+        self.assertLess(quality["radius"], .21 * 4.5)
+        self.assertTrue(0 < quality["rms"] <= quality["peak"])
+        self.assertEqual((timing["bodies"], timing["quality"], timing["count"]), (200, "reference", 60))
+        self.assertEqual(timing["adapter"]["architecture"], "swiftshader")
+        for scene in ("all", "compact", "tiered"):
+            row = timing[scene]
+            n = 200 if scene == "all" else 50
+            self.assertEqual(row["totals"]["bytes"], timing["count"] * (176 + n * 41 * 48))
+            self.assertEqual(row["summary"]["active"]["max"], n)
+            self.assertEqual(row["summary"]["solver_calls"]["max"], 202)
+            for key in ("start.png", "end.png"):
+                self.assertEqual(row["changed_pixels"][key] > 0, scene == "tiered")
+
+    def test_submission_boundaries(self):
+        case = self.data
+        case.update(mode="bulk", bodies=200, scene="compact")
+        for row in case["samples"]:
+            row.update(active=50, solver_calls=202, selection_ms=0, palette_ms=row["pose_ms"])
+        summarize(case, 60, False, mode="bulk", scene="compact")
+        for field, value, reason in (
+            ("active", 200, "submission"), ("selection_ms", 1, "pose time"),
+            ("bytes", 393776, "upload"), ("solver_calls", 52, "bridge")
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                bad = copy.deepcopy(case)
+                bad["samples"][1][field] = value
+                summarize(bad, 60, False, mode="bulk", scene="compact")
+        with self.assertRaisesRegex(ValueError, "wrong scene"):
+            summarize(case, 60, False, mode="bulk", scene="tiered")
+        case.update(scene="all")
+        for row in case["samples"]:
+            row.update(active=200, bytes=393776)
+        summarize(case, 60, False, mode="bulk", scene="all")
+
     def test_bulk(self):
         case = self.data
         case["mode"] = "bulk"
