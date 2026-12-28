@@ -10,6 +10,7 @@ pub extern service Host {
     fn located(mut words:[i32], mut bytes:[u8], include_text:u32) -> u64 = "bs_window_poll_located"
     fn poll_entry(mut words: [i32], mut bytes: [u8]) -> u64 = "bs_window_poll_entry"
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
+    fn request_fullscreen(id:u32,enabled:u32) -> i32 = "bs_window_request_fullscreen"
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
     fn suspended(id: u32) -> u32 = "bs_window_suspended"
@@ -106,6 +107,11 @@ pub fn metrics(handle: Handle) -> Option<platform.Surface> needs { Host } {
     let words: [i32; 12] = [0; 12]
     if Host.metrics(handle.id, mut words) == 0u32 { return .None }
     platform.surface(words)
+}
+
+/// Probe ownership at the time of the request. Read metrics after draining events.
+pub fn request_fullscreen(handle:Handle, enabled:bool) -> platform.FullscreenResult needs { Host } {
+    platform.fullscreen_result(Host.request_fullscreen(handle.id,if enabled { 1u32 } else { 0u32 }))
 }
 
 pub fn fullscreen(handle: Handle, enabled: bool) -> platform.Control needs { Host } {

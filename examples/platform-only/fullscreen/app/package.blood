@@ -1,0 +1,6 @@
+Package {
+    name:"fullscreen_probe"
+    entry:"fullscreen_probe.main"
+    caps:[.Clock,.Stdio]
+    deps:[Dep {name:"platform_native",allow_ffi:true}, Dep {name:"platform"}, Dep {name:"input"}]
+}

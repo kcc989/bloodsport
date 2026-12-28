@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$base/../../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sdk=$root
+if [[ ${1:-} == --installed-check ]]; then
+    sdk=$work/sdk
+    selection=(--package platform_native --package platform_web)
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
+fi
+cp -R "$sdk"/packages/{input,platform} "$sdk"/backends/{platform-native,platform-web} "$base/app" "$work/"
+cd "$work"
+echo 'Workspace {toolchain:"0.0.25",members:["input","platform","platform-native","platform-web","app"]}' >workspace.blood
+blood check
+blood test
+blood build fullscreen_probe.main -o probe
+xvfb-run -a -s "-screen 0 1024x768x24" env SDL_VIDEODRIVER=x11 ./probe >x11.log || { cat x11.log; exit 1; }
+grep Desktop x11.log
+if [[ ${WESTON_CHECK:-0} == 1 ]]; then
+    xvfb-run -a -s "-screen 0 1024x768x24" bash "$base/weston.sh" >wayland.log || { cat wayland.log; exit 1; }
+    grep Externally wayland.log
+fi
+mkdir public
+cp platform-web/host.js "$base/index.html" public/
+blood build platform_web --target wasm32-unknown-unknown --emit cdylib -o public/host.wasm
+python3 "$base/check.py"

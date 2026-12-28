@@ -1,0 +1,28 @@
+<!doctype html>
+<title>Fullscreen handoff</title>
+<link rel="icon" href="data:,">
+<style>canvas{width:240px;height:160px;background:#154965}canvas+canvas{background:#a65631}</style>
+<p>Click a canvas and press F to toggle fullscreen.</p>
+<canvas tabindex="0" aria-label="First"></canvas>
+<canvas tabindex="0" aria-label="Second"></canvas>
+<output></output>
+<script type="module">
+import {attach} from "./host.js";
+const api=(await WebAssembly.instantiateStreaming(fetch("./host.wasm"))).instance.exports;
+const output=document.querySelector("output");
+window.views=[...document.querySelectorAll("canvas")].map(canvas=>{
+  let held=0;
+  const host=attach(canvas,e=>{
+    const bits=api.bs_web_button(9,held,e.kind,e.a,e.t_ns);
+    if(bits<0) return;
+    held=bits & 1;
+    if(bits & 2) {
+      output.value="Pending";
+      host.requestFullscreen(document.fullscreenElement!==canvas).then(status=>{
+        output.value=String(status);
+      });
+    }
+  });
+  return host;
+});
+</script>
