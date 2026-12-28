@@ -1,0 +1,147 @@
+namespace physics
+
+/// Version 1 portable authoring format. No live handles or solver internals.
+pub enum Primitive { Ball, Box, CapsuleY }
+pub struct SceneBody {
+    pub key: u32
+    pub motion: Motion
+    pub primitive: Primitive
+    pub dimensions: Vector
+    pub position: Vector = Vector {}
+    pub rotation: Rotation = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    pub groups: Groups = Groups {}
+    pub sensor: bool = false
+    pub friction: f32 = 0.5
+    pub restitution: f32 = 0.0
+    pub density: f32 = 1.0
+}
+pub struct Scene {
+    pub gravity: Vector
+    pub bodies: Vec<SceneBody>
+}
+
+priv fn finite_position(p: Vector) -> bool {
+    std.f32.abs(p.x) <= 1000000.0 && std.f32.abs(p.y) <= 1000000.0 && std.f32.abs(p.z) <= 1000000.0
+}
+
+priv fn dimension(v: f32) -> bool { v >= 0.001 && v <= 10000.0 }
+
+priv fn Scene.valid(s: Scene) -> bool {
+    if s.bodies.len() > 4096 || !finite_position(s.gravity) { return false }
+    let previous = 0u32
+    for i in 0u64..s.bodies.len() {
+        let b = s.bodies[i]
+        if b.key <= previous || !finite_position(b.position) { return false }
+        previous = b.key
+        let d = b.dimensions
+        if !dimension(d.x) { return false }
+        let ok = match b.primitive {
+            .Ball => d.y == 0.0 && d.z == 0.0
+            .Box => dimension(d.y) && dimension(d.z)
+            .CapsuleY => dimension(d.y) && d.z == 0.0
+        }
+        let q = b.rotation
+        let length = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w
+        if !ok || !(std.f32.abs(length - 1.0) <= 0.0001) { return false }
+        if !(b.friction >= 0.0 && b.friction <= 100.0 && b.restitution >= 0.0 && b.restitution <= 1.0 && b.density >= 0.000001 && b.density <= 1000000.0) { return false }
+    }
+    true
+}
+
+priv fn put_word(mut bytes: Vec<u8>, word: u32) {
+    for k in 0u32..4u32 { bytes.push(((word >> (k * 8)) & 255).to_u8()) }
+}
+priv fn put_vec(mut bytes: Vec<u8>, v: Vector) {
+    put_word(mut bytes, v.x.to_bits())
+    put_word(mut bytes, v.y.to_bits())
+    put_word(mut bytes, v.z.to_bits())
+}
+
+pub fn Scene.encode(s: Scene) -> Option<Vec<u8>> {
+    if !s.valid() { return .None }
+    let bytes = Vec.with_capacity<u8>(24 + 76 * s.bodies.len())
+    put_word(mut bytes, 0x43535042)
+    put_word(mut bytes, 1)
+    put_word(mut bytes, s.bodies.len().to_u32())
+    put_vec(mut bytes, s.gravity)
+    for i in 0u64..s.bodies.len() {
+        let b = s.bodies[i]
+        put_word(mut bytes, b.key)
+        put_word(mut bytes, match b.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32, .PositionKinematic => 3u32 })
+        put_word(mut bytes, match b.primitive { .Ball => 0u32, .Box => 1u32, .CapsuleY => 2u32 })
+        put_word(mut bytes, if b.sensor { 1u32 } else { 0u32 })
+        put_word(mut bytes, b.groups.membership)
+        put_word(mut bytes, b.groups.mask)
+        put_vec(mut bytes, b.dimensions)
+        put_vec(mut bytes, b.position)
+        put_word(mut bytes, b.rotation.x.to_bits())
+        put_word(mut bytes, b.rotation.y.to_bits())
+        put_word(mut bytes, b.rotation.z.to_bits())
+        put_word(mut bytes, b.rotation.w.to_bits())
+        put_word(mut bytes, b.friction.to_bits())
+        put_word(mut bytes, b.restitution.to_bits())
+        put_word(mut bytes, b.density.to_bits())
+    }
+    .Some(move bytes)
+}
+
+priv fn word_at(data: [u8], i: u64) -> u32 {
+    let word = 0u32
+    for k in 0u64..4u64 { word = word | (data[i+k].to_u32() << (k.to_u32()*8)) }
+    word
+}
+priv fn scalar_at(data: [u8], i: u64) -> f32 { std.f32.from_bits(word_at(data, i)) }
+priv fn vec_at(data: [u8], i: u64) -> Vector {
+    Vector { x: scalar_at(data,i), y: scalar_at(data,i+4), z: scalar_at(data,i+8) }
+}
+
+pub fn Scene.decode(data: [u8]) -> Option<Scene> {
+    if data.len() < 24 || word_at(data,0) != 0x43535042 || word_at(data,4) != 1 { return .None }
+    let n = word_at(data,8).to_u64()
+    if n > 4096 || data.len() != 24 + 76*n { return .None }
+    let bodies = Vec.with_capacity<SceneBody>(n)
+    for j in 0u64..n {
+        let i = 24 + j*76
+        let motion: Motion = match word_at(data,i+4) { 0 => .Fixed, 1 => .Dynamic, 2 => .Kinematic, 3 => .PositionKinematic, _ => return .None }
+        let primitive: Primitive = match word_at(data,i+8) { 0 => .Ball, 1 => .Box, 2 => .CapsuleY, _ => return .None }
+        let sensor = word_at(data,i+12)
+        if sensor > 1 { return .None }
+        bodies.push(SceneBody {
+            key: word_at(data,i), motion, primitive, sensor: sensor == 1
+            groups: Groups { membership: word_at(data,i+16), mask: word_at(data,i+20) }
+            dimensions: vec_at(data,i+24), position: vec_at(data,i+36)
+            rotation: Rotation { x: scalar_at(data,i+48), y: scalar_at(data,i+52), z: scalar_at(data,i+56), w: scalar_at(data,i+60) }
+            friction: scalar_at(data,i+64), restitution: scalar_at(data,i+68), density: scalar_at(data,i+72)
+        })
+    }
+    let s = Scene { gravity: vec_at(data,12), bodies: move bodies }
+    if !s.valid() { return .None }
+    .Some(move s)
+}
+
+pub fn Scene.instantiate(s: Scene) -> Option<World> needs { Solver } {
+    if !s.valid() { return .None }
+    try {
+        let w = World.create(s.gravity).get()?
+        for i in 0u64..s.bodies.len() {
+            let b = s.bodies[i]
+            let d = b.dimensions
+            let shape: Shape = match b.primitive {
+                .Ball => .Ball { radius: d.x }
+                .Box => .Box { half: d.clone() }
+                .CapsuleY => .CapsuleY { radius: d.x, half_segment: d.y }
+            }
+            let desc = Description {
+                motion: b.motion.clone(), shape: move shape, sensor: b.sensor, membership: b.groups.membership, mask: b.groups.mask
+                material: Material { friction: b.friction, restitution: b.restitution, mass: .Density { value: b.density } }
+            }
+            let state = BodyState { position: b.position.clone(), rotation: b.rotation.clone(), linear: Vector {}, angular: Vector {} }
+            match w.recreate(desc, state) {
+                .None => { let _ = w.close()
+                    return .None }
+                .Some(_) => {}
+            }
+        }
+        .Some(w)
+    } catch { std.NotFound {} => .None }
+}

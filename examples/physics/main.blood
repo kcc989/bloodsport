@@ -2,6 +2,7 @@ namespace drop_demo
 
 priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound } {
     if !contacts(w)? { return -1.0 }
+    if !custom_query(w)? { return -1.0 }
     if !geometry(w)? { return -1.0 }
     if !controller(w)? { return -1.0 }
     if !branch_test(w)? { return -1.0 }
@@ -43,6 +44,8 @@ pub fn drop_test() -> f32 {
 
 
 pub fn main() {
+    let table = Vec.filled<f32>(960, 0.0)
+    assert table_run(0.08, mut table) == 120 && table[954] < -0.5
     let frames = Vec.filled<f32>(65160, 0.0)
     assert sample_rig(mut frames) == 180
     let y = drop_test()

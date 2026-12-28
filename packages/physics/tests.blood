@@ -765,3 +765,61 @@ test "release cancels pending poses and retains last solved velocity and handles
         assert w.remove(k) && !w.release_motion(k) && w.close()
     }
 }
+
+priv fn above(y: f32, row: SpatialSample) -> bool { row.position.y > y }
+
+test "spatial candidates and custom predicates include offset children and own their poses" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion: .Fixed, shape: .Ball { radius: 1.0 } }).get()?
+        let child = w.add_collider(b, Attachment { shape: .Ball { radius: 0.5 }, offset: Vector { y: 2.0 }, sensor: true }).get()?
+        let bounds = Bounds { minimum: Vector {}, maximum: Vector { y: 1.5 } }
+        let rows = w.collider_poses(Filter {}).get()?
+        assert rows.len() == 2 && rows[1].position.y == 2.0 && rows[1].bounds.minimum.y == 1.5
+        let selected = w.select(bounds.clone(), Filter {}, 1.0, above).get()?
+        assert selected.len() == 1 && selected[0] == child
+        assert w.candidates(bounds.clone(), Filter { sensors: false }).get()?.len() == 1
+        assert w.remove(b) && w.candidates(bounds, Filter {}).get()?.len() == 0
+        assert rows[1].collider == child && rows[1].rotation.w == 1.0 && w.close()
+    }
+}
+
+test "pair keys survive both owners removed and restored pending stops" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion: .Fixed, sensor: true, shape: .Ball { radius: 1.0 } }).get()?
+        let b = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }).get()?
+        assert w.frame() == 0 && w.step(0.01, 1) && w.frame() == 1
+        let start = w.events()
+        assert start.len() == 1 && start[0].began
+        assert !w.step(0.0, 1) && w.frame() == 1
+        assert w.remove(a) && w.remove(b)
+        let save = w.checkpoint().get()?
+        let restored = save.restore().get()?
+        assert restored.frame() == 0 && restored.step(0.01, 1)
+        let end = restored.events()
+        assert end.len() == 1 && end[0].removed && !end[0].began && end[0].key() == start[0].key()
+        assert w.step(0.01, 1) && w.frame() == 2
+        let stop = w.events()
+        assert stop.len() == 1 && stop[0].key() == start[0].key()
+        assert w.step(0.01, 1) && w.events().len() == 0
+        assert w.close() && restored.close() && save.release()
+    }
+}
+
+test "neutral scene length, ordering and finite numeric values are mandatory" {
+    let item = SceneBody { key: 7, motion: .Dynamic, primitive: .CapsuleY, dimensions: Vector { x: 0.1, y: 0.4 } }
+    let invalid = Scene { gravity: Vector {}, bodies: [item.clone(), item.clone()] }
+    assert (match invalid.encode() { .None => true, .Some(_) => false })
+    let scene = Scene { gravity: Vector {}, bodies: [item] }
+    let bytes = scene.encode().get()?
+    assert bytes.len() == 100 && Scene.decode(bytes).get()?.bodies[0].key == 7
+    bytes[50] = 128
+    bytes[51] = 127
+    assert (match Scene.decode(bytes) { .None => true, .Some(_) => false })
+    bytes[8] = 255
+    bytes[9] = 255
+    bytes[10] = 255
+    bytes[11] = 255
+    assert (match Scene.decode(bytes) { .None => true, .Some(_) => false })
+}

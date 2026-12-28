@@ -10,6 +10,8 @@ with the wasm32-unknown-unknown target, and Chromium 156.0.8078.79.
 For the browser, serve the generated files locally with
 `python3 -m http.server 7314 --bind 127.0.0.1 --directory backends/physics-rapier/target/web`.
 Open http://127.0.0.1:7314/ and expect PASS and a center height near 0.499 m.
+Follow the tilt table link or visit /table.html. Move the slope slider to
+resimulate two seconds, replay the sampled poses or toggle the bounds overlay.
 Both builds must find the ball by ray and confirm its floor contact. Each
 WASM module owns its memory. Only scalar values cross between instances.
 The web example manifest enables linker imports only for the WASM build.
@@ -139,6 +141,24 @@ newly teleported pose. A sensor or a separated pair returns an empty
 vector. An invalid handle returns None. See
 [the shared fixture](../../examples/physics/contacts.blood).
 
+## Spatial queries and application-defined geometry
+
+`world.collider_poses(filter)` copies filtered collider transforms and bounds
+in body creation order, then collider token order. Child positions and
+rotations are in world space. The backend gathers once and packs eight
+scalar reads per row. The [tilt table](../../examples/physics/table.blood)
+uses these poses for rendering and draws the platform AABB for debugging.
+
+`world.candidates(bounds, filter)` uses the Rapier query tree and tests
+inclusive AABB intersections, including a point-sized box. Inverted,
+nonfinite or out-of-range bounds fail. `world.select(bounds, filter,
+context, accepts)` runs a Blood predicate on the copied candidates in
+the same order. Give custom geometry a conservative proxy, for example a
+box sensor, then implement the exact test in the predicate. The example
+rejects a point inside a box but outside its inscribed octahedron.
+Sensors can generate events. Use a separate query world if those events
+are unwanted. This API does not add custom collision response to Rapier.
+
 ## Interactions and result ordering
 
 - Dynamic bodies accept center-of-mass impulses (N·s) and additive forces
@@ -153,6 +173,17 @@ vector. An invalid handle returns None. See
   Ordering is by substep, then the two creation orders, then Rapier emission
   order for repeated transitions of one pair. Removing a touching body
   emits its end event on the next step with the old, now invalid handle.
+- `transition.key()` is an ordered pair of collider slot/generation tokens.
+  It survives removal of both bodies and exact restores within a simulation
+  lineage. It identifies the pair, so a later recontact uses the same key.
+  Keep separate maps for unrelated worlds and branches. Never treat the key
+  as a live handle or a portable application identifier.
+- `w.frame()` counts successful outer steps. Zero means new, restored or
+  closed. A rejected step retains the previous frame and events. Read after
+  every step and use the frame plus event ordinal for deduplication in that
+  world. A gap indicates overwritten history. The SDK stores one frame only.
+  The counter rejects overflow. Worlds and checkpoints are thread-affine.
+  Independent WASM instances have separate handle spaces.
 - `overlap_ball` returns all bodies in creation order. `sweep_ball` takes
   a displacement longer than 1e-8 m and reports world-space surface normals
   and travel distances, nearest first with creation order breaking ties.
@@ -352,6 +383,9 @@ queries for collider identity, distance or normal. Both packet APIs use
 scalar arguments and copy results without exposing pointers.
 
 ## Saving and replaying a simulation
+
+For portable primitive authoring data see [the BPSC format](SCENE.md).
+It is independent of the backend-specific checkpoints described below.
 
 **Portable recreation.** Keep the original Description and your own stable
 identifier for each body. `world.capture(body)` returns BodyState with
