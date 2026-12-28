@@ -255,3 +255,8 @@ choosing a target. Use `describe` → `kit_templates` for the supported
 `new --kit` starters. Confirm installed paths with `api --guide --workspace
 PROJECT --package NAME`. Follow the [external consumer exercise](../../walkthrough/README.md)
 to verify the source lock, run and replay the app, and check telemetry.
+
+For [kit-backed physics](../../walkthrough/PHYSICS.md), select a host kit,
+check the pinned Rust toolchain and run the installed `build.py`. Verify
+both solver and application hashes in `solver-build.json` and audit the
+installed SDK against the trusted kit after building.

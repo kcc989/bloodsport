@@ -502,6 +502,10 @@ server never invoke a player.
 
 ## Portable application starters
 
+For an independent physics project follow the [source-kit setup](walkthrough/PHYSICS.md).
+It exports both targets using the installed project's own build script.
+The commands below use the checkout-based layout.
+
 Use Python 3.10+, Blood 0.0.25, Clang and wasm-ld (tested with LLVM 19).
 For physics also install Cargo, Rust and the wasm32-unknown-unknown standard
 library, e.g. with `rustup target add wasm32-unknown-unknown`. Cargo needs

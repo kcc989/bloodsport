@@ -1,4 +1,5 @@
 """Connect public CLI starters with the checkout's source installer and lock."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -29,8 +30,6 @@ def options(name):
 
 def create(folder, template, archive):
     import projects
-    if template == "physics":
-        raise ValueError("the physics starter requires the checkout's solver build layout")
     if folder.exists() or folder.is_symlink():
         raise ValueError("choose a new project directory")
     archive = archive.resolve(strict=True)
@@ -44,7 +43,7 @@ def create(folder, template, archive):
 
 
 def install(folder, archive, dependencies, graphics):
-    names = {path: name for name, path in {**sdk.PACKAGES, **sdk.EXTRAS}.items()}
+    names = {path: name for name, path in {**sdk.PACKAGES, **sdk.EXTRAS, **sdk.HOST_PACKAGES}.items()}
     selection = [part for dep in dependencies for part in ("--package", names[dep])]
     if graphics:
         selection.extend(["--gfx-adapter", "triangle"])
@@ -52,4 +51,7 @@ def install(folder, archive, dependencies, graphics):
     command = [sys.executable, SCRIPTS / "sdk.py", archive]
     members = json.loads(subprocess.check_output([*command, "--install", dest, *selection]))
     lock = json.loads(subprocess.check_output([*command, "--audit", dest, *selection]))
-    return members, {k: lock[k] for k in ("revision", "archive_sha256", "requested")}
+    provenance = {k: lock[k] for k in ("revision", "archive_sha256", "requested")}
+    if "physics" in lock["requested"]:
+        provenance["selection_sha256"] = hashlib.sha256((dest / "SHA256SUMS").read_bytes()).hexdigest()
+    return members, provenance

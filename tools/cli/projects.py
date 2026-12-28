@@ -49,7 +49,11 @@ def populate(folder, template, archive=None):
     if template in portable.HOSTS:
         if archive:
             import kit
-            members, provenance = kit.install(folder, archive, ["packages/gfx"], True)
+            deps = [kit.sdk.PACKAGES["gfx"]]
+            if template == "physics":
+                deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.HOST_PACKAGES["physics"],
+                             kit.sdk.HOST_PACKAGES["platform_web"]])
+            members, provenance = kit.install(folder, archive, deps, True)
         dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
     elif template == "rail":
         dependencies = ["extras/clock", "extras/replay", "tools/inspector"]
@@ -113,7 +117,7 @@ def populate(folder, template, archive=None):
     config["isolated_sources"] = sorted(p.relative_to(folder).as_posix()
                                         for p in folder.rglob("*") if p.is_file())
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
-    (folder / ".gitignore").write_text(".blood/\nsolver/target/\n")
+    (folder / ".gitignore").write_text(".blood/\nsolver/target/\ntarget/\n")
     return config
 
 
@@ -250,7 +254,7 @@ def prepare(args, tmp):
         print(json.dumps(config))
         return
     if args.command == "doctor":
-        return portable.doctor(config)
+        return portable.doctor(config, folder)
     web = config["protocol"] == portable.PROTOCOL
     if args.command == "live":
         if not web or "inspector" not in config or "reload" not in config:

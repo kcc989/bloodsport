@@ -379,7 +379,7 @@ def main():
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
-                              kit_templates=[name for name in projects.TEMPLATES if name != "physics"],
+                              kit_templates=projects.TEMPLATES,
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",

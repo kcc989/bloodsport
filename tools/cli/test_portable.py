@@ -1,5 +1,6 @@
 """Opt-in browser and Linux proof with all application sources outside the SDK."""
 from base64 import b64decode
+import argparse
 import ctypes
 from io import BytesIO
 import json
@@ -29,12 +30,12 @@ def visible(page, x, low, high):
     raise AssertionError(page.locator("body").inner_text())
 
 
-def exercise(browser, name, module, symbol):
+def exercise(browser, name, module, symbol, kit=None):
     with tempfile.TemporaryDirectory() as temp:
         def cli(*args):
             return subprocess.check_output([CLI, *args], cwd=temp, text=True)
 
-        cli("new", name, "--template", name)
+        cli("new", name, "--template", name, *(["--kit", kit] if kit else []))
         assert json.loads(cli("doctor", "--project", name))["ok"]
         cli("check", "--project", name)
         cli("test", "--project", name)
@@ -131,10 +132,14 @@ def exercise(browser, name, module, symbol):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kit", type=Path, help="trusted host source kit")
+    args = parser.parse_args()
+    kit = args.kit.resolve(strict=True) if args.kit else None
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
             args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
                   "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-        exercise(browser, "graphics", "draw", "draw_frame")
-        exercise(browser, "physics", "scene", "launch_frame")
+        exercise(browser, "graphics", "draw", "draw_frame", kit)
+        exercise(browser, "physics", "scene", "launch_frame", kit)
         browser.close()
