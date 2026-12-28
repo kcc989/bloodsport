@@ -85,17 +85,29 @@ atlas UVs and sampler, all instances use the same range assignments.
 | --- | --- | --- | --- |
 | Base color | rgba with LitSRGB8 | atlas with rgba8unorm-srgb | sRGB RGB × linear tint |
 | Tangent normal | normal | normal | linear XYZ scaled by normal_scale in XY |
-| Metallic and roughness | metallic_roughness | metallicRoughness | linear B × metallic and G × roughness |
+| Packed ORM | metallic_roughness | metallicRoughness | linear R occlusion, G × roughness and B × metallic |
 | Emission | emissive | emissive | sRGB RGB × linear emission |
 
 Native optional maps are `LitMap {rgba,width,height,bytes}`. Browser maps take
 `{rgba,width,height,format}` with Uint8Array pixels. Omit either of the last
 two maps to upload a white 1×1 neutral texel. The last two channels follow the
-glTF convention. Red in the metallic-roughness map and all alpha are unused.
+glTF convention. All alpha is unused.
 Set `base_map`, `metallic_roughness_map` or `emissive_map` false per
-SurfaceMaterial to bypass a map. The three disabled flags occupy bits 4–6
+SurfaceMaterial to bypass the corresponding factors’ texture modulation. The three disabled flags occupy bits 4–6
 of the numeric style field after the low four band bits. The ABI remains
 48 bytes per range.
+
+Set `SurfaceMaterial.occlusion_strength` in [0, 1] to attenuate only the
+constant ambient term by `1 + strength * (R - 1)`. Sun, local lights and
+emission are unaffected. A zero default preserves older packets. This
+control is independent of `metallic_roughness_map`, so packed red can
+still be sampled when metallic and roughness use constants. There is
+no extra texture or UV binding. Pack separate AO maps offline if needed.
+
+Style bit 7 stays reserved. Bits 8–15 store strength rounded to the nearest
+UNORM8 step. The largest strength error is approximately 0.001961.
+Older hosts reject nonzero strength, so ship the updated lit adapter
+and shader together. See the [glTF sample](../assets/README.md#shading-imported-material-ranges).
 
 The SDK lit adapter ships `backends/gfx-web/lit.wgsl` beside its JS module.
 Use `await litShader()` for module-relative loading or supply WGSL directly.

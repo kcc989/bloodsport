@@ -48,7 +48,7 @@ before parsing.
 | --- | --- | --- |
 | Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
 | Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0, optional base-color KHR_texture_transform and wrap modes |
-| Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, [lit example](#shading-imported-material-ranges) omits AO |
+| Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, [lit example](#shading-imported-material-ranges) uses packed AO |
 | [Normal-map tangents](#regenerating-normal-map-tangents) | Per-corner frames from transformed UVs | Triangle meshes, explicit handling of singular UVs |
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
@@ -246,7 +246,7 @@ The upper left panel uses the maps from [NormalTangentTest](https://github.com/K
 by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the upper right panel
 the test temporarily partitions triangles by X coordinate into two
 primitives sharing the same vertex accessors. The second material changes
-the base, metallic and roughness factors, uses reduced normal detail
+the base, metallic and roughness factors, halves AO strength, uses reduced normal detail
 (0.55) at twice the UV frequency and reuses the base image for emission.
 The bottom panels change only the second material’s emission gain to 0 and 6.
 All four captures use the same camera, ambient and directional light with
@@ -282,11 +282,14 @@ The runner reads metadata only for this sample and does not render the logo.
    The base and emission maps use sRGB decoding. Metallic uses B and
    roughness G of the linear packed texture. Normal detail is linear.
 
-**Occlusion is omitted by explicit application choice.** The current
-renderer has no independent AO input. The example rejects the source
-unless the caller opts in to omission. It still validates the slot and
-strength. Inverting only the packed red channel must leave the native
-render unchanged. The adapter covers opaque, two-sided sample geometry
+The adapter reads linear red from the shared ORM map for ambient
+occlusion. It validates that the AO slot uses the same image, effective
+UVs and addressing as metallic-roughness. Missing AO maps set strength
+to zero. An authored map defaults to full strength. The caller can also
+explicitly omit AO. The [renderer](../rig-view/MATERIALS.md) quantizes
+strength to 8 bits in the style field of each 48-byte row.
+
+The adapter covers opaque, two-sided sample geometry
 and the pinned shared texture set with a linear repeat sampler at LOD
 zero. Only positive uniform normal UV repeat fits this example. Offset,
 rotation, anisotropic repeat, separate UV sets, alpha masking and blending
@@ -304,11 +307,15 @@ The test allows maximum 4 and mean below 0.5 per range. All four Chromium
 SwiftShader 384×384 RGB captures and material packets matched native
 exactly. Physical GPUs were not tested.
 
-A separate CPU comparison multiplies only ambient light by
-`1 + strength * (packed.r - 1)`, holding direct light and emission fixed.
-For the original sample it changed 265 of 552 RGB values by up to 7
-levels on the 0–255 scale. This measures the effect of omitting AO.
-It does not establish GPU support for AO.
+The CPU reference uses full-precision glTF strength and multiplies
+only ambient light by `1 + strength * (packed.r - 1)`. Compared with AO
+disabled, the original CPU sample changed 265 of 552 RGB values by up to
+7 levels on the 0–255 scale. In the split native render, enabling AO
+changed 64,094 channels by up to 9 levels across the full frame.
+Inverting red with ambient set to zero left the render byte-identical.
+With constant metallic and roughness and ambient restored, red still
+modulated the image. An absent AO map, zero strength and explicit omission
+produced identical native output.
 
 ## Sources and validation
 

@@ -18,10 +18,12 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
     let count = 0u64
     for part in 0..parts.to_u64() {
         let f = file.core_factors(0,part)?
-        if f.alpha!=.Opaque || !f.double_sided || (f.occlusion && !omit_ao) { return 0 }
+        if f.alpha!=.Opaque || !f.double_sided { return 0 }
+        let strength = 0.0f32
         if f.occlusion {
             let .Some(ao) = file.texture_channel(0,part,.Occlusion)? else { return 0 }
             if !compatible(json,ao,"NormalTangentTest_OcclusionRoughnessMetallic.png",1.0)? { return 0 }
+            if !omit_ao { strength = ao.strength }
         }
         let .Some(base) = file.texture_channel(0,part,.BaseColor)? else { return 0 }
         let .Some(mr) = file.texture_channel(0,part,.MetallicRoughness)? else { return 0 }
@@ -37,7 +39,7 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
         if mesh.indices.len()>23322-count { return 0 }
         let surface = gfx.SurfaceMaterial {tint:[f.base[0],f.base[1],f.base[2]],
             metallic:f.metallic,roughness:f.roughness,normal_scale:detail.normal_scale,normal_repeat:repeat,
-            emission:f.linear_emission(),emissive_map:emission is .Some(_)}
+            occlusion_strength:strength,emission:f.linear_emission(),emissive_map:emission is .Some(_)}
         if !gfx.valid_surface(surface) { return 0 }
         ranges.push(gfx.MaterialRange {indices:mesh.indices.len().to_u32(),material:surface})
         let frames = assets.corner_tangents(mesh,detail.uvs.view_of(),.Reject)?

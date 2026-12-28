@@ -55,7 +55,7 @@ def shade(material,maps,uv,p,n,t):
         mapped = value/(1+value)
         return np.rint(255*np.where(mapped<=.0031308,12.92*mapped,1.055*mapped**(1/2.4)-.055))
 
-    # Quantify the cost of omission separately. The renderer does not sample AO.
+    # Compare with full-precision glTF strength before packet quantization.
     lit = [3,2.8,2.6]*direct+emissive
     ambient = [.14,.16,.18]*base
     strength = material["occlusionTexture"].get("strength",1)
@@ -101,7 +101,7 @@ def verify(scene,data,frames,maps,image):
         expected,occluded = shade(scene["materials"][part["material"]],maps,*(a[mask] for a in args))
         difference = expected-occluded
         assert difference.min()>=0 and difference.max()>0
-        print("CPU-only AO contrast changed channels / peak",np.count_nonzero(difference),difference.max())
-        err = abs(image[y[mask],x[mask],:3]-expected)
+        print("CPU AO contrast changed channels / peak",np.count_nonzero(difference),difference.max())
+        err = abs(image[y[mask],x[mask],:3]-occluded)
         print("material",part["material"],"CPU interior probes",len(err),"mean/max byte error",err.mean(),err.max())
         assert err.max()<=4 and err.mean()<.5
