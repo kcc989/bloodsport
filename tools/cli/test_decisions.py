@@ -109,7 +109,8 @@ class Decisions(unittest.TestCase):
         self.call("play", "--adapter", "bin/station-router", "--suite", path, "--scenario", "priority")
         self.call(*args, "--output", path, code=1)
         self.call(*args, "--stream", "unknown", "--output", "bad", code=1)
-        self.call(*args, "--through", "4", "--output", "bad", code=1)
+        self.call("scenario", "trace", "--name", "priority", "--through", "4",
+                  "--stream", "routing.choice", "--output", "bad", code=1)
         trace["ticks"][0]["streams"][0]["tick"] = 7
         (self.root / "trace").write_text(json.dumps(trace))
         self.call(*args, "--output", "bad", code=1)

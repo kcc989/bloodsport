@@ -228,11 +228,7 @@ priv fn document(source: Source, trial: Trial, found: Recording, move more: Vec<
 
 /// Saves a trace in a new file.
 priv fn save_trace(path: str, trace: std.json.Value) needs { std.sys.Fs } fails { Problem } {
-    try {
-        let fd = std.sys.Fs.open(path, .CreateNew)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.write_all(fd, std.bytes.of_str(trace.encode()))?
-    } catch { e => fail unusable(e) }
+    save_new(path, trace.encode())?
 }
 
 priv fn schema_of(source: Source) -> Option<std.json.Value> {
@@ -359,10 +355,12 @@ priv fn file_digest(path: str) -> str needs { std.sys.Fs } fails { Problem } {
 }
 
 /// SHA-256 in hexadecimal digits.
-priv fn digest_of(content: [u8]) -> str fails { Problem } {
+priv fn digest_of(content: [u8]) -> str fails { Problem } { hex(std.crypto.sha256(content))? }
+
+priv fn hex(digest: [u8]) -> str fails { Problem } {
     let out = std.bytes.Bytes.new()
-    for byte in std.crypto.sha256(content) { out.push_hex(byte.to_u64(), 2, .Lower) }
-    try { out.to_str()? } catch { std.Malformed { .. } => fail problem("cannot name the program digest") }
+    for byte in digest { out.push_hex(byte.to_u64(), 2, .Lower) }
+    try { out.to_str()? } catch { std.Malformed { .. } => fail problem("cannot name the digest") }
 }
 
 priv fn diverged(message: str, tick: std.json.Value, component: str, streams: Vec<std.json.Value>) -> Problem {

@@ -1,0 +1,68 @@
+/// `bloodsport scenario`: turn the observations of a saved trace into assertions to review.
+namespace bs_cli
+
+priv struct DraftOptions { name: str, streams: Vec<str>, through: Option<i64>, output: str }
+
+/// Writes a new suite with one assertion for each tick and selected stream. It does not run the
+/// program.
+priv fn draft(path: str, options: DraftOptions) -> str needs { std.sys.Fs } fails { Problem } {
+    let source = resolve(path)?
+    let trace = read_json(source)?
+    let ticks = saved_ticks(trace)?
+    let name = text(trace, "example")
+    if text(trace, "format") != TRACE_FORMAT || name == "" || example_inputs(name).is_some() || options.name.trim() == "" {
+        fail problem("expected a named v2 application and scenario")
+    }
+    let .Some(schema) = trace.get_view("trace_schema") else {
+        fail problem("scenario generation requires a registered trace schema")
+    }
+    check_schema(schema)?
+    let last = options.through ?? ticks.len().to_i64() - 1
+    if last < 0 || last >= ticks.len().to_i64() { fail problem("expected a final input index within the trace") }
+    let size = last.to_u64() + 1
+    let streams = member(schema, "streams")?
+    let chosen: Set<str> = Set.new()
+    for stream in options.streams {
+        if chosen.contains(stream) || streams.get_view(stream).is_none() { fail problem("select unique registered streams") }
+        chosen.insert(stream.clone())
+    }
+    if size * options.streams.len() > MAX_TICKS {
+        fail problem("select at most $MAX_TICKS checks using --through or fewer streams")
+    }
+    let checks: Vec<std.json.Value> = []
+    for i in 0..size {
+        check_tick(schema, ticks[i], i)?
+        let rows = list_of(member(ticks[i], "streams")?)?
+        for j in 0..rows.len() {
+            if whole(rows[j], "tick") != Option.Some(i) { fail problem("observation tick mismatch at input $i") }
+        }
+        for stream in options.streams {
+            checks.push(facts([("tick", count(i)), ("stream", word(stream)), ("values", values_of(ticks[i], stream)?)]))
+        }
+    }
+    let inputs = list_of(member(trace, "inputs")?)?
+    let case = facts([("inputs", array([inputs[i].clone() for i in 0..size])), ("expect", array(checks))])
+    let suite = facts([
+        ("name", word(name)), ("trace_schema", contract_of(schema)?), ("scenarios", facts([(options.name.clone(), case)])),
+    ])
+    save_new(options.output, "${std.json.encode_pretty_with(suite, std.json.PrettyOptions { max_output: 1 << 30 })}\n")?
+    facts([
+        ("name", word(options.name)), ("inputs", count(size)), ("assertions", count(checks.len())),
+        ("source_sha256", word(file_digest(source)?)), ("output", word(options.output)),
+    ]).encode()
+}
+
+/// The rules of all streams, without other data of the registration.
+priv fn contract_of(schema: std.json.Value) -> std.json.Value fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = []
+    if member(schema, "streams")? is .Object { keys: names, values: rules } {
+        for i in 0..names.len() {
+            let rule: Vec<(str, std.json.Value)> = []
+            for key in ["kind", "type", "per_tick"] {
+                if rules[i].get_view(key) is .Some(found) { rule.push((key.clone(), found.to_owned())) }
+            }
+            rows.push((names[i].clone(), facts(rule)))
+        }
+    }
+    facts([("id", member(schema, "id")?.to_owned()), ("streams", facts(rows))])
+}

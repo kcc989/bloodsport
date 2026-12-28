@@ -11,7 +11,6 @@ import adapters
 import diagnostics
 import lifecycle
 import portable
-import sessions
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -146,7 +145,6 @@ def prepare(args, tmp):
             raise SystemExit(2)
     folder = args.project.resolve(strict=True)
     config = registration(folder)
-    name = config["name"]
 
     def unsupported(message):
         return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
@@ -214,14 +212,6 @@ def prepare(args, tmp):
     if args.command == "seek":
         import seek
         return seek.run(args, config, binary)
-    if args.command in ("session", "fuzz"):
-        if name in ("custom-world", "platformer", "dispatch"):
-            raise ValueError("project name collides with a built-in")
-        if "trace_schema" not in config or ("reload" if args.command == "session" else "fuzz") not in config:
-            raise unsupported("project must register a trace schema and the requested capability")
-        if args.command == "session":
-            return sessions.session(args, config, binary)
-        return sessions.fuzz(args, config, binary)
     if args.command == "test":
         return scenarios.run_case(config, case, binary, args.record, args.on_failure, args.evidence, cwd=folder)
     return config, binary
