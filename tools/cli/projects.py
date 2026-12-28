@@ -62,6 +62,9 @@ def create(folder, template):
                       fuzz=dict(corpus=[dict(advance=1, delays=[1]), dict(advance=3, delays=[]),
                                         dict(advance=2, delays=[0, 3])],
                                 progress=dict(stream="queue.interval", window=4)))
+        interval = dict(type="integer", minimum=0, maximum=1000000)
+        config["input_schema"] = dict(type="object", required=["advance","delays"],
+            properties=dict(advance=interval, delays=dict(type="array", items=interval, maxItems=256)))
         content = dict(schema="queue.content.v1", snapshot="dispatch.v1", fields=dict(advance=1))
         (folder / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     for dep in dependencies:
