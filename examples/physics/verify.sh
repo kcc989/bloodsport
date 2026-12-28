@@ -41,5 +41,9 @@ if [[ ${1:-} == --web ]]; then
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"
   (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/drop.wasm")
   python3 "$demo/disk_test.py" "$CARGO_TARGET_DIR/web"
+  python3 "$demo/compare.py" "$stage/drop.so" "$CARGO_TARGET_DIR/web"
+  cp "$demo/profile.blood.in" "$stage/$demo/profile.blood"
+  sed -i 's/"sample_rig"/"sample_rig", "profile_scene", "profile_mark"/' "$stage/$demo/package.blood"
+  (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/profile.wasm")
   echo "Serve $CARGO_TARGET_DIR/web over HTTP"
 fi

@@ -160,6 +160,38 @@ vector. An invalid handle returns None. See
   an empty vector. Use ray_hits or a sweep when ties matter. Single-hit
   ray ties follow Rapier traversal order.
 
+### Collision response and event callbacks
+
+Obtain a collider with `w.collider_at(body, 0)` or `add_collider`. Use
+`w.set_groups(c, .Collision, groups)` for detection and query visibility.
+Use `.Solver` independently for contact impulses. Read either with
+`w.groups(c, layer)`. Each side's membership must overlap the other's mask
+at the relevant layer. Solver groups default to all bits. A solver mask of
+zero leaves discrete contact reports available while disabling their impulses.
+For unconditional pass-through, use a sensor or disable collision detection.
+CCD motion clamping and joints are separate from the contact impulse solver.
+Queries use current collision groups. Pair and transition records change on
+the next step. Updating a collider wakes its parent.
+
+`w.fold_events(initial, visit)` copies the latest ordered transitions and
+calls a Blood function of type `fn(T, Transition) -> T` for each one. It
+clones the initial value and returns the final state. No event is drained.
+Use a small accumulator and apply any resulting commands after the fold.
+The callback runs outside Rapier and has no solver capability. It cannot
+veto a contact during the step.
+
+### Releasing driven links
+
+The [handoff example](../../examples/physics/prepared.blood) drives two
+position targets, releases one body, attaches a spherical joint, then
+releases the other body and checks their fall against a reporting floor.
+`w.release_motion(body)` converts a positive-mass kinematic body to dynamic,
+retaining collider and joint handles and its last solved linear and angular
+velocity. It cancels any pending target. Fixed, dynamic and stale handles
+fail. At least one body must be dynamic when attaching a joint. The example
+uses ordinary impulse joints. Bone binding and pose policy belong to the
+application.
+
 ## Shape queries and debug rendering
 
 Use `w.overlap(center, shape, filter)` or
@@ -431,4 +463,40 @@ the real API path. It cannot isolate the ABI transition alone.
 
 These are Linux x86-64 observations on the same CPU as the adapter run.
 Timing variation between runs precludes inferring isolated overhead by
-subtracting the two tables. Browser checks cover functionality only.
+subtracting the two tables.
+
+## Independent browser profile and cross-target checks
+
+Build with `examples/physics/verify.sh --web`, then run
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/profile_browser.py`
+with Playwright. The local server enables cross-origin isolation for
+performance.now(). Each size gets fresh solver and consumer instances.
+The same [Blood workload](../../examples/physics/workload.blood) drives
+both native and WASM profiles. Timers include application command and ray
+extraction, stepping, filtered queries and checked results. Setup, the
+separate CCD reads and rendering are outside the frame timer. The browser
+time includes the host timing marker boundary. The harness permits only
+the three listed sizes, with 10 warmup frames and 60 measured frames each.
+
+| Bodies | Native median / p95 (ms) | Headless Chromium 156.0.8078.79 median / p95 (ms) |
+| ---: | ---: | ---: |
+| 50 | 0.072 / 0.181 | 0.270 / 3.680 |
+| 500 | 0.780 / 1.329 | 1.300 / 1.965 |
+| 4,096 | 8.000 / 8.924 | 12.135 / 14.375 |
+
+This paired run used Linux x86-64. Short browser samples can include JIT
+compilation and scheduling outliers. Treat these as observations for the
+fixture, without assuming a frame rate or a performance threshold.
+
+The web verification script also runs [compare.py](../../examples/physics/compare.py).
+Independent Linux and Node WASM simulations matched all 240 sampled height
+and vertical velocity bit patterns and event counts. The script reports
+differences for future builds. Each target rejected the other's disk save.
+Matching three fields in this scene gives no guarantee of general cross-build
+determinism or portable solver state. Browser replay checks remain independent.
+
+Release tests exercise 2,048 world and checkpoint lifecycles, including
+stale handles and duplicate releases, and require both registries to end
+empty. The 16 MiB limit applies to byte saves. Live checkpoints are
+application-managed copies with no such limit. Tests also exercise oversized
+and truncated inputs and a one-bit change at every byte of a small save.

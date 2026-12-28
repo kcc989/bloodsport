@@ -167,3 +167,44 @@ pub extern "C" fn bsp_contact(w: u32, index: u32, field: u32) -> u32 {
         })
     })
 }
+
+// Modes 0/1 read membership/mask, 2 sets both. High bit 32 distinguishes
+// a valid empty group from a stale handle without reserving any group bit.
+#[no_mangle]
+pub extern "C" fn bsp_groups(
+    w: u32,
+    parent: u32,
+    t: u64,
+    solver: u32,
+    op: u32,
+    membership: u32,
+    mask: u32,
+) -> u64 {
+    with(w, |s| {
+        let h = s.resolve(parent, t)?;
+        let co = &mut s.shapes[h];
+        let groups = if solver == 0 {
+            co.collision_groups()
+        } else {
+            co.solver_groups()
+        };
+        match op {
+            0 => Some((1u64 << 32) | u64::from(groups.memberships.bits())),
+            1 => Some((1u64 << 32) | u64::from(groups.filter.bits())),
+            2 => {
+                let next = InteractionGroups::new(
+                    Group::from_bits_retain(membership),
+                    Group::from_bits_retain(mask),
+                );
+                if solver == 0 {
+                    co.set_collision_groups(next);
+                } else {
+                    co.set_solver_groups(next);
+                }
+                s.bodies[s.ids.get(&parent)?.0].wake_up(true);
+                Some(1)
+            }
+            _ => None,
+        }
+    })
+}

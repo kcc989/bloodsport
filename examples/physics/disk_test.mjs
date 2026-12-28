@@ -22,14 +22,18 @@ if (action === 'write') {
   const data = readFileSync(path);
   const n = data.length;
   memory(buffer, n).set(data);
-  assert.equal(app.snapshot_read(buffer, n, trace, count), 1);
-  assert.deepEqual(result(), readFileSync(path + '.trace'));
-  for (const i of [0, 45, Math.floor(n / 2), n - 1]) {
-    memory(buffer, n)[i] ^= 1;
+  if (action === "reject") {
     assert.equal(app.snapshot_read(buffer, n, trace, count), 0);
-    memory(buffer, n)[i] ^= 1;
+  } else {
+    assert.equal(app.snapshot_read(buffer, n, trace, count), 1);
+    assert.deepEqual(result(), readFileSync(path + '.trace'));
+    for (const i of [0, 45, Math.floor(n / 2), n - 1]) {
+      memory(buffer, n)[i] ^= 1;
+      assert.equal(app.snapshot_read(buffer, n, trace, count), 0);
+      memory(buffer, n)[i] ^= 1;
+    }
+    for (const length of [0, n - 1, n + 1]) assert.equal(app.snapshot_read(buffer, length, trace, count), 0);
   }
-  for (const length of [0, n - 1, n + 1]) assert.equal(app.snapshot_read(buffer, length, trace, count), 0);
 }
 app.blood_free(trace, count * 4);
 app.blood_free(buffer, capacity);
