@@ -16,4 +16,4 @@ echo 'Workspace {toolchain:"0.0.25",members:["gfx","field"]}' >"$stage/workspace
 (cd "$stage" && blood check && blood test &&
  blood build field --target wasm32-unknown-unknown --emit cdylib -o "$out/web/field.wasm" &&
  blood build field --emit cdylib --emit-header "$out/field.h" -o "$out/libfield.so")
-cp "$demo"/{*.wgsl,index.html,app.js,tiles.html,tiles.js,graph.html,graph.js,press.html,press.js,canopy.html,canopy.js,aperture.html,aperture.js,silk.html,silk.js,orbit.js,orbit.html,glow.html,glow.js,ink.js,ink.html} packages/gfx/{shadow,particles,decal,outline,bloom*}.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"
+cp "$demo"/{*.wgsl,index.html,app.js,tiles.html,tiles.js,graph.html,graph.js,press.html,press.js,canopy.html,canopy.js,aperture.html,aperture.js,silk.html,silk.js,orbit.js,orbit.html,glow.html,glow.js,ink.js,ink.html,pond.js,pond.html} packages/gfx/{shadow,particles,decal,outline,selection,bloom*}.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"
