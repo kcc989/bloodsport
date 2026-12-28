@@ -1,17 +1,25 @@
 namespace bloodshot
 
-/// Node order is parent-first. Palette order is the original skin.joints order.
+/// Node indices preserve the file order. Palette order is the original skin.joints order.
 @derive(Copy)
-pub struct SkinNode { pub parent: Option<u64> = .None, pub local: Transform3D }
+pub struct SkinNode { pub parent: Option<u64> = .None, pub local: Transform3D
+    pub rotation: RigidQuat = RigidQuat {}
+    pub scale: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub rotation_track: Option<u64> = .None
+    pub scale_track: Option<u64> = .None
+    pub translation_track: Option<u64> = .None
+}
 @derive(Copy)
 pub struct SkinJoint { pub node: u64, pub inverse_bind: Transform3D = Transform3D {} }
 @derive(Copy)
 pub struct Influence { pub joints: [u64; 4], pub weights: [f32; 4] }
 @derive(Copy)
 pub struct SkinKey { pub time: f32, pub value: V3, pub w: f32 = 0.0 }
-pub struct SkinTrack { pub node: u64, pub rotation: bool, pub keys: Vec<SkinKey> }
+pub struct SkinTrack { pub node: u64, pub rotation: bool, pub scale: bool, pub step: bool, pub keys: Vec<SkinKey> }
 pub struct SkinAsset {
     pub mesh: Mesh3D
+    pub order: Vec<u64>
+    pub tangents: Vec<[f32; 4]>
     pub nodes: Vec<SkinNode>
     pub joints: Vec<SkinJoint>
     pub influences: Vec<Influence>
@@ -20,7 +28,7 @@ pub struct SkinAsset {
 
 // Only fields absent from the original GlbRoot and GlbAttributes schemas.
 @derive(std.Json)
-priv struct BindingAttributes { JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64>, JOINTS_1: Option<u64>, WEIGHTS_1: Option<u64> }
+priv struct BindingAttributes { TANGENT: Option<u64>, JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64>, JOINTS_1: Option<u64>, WEIGHTS_1: Option<u64> }
 @derive(std.Json)
 priv struct BindingPart { attributes: BindingAttributes }
 @derive(std.Json)
@@ -72,16 +80,17 @@ priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<Skin
     for channel in clip.channels {
         let node = channel.target.node
         let rotation = channel.target.path == "rotation"
+        let scale = channel.target.path == "scale"
         if node >= doc.nodes.len() || channel.sampler >= clip.samplers.len() ||
-            (!rotation && channel.target.path != "translation") || doc.nodes[node].matrix is .Some(_) ||
-            (rotation && doc.nodes[node].scale is .Some(_)) {
+            (!rotation && !scale && channel.target.path != "translation") || doc.nodes[node].matrix is .Some(_) {
             fail invalid("skin: unsupported animation target")
         }
         for previous in tracks {
-            if previous.node == node && previous.rotation == rotation { fail invalid("skin: duplicate track") }
+            if previous.node == node && previous.rotation == rotation && previous.scale == scale { fail invalid("skin: duplicate track") }
         }
         let sampler = clip.samplers[channel.sampler]
-        if sampler.interpolation != "LINEAR" { fail invalid("skin: expected LINEAR interpolation") }
+        let step = sampler.interpolation == "STEP"
+        if !step && sampler.interpolation != "LINEAR" { fail invalid("skin: expected LINEAR or STEP") }
         let times = binding_stream(doc, sampler.input, "SCALAR", 1, false, bin.len)?
         let values = if rotation { binding_stream(doc, sampler.output, "VEC4", 4, false, bin.len)? }
             else { glb_stream(doc, sampler.output, "VEC3", bin.len)? }
@@ -95,7 +104,7 @@ priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<Skin
             if rotation && (value.dot(value)+w*w-1.0).abs() > 0.001 { fail invalid("skin: non-unit rotation") }
             keys.push(SkinKey { time, value, w })
         }
-        tracks.push(SkinTrack { node, rotation, keys: move keys })
+        tracks.push(SkinTrack { node, rotation, scale, step, keys: move keys })
     }
     tracks
 }
@@ -107,17 +116,38 @@ priv fn skin_nodes(doc: GlbRoot) -> Vec<SkinNode> fails { Error } {
         // Keep its local transform for descendants, using upstream validation.
         let local = n.clone()
         local.skin = .None
-        nodes.push(SkinNode { local: glb_local(local)? })
+        let entry = SkinNode { local: glb_local(local)? }
+        if n.rotation is .Some(q) {
+            entry.rotation = RigidQuat { x: q[0], y: q[1], z: q[2], w: q[3] }
+        }
+        if n.scale is .Some(v) { entry.scale = glb_column(v,0) }
+        nodes.push(entry)
     }
     for i in 0..doc.nodes.len() {
         for child in doc.nodes[i].children {
-            if child <= i || child >= nodes.len() || nodes[child].parent is .Some(_) {
-                fail invalid("skin: expected a parent-first forest")
+            if child >= nodes.len() || nodes[child].parent is .Some(_) {
+                fail invalid("skin: invalid child or multiple parents")
             }
             nodes[child].parent = .Some(i)
         }
     }
     nodes
+}
+
+/// Iterative topological order keeps world outputs addressable by original node ID.
+priv fn skin_order(doc: GlbRoot, nodes: [SkinNode]) -> Vec<u64> fails { Error } {
+    let order: Vec<u64> = []
+    for i in 0..nodes.len {
+        if nodes[i].parent is .None { order.push(i) }
+    }
+    let cursor = 0u64
+    while cursor < order.len() {
+        let node = order[cursor]
+        for child in doc.nodes[node].children { order.push(child) }
+        cursor += 1
+    }
+    if order.len() != nodes.len { fail invalid("skin: cyclic node hierarchy") }
+    order
 }
 
 priv fn skin_joints(doc: GlbRoot, bin: [u8], skin: BindingSkin) -> Vec<SkinJoint> fails { Error } {
@@ -188,5 +218,25 @@ pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAss
         if index >= meta.animations.len() { fail invalid("skin: missing clip") }
         tracks = skin_tracks(doc, bin, meta.animations[index])?
     }
-    SkinAsset { mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
+    for i in 0..tracks.len() {
+        let id = tracks[i].node
+        if tracks[i].scale { nodes[id].scale_track = .Some(i) }
+        else if tracks[i].rotation { nodes[id].rotation_track = .Some(i) }
+        else { nodes[id].translation_track = .Some(i) }
+    }
+    let order = skin_order(doc, nodes.view_of())?
+    let tangents: Vec<[f32; 4]> = []
+    if a.TANGENT is .Some(id) {
+        let stream = binding_stream(doc, id, "VEC4", 4, false, bin.len)?
+        if stream.count != ids.count { fail invalid("skin: tangent count mismatch") }
+        for i in 0..stream.count {
+            let axis = glb_vec(bin, stream, i)?
+            let sign = glb_float(bin, stream.start+i*stream.step+12, 4)?
+            if sign.abs() != 1.0 || (axis.dot(axis)-1.0).abs() > 0.001 {
+                fail invalid("skin: expected unit tangent and handedness")
+            }
+            tangents.push([axis.x,axis.y,axis.z,sign])
+        }
+    }
+    SkinAsset { order: move order, tangents: move tangents, mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
 }

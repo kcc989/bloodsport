@@ -106,20 +106,21 @@ and checks that sampling and skinning allocate nothing.
    zero-based. Pass `.None` for a bind-only load or `.Some(index)` for a clip.
    Keep the returned asset read-only. Share it among instances.
 2. Supply one transform per node and one per joint to `animation.sample_skin`
-   with time in seconds. LINEAR tracks clamp at their endpoints. Rotation
+   with time in seconds. LINEAR and STEP tracks clamp at their endpoints. Rotation
    uses shortest-arc quaternion interpolation. The world-space palette is
    joint world transform composed with inverse bind, in skin.joints order.
 3. Call `animation.skin_positions` with the original positions, influences,
    palette and separate output positions. Each row blends up to four transformed
    positions. No extra mesh-node transform is needed. Discard outputs on error.
 
-The importer requires parent-before-child node order, one embedded GLB buffer,
+The importer accepts arbitrary node order, validates single-parent acyclic
+forests and preserves file indices. It requires one embedded GLB buffer,
 dense triangles and tightly packed uint8/uint16 JOINTS_0 and float32 WEIGHTS_0.
-It accepts optional float32 MAT4 inverse binds and a selected LINEAR translation
-or rotation clip with increasing nonnegative float32 times. Matrix nodes cannot
-be animated. Rotation targets cannot have an explicit scale. Additional weight
+It accepts optional float32 MAT4 inverse binds and a selected LINEAR or STEP translation,
+rotation or scale clip with increasing nonnegative float32 times. Matrix nodes cannot
+be animated. Additional weight
 sets, required extensions, sparse streams and other channel kinds are unsupported.
-No morph targets, normal or tangent deformation, material processing or GPU
+No morph targets, material processing or GPU
 skinning. Use trusted, size-limited data. This reader is not a full validator.
 
 At the source pin above, `geometry/io/gltf3d.blood` rejects skinned nodes in
@@ -136,3 +137,20 @@ per frame for 1 / 10 / 50 instances over 10,000 frames. Each has three
 nodes, two joints, two tracks and only three vertices. Measurement includes
 track sampling, palette evaluation, position skinning and checksum. It excludes
 loading, rendering and upload. Larger meshes need separate measurements.
+
+
+### Pose and draw contract
+
+Use world transforms in original node order and palette entries in
+`skin.joints` order. Both are arrays of `bloodshot.Transform3D`. To serialize
+one entry as a column-major float32 matrix, write columns X, Y and Z with
+W = 0, then origin with W = 1. A palette maps bind positions directly into
+world space. Apply the camera projection separately. These are Blood values,
+so pack the floats explicitly before transfer to a shader.
+
+Use `animation.skin_frames` with the original mesh normals and optional
+`asset.tangents` to produce world-space shading frames. The blended linear
+map transforms tangents, its inverse transpose transforms normals and the
+determinant sign updates tangent handedness. Singular frames fail. For meshes
+without tangents, pass empty tangent buffers. Keep the original mesh indices
+and UVs. No graphics dependency or implicit submission is required.
