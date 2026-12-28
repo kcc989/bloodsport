@@ -215,7 +215,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   let depth, closed = false, reading = false, active = 0;
   return {
     initialBytes: lease.hit ? 0 : cost,
-    submit(w, h, constants, vertices, transforms = null, weights = null) {
+    submit(w, h, constants, vertices, transforms = null, weights = null, lod = null) {
       if (closed) throw Error("Target closed");
       if (w === 0 || h === 0) return false;
       if (![w, h].every(d => Number.isInteger(d) && d > 0 && d <= device.limits.maxTextureDimension2D) ||
@@ -247,6 +247,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       } else if (header.getFloat32(92,true) !== (frames ? 2 : Number(smooth)) || strips > 64 ||
           constants.length !== (smooth ? 160+48*strips : 112)) throw RangeError("Invalid lighting");
       const n = header.getUint32(100, true);
+      if (lod!==null && (normal || !Number.isInteger(lod.fineIndices) || lod.fineIndices<=0 ||
+          lod.fineIndices>=casterCount || lod.fineIndices%3 || !Number.isInteger(lod.fineInstances) ||
+          lod.fineInstances<0 || lod.fineInstances>n)) throw RangeError("Invalid index LOD split");
       if (header.getUint32(96, true) !== stride || n > capacity ||
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
@@ -295,7 +298,11 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.setPipeline(shadows ? sun : color);
         pass.setBindGroup(0, shadows ? caster : surface);
         pass.setIndexBuffer(index, "uint32");
-        if (n && !shadows && normal) {
+        if (n && lod) {
+          const {fineIndices,fineInstances}=lod;
+          if (fineInstances) pass.drawIndexed(fineIndices,fineInstances);
+          if (fineInstances<n) pass.drawIndexed(casterCount-fineIndices,n-fineInstances,fineIndices,0,fineInstances);
+        } else if (n && !shadows && normal) {
           let first=0;
           for(let i=0;i<ends.length;i++) {
             pass.drawIndexed(ends[i]-first,n,first,0,i*n);

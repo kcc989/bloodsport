@@ -418,7 +418,11 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
 
 // Split recording allows profiling or reusing a completed pose. Upload and
 // submit before overwriting the slot. The caller owns ordering between stages.
-typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[8]; } LitDraw;
+typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[8];
+  // Optional shared-vertex index LOD. The first fine_instances use the
+  // prefix, the remainder use the suffix in both camera and shadow passes.
+  uint32_t fine_indices, fine_instances;
+} LitDraw;
 
 static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
@@ -524,6 +528,10 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
                      WGPUTextureView target) {
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity || (!shadow && !target)) return false;
+  if (draw.fine_indices || draw.fine_instances) {
+    if (p->normal || !draw.fine_indices || draw.fine_indices>=p->count ||
+        draw.fine_indices%3 || draw.fine_instances>n) return false;
+  }
   if (shadow && (!n || !draw.shadows)) return true;
   if (p->normal) {
     if (!draw.parts || draw.parts>8 || draw.ends[draw.parts-1]!=p->count) return false;
@@ -556,7 +564,12 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   wgpuRenderPassEncoderSetPipeline(pass, shadow ? p->sun : p->color);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, shadow ? p->caster : p->surface, 0, NULL);
   wgpuRenderPassEncoderSetIndexBuffer(pass, p->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-  if (n && p->normal && !shadow) {
+  if (n && draw.fine_indices) {
+    uint32_t fine=draw.fine_instances;
+    if (fine) wgpuRenderPassEncoderDrawIndexed(pass,draw.fine_indices,fine,0,0,0);
+    if (fine<n) wgpuRenderPassEncoderDrawIndexed(pass,p->count-draw.fine_indices,n-fine,
+        draw.fine_indices,0,fine);
+  } else if (n && p->normal && !shadow) {
     uint32_t first=0;
     for (uint32_t i=0;i<draw.parts;i++) {
       wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,i*n);

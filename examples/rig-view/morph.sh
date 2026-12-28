@@ -34,6 +34,14 @@ cp "$demo"/{index.html,app.js,compact.html,compact.js} backends/gfx-web/lit.{js,
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
 if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi
+if [[ ${1:-} == --dynamic ]]; then
+  python3 "$demo/knight.py" --morph --mixed
+  RIG_MORPH=1 "$demo/native.sh" --dynamic | tee "$out/dynamic-native.txt"
+  python3 "$demo/check_compact.py" --dynamic
+  mkdir -p "$root/$out"
+  cp "$out"/dynamic-* "$root/$out/"
+  exit
+fi
 python3 "$demo/knight.py" "--$mode"
 if [[ ${1:-} == --compact ]]; then
   RIG_MORPH=1 "$demo/native.sh" --compact | tee "$out/compact-native.txt"

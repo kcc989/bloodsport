@@ -75,21 +75,30 @@ streams = {}
 indices = []
 base = 0
 lod = "--lod" in sys.argv
+mixed = "--mixed" in sys.argv
+coarse = []
 for m in [0, 10, 11, 12, 13, 14]:
     part = src["meshes"][m]["primitives"][0]
     attrs = part["attributes"]
     ix = array(part["indices"]).flatten().astype(np.uint32)
-    if lod:
+    if lod or mixed:
         import meshoptimizer
         dest = np.empty_like(ix)
         count = meshoptimizer.simplify(dest, ix, array(attrs["POSITION"]),
                                        target_index_count=len(ix)//6*3, target_error=0.03)
-        ix = dest[:count]
+        if mixed:
+            assert not lod and np.isin(dest[:count],ix).all()
+            coarse.extend(base + np.searchsorted(np.unique(ix),dest[:count]))
+        else:
+            ix = dest[:count]
     used, remap = np.unique(ix, return_inverse=True)
     indices.extend(base + remap)
     base += len(used)
     for name, i in attrs.items():
         streams.setdefault(name, []).append(array(i)[used])
+if mixed:
+    print("coarse indices",len(coarse))
+    (out / "coarse.bin").write_bytes(np.asarray(coarse,dtype="<u4").tobytes())
 print("vertices", base, "triangles", len(indices)//3)
 attributes = {}
 for name, parts in streams.items():
