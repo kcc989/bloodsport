@@ -1,0 +1,106 @@
+namespace fades
+
+priv struct Player {
+    survey:bloodshot.SkinAsset
+    walk:bloodshot.SkinAsset
+    run:bloodshot.SkinAsset
+    previous:[animation.LocalPose;26]
+    current:[animation.LocalPose;26]
+    prior:[animation.LocalPose;26]
+    anchor:[animation.LocalPose;26]
+    tick:u32 = 0
+    clip:u32 = 0
+    age:u32 = 0
+    switching:bool = false
+}
+
+@export("open_player")
+pub fn open_player(data:[u8]) -> u64 {
+    let survey = try { assets.load_skin(data,1,0,.Some(0))? } catch { _=>return 0 }
+    let walk = try { assets.load_skin(data,1,0,.Some(1))? } catch { _=>return 0 }
+    let run = try { assets.load_skin(data,1,0,.Some(2))? } catch { _=>return 0 }
+    if survey.nodes.len()!=26 || survey.joints.len()!=24 || survey.mesh.positions.len()!=1728 { return 0 }
+    let rest = [animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) };26]
+    try { animation.sample_locals(survey,0.0,mut rest)? } catch { _=>return 0 }
+    let player = Player { survey:move survey,walk:move walk,run:move run,
+        previous:rest,current:rest,prior:rest,anchor:rest }
+    match std.hot.try_box_new_shared<Player>(move player) { .Ok(key)=>key,.Err(_)=>0 }
+}
+
+@export("close_player")
+pub fn close_player(key:u64) { let _ = std.hot.try_box_drop<Player>(key) }
+
+priv fn sample(asset:bloodshot.SkinAsset, start:f32, end:f32, restart:bool, flags:u32,
+    mut target:[animation.LocalPose], mut output:[f32]) fails { animation.SkinError } {
+    animation.sample_locals(asset,end,mut target)?
+    // Destination owns the interval. These cues are caller-authored.
+    output[78] = 0.0
+    if flags%2 == 1 {
+        let marks = [animation.Marker { time:0.0,id:1 },animation.Marker { time:0.125,id:2 }]
+        let span = animation.marker_span(marks,4.0,start,end,restart)?
+        for i in span.first..span.end { output[78] += marks[i].id.to_f32() }
+    }
+    let d = bloodshot.v3(0.0,0.0,0.0)
+    if flags>=2 { d = animation.node_motion(asset,4,start,end)?.displacement }
+    output[79] = d.x
+    output[80] = d.y
+    output[81] = d.z
+}
+
+priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
+    mut output:[f32], mut mesh:[f32]) fails { animation.SkinError } {
+    if tick==0 || tick-1!=p.tick || clip>2 || mode>2 || flags>3 || output.len!=82 ||
+        (mesh.len!=0 && mesh.len!=5184) { fail animation.SkinError.Output }
+    let changed = p.clip!=clip
+    let age = if changed { 0u32 } else { p.age }
+    let cycle = [410u32,85,139]
+    let frame = age%cycle[clip.to_u64()]
+    let start = frame.to_f32()/120.0
+    let end = (frame+1).to_f32()/120.0
+    let target = p.current
+    if clip==0 { sample(p.survey,start,end,frame==0,flags,mut target,mut output)? }
+    else if clip==1 { sample(p.walk,start,end,frame==0,flags,mut target,mut output)? }
+    else { sample(p.run,start,end,frame==0,flags,mut target,mut output)? }
+    let shown = target
+    let prior = if changed { p.previous } else { p.prior }
+    let anchor = if changed { p.current } else { p.anchor }
+    if mode!=0 && age<30 && (changed || p.switching) {
+        let fade = animation.PoseFade { elapsed:(age+1).to_f32()/120.0,duration:0.25,
+            carry:if mode==2 { 0.045f32 } else { 0.0f32 },history_dt:1.0/120.0 }
+        animation.fade_locals(prior,anchor,target,fade,mut shown)?
+    }
+    let world = [bloodshot.Transform3D {};26]
+    let palette = [bloodshot.Transform3D {};24]
+    animation.pose_skin(p.survey,shown,mut world,mut palette)?
+    for i in 0..26 {
+        output[i*3] = world[i].origin.x
+        output[i*3+1] = world[i].origin.y
+        output[i*3+2] = world[i].origin.z
+    }
+    if mesh.len>0 {
+        let points = [bloodshot.v3(0.0,0.0,0.0);1728]
+        animation.skin_positions(p.survey.mesh.positions.view_of(),p.survey.influences.view_of(),palette,mut points)?
+        for i in 0..1728 {
+            mesh[i*3] = points[i].x
+            mesh[i*3+1] = points[i].y
+            mesh[i*3+2] = points[i].z
+        }
+    }
+    p.prior = prior
+    p.anchor = anchor
+    p.previous = p.current
+    p.current = shown
+    p.tick = tick
+    p.age = age+1
+    p.switching = age<29 && (changed || p.switching)
+    p.clip = clip
+}
+
+@export("step_player")
+pub fn step_player(key:u64, tick:u32, clip:u32, mode:u32, flags:u32, mut output:[f32], mut mesh:[f32]) -> u32 {
+    let before = std.perf.heap_allocs()
+    defer { assert before == std.perf.heap_allocs() }
+    let .Some(p) = std.hot.try_box_take<Player>(key) else { return 0 }
+    defer { std.hot.box_put<Player>(key,move p) }
+    try { step(mut p,tick,clip,mode,flags,mut output,mut mesh)?; 1u32 } catch { _=>0u32 }
+}

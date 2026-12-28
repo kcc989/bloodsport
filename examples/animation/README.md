@@ -3,6 +3,7 @@
 For an independently installed WebGPU app with two posed rigs and three morph meshes, see the [clip gallery](gallery/).
 For live GPU palette playback, CPU frame uploads and measured pass costs, see [surface playback](playback/).
 For caller-selected sampling rates, marker and root-motion checks and 200-rig measurements, see [sampling budgets](rates/).
+For crossfades interrupted during playback, velocity carry and tracking error, see [pose transitions](interrupt/).
 
 From the repository root, use the foundation prerequisites plus Python 3.
 
