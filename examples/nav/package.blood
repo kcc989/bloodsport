@@ -1,6 +1,7 @@
 Package {
     name: "nav_demo"
     entry: "nav_demo.main"
+    ffi: Ffi { symbols: ["bs_disc_step", "bs_disc_routes"] }
     caps: [.Stdio]
     deps: [Dep { name: "bloodsport.nav", allow_ffi: true }]
 }

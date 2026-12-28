@@ -1,0 +1,9 @@
+Package {
+    name: "nav_demo"
+    caps: []
+    deps: [Dep { name: "bloodsport.nav", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["bs_disc_step"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

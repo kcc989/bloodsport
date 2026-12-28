@@ -43,3 +43,31 @@ three populated tiles and connection 42. It verifies the full XYZ path,
 marker order, one-way and two-way routes, excluded link, tile seam and
 projection boundary. JS supplies the bake through generateTiledNavMesh.
 The browser wrapper does not perform the native baker's input validation.
+
+## Portable snapshot steering
+
+The npm wrapper exposes the crowd manager but lacks the standalone adaptive
+velocity sampler. Build just that sampler from the same pinned Recast 1.6.0
+source as native with WASI SDK 25. On Linux x86-64, install the official
+wasi-sdk-25.0-x86_64-linux.tar.gz (SHA-256
+52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c),
+set WASI_SDK_PATH to the extracted directory and run
+`examples/nav-web/steering.sh`. This separate proof needs Clang, Blood
+0.0.25, wasm-ld, Python Playwright and Chromium.
+
+The script builds native and WASM versions of the same Blood application
+step. A native Recast bake creates four tiles and queries eight cross-tile
+paths. Both targets receive the resulting desired velocities and the same
+position snapshots. Each step samples all seven neighbors for each disc.
+The caller updates positions only after all eight suggestions succeed.
+The test compares all positions and velocities across 100 steps, checks
+progress, separation and speed, and rejects calls after kernel disposal.
+
+For an application, build target/avoid.wasm with build-steering.sh after
+packages/nav/build.sh. Stage nav.blood and avoidance.blood with the optional
+package.web manifest as shown in steering.sh. Supply the imports from
+`await steeringHost(wasmBytes, () => instance.exports.memory)` under env.
+Call close() after the last query. The bridge reserves one scratch block in
+the separate kernel memory, copies snapshots per call and transfers only
+the resulting velocity back to Blood. This WASM package supports avoidance
+only. Use nav_web separately for mesh queries. No WASI host imports are needed.

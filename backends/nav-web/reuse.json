@@ -2,7 +2,12 @@
   "url": "https://github.com/isaac-mason/recast-navigation-js",
   "revision": "8a2ece9f8b4947fcb328e17c7ac76c41744021b3",
   "version": "0.44.0",
-  "paths": ["packages/recast-navigation-wasm/src/NavMeshQuery.cpp", "packages/recast-navigation-wasm/build.sh", "packages/recast-navigation-core", "packages/recast-navigation-generators"],
+  "paths": [
+    "packages/recast-navigation-wasm/src/NavMeshQuery.cpp",
+    "packages/recast-navigation-wasm/build.sh",
+    "packages/recast-navigation-core",
+    "packages/recast-navigation-generators"
+  ],
   "license": "MIT",
   "upstream": {
     "url": "https://github.com/isaac-mason/recastnavigation",
@@ -14,5 +19,18 @@
   "benchmark": "examples/nav-web/run.sh",
   "baseline": "90.9 us mean over 1000 queries including six XYZ checks, Chromium 156.0.8078.79, Playwright 1.62.0, Blood 0.0.25 default build, Xeon Platinum 8573C",
   "tiled_baseline": "46.3 ms for three tiles including adoption, 20.8 us mean for 1000 marked four-corner route checks, same host and browser",
-  "limitations": "host supplies mesh, synchronous queries, no crowd control"
+  "limitations": "host supplies mesh, synchronous queries, no crowd control",
+  "steering": {
+    "upstream": "https://github.com/recastnavigation/recastnavigation",
+    "revision": "6dc1667f580357e8a2154c28b7867bea7e8ad3a7",
+    "paths": [
+      "DetourCrowd/Source/DetourObstacleAvoidance.cpp",
+      "Detour/Source/DetourAlloc.cpp",
+      "Detour/Source/DetourCommon.cpp"
+    ],
+    "license": "Zlib",
+    "toolchain": "WASI SDK 25 clang++ -O2 reactor, Blood 0.0.25 release",
+    "entry": "examples/nav-web/steering.sh",
+    "baseline": "Xeon Platinum 8573C, Chromium 156, 2061489 ns combined native bake and eight routes, mean per eight-disc step over 100 steps 14559 ns native and 91000 ns browser including trace copy. Maximum sample difference 0."
+  }
 }
