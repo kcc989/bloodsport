@@ -5,8 +5,11 @@ export function capabilities(context) {
     state: context.state,
     scheduledGain: true,
     scheduledStop: true,
-    streaming: false,
-    deviceSelection: false,
+    streaming: !!context.audioWorklet && typeof AudioWorkletNode === "function",
+    deviceSelection: typeof context.setSinkId === "function",
+    sink: context.sinkId ?? null,
+    baseLatency: context.baseLatency ?? null,
+    outputLatency: context.outputLatency ?? null,
   });
 }
 
@@ -59,5 +62,117 @@ export function play(context, buffer, at, gain = 1, destination = context.destin
       source.stop(time(when));
       return true;
     },
+  });
+}
+
+// No enumeration, permission prompt or selection occurs during subscription.
+export function observeDevice(context, listener) {
+  const devices = globalThis.navigator?.mediaDevices;
+  let active = true;
+  function update(event) {
+    if (active) listener(capabilities(context), event.type);
+  }
+  context.addEventListener("statechange", update);
+  context.addEventListener("sinkchange", update);
+  devices?.addEventListener("devicechange", update);
+  return () => {
+    active = false;
+    context.removeEventListener("statechange", update);
+    context.removeEventListener("sinkchange", update);
+    devices?.removeEventListener("devicechange", update);
+  };
+}
+
+// Unsupported and closed states are explicit. Permission and device errors
+// propagate as the original DOMException so callers decide how to recover.
+export async function selectDevice(context, sink) {
+  if (context.state === "closed") return "closed";
+  if (!capabilities(context).deviceSelection) return "unsupported";
+  await context.setSinkId(sink);
+  return context.state === "closed" ? "closed" : "selected";
+}
+
+const modules = new WeakMap();
+export async function openStream(context, capacity, destination = context.destination) {
+  if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576)
+    throw new RangeError("Capacity must be 1–1048576 frames");
+  if (!capabilities(context).streaming) throw new Error("AudioWorklet unavailable");
+  if (context.state === "closed") throw new Error("Audio context closed");
+  if (!modules.has(context)) {
+    const url = new URL("./queue-processor.mjs", import.meta.url);
+    modules.set(context, context.audioWorklet.addModule(url).catch(error => {
+      modules.delete(context);
+      throw error;
+    }));
+  }
+  await modules.get(context);
+  if (context.state === "closed") throw new Error("Audio context closed");
+  const node = new AudioWorkletNode(context, "bloodsport-stereo-queue", {
+    numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+    processorOptions: { capacity },
+  });
+  const waiting = [];
+  let state = "ready", pending = 0, consumed = 0, underruns = 0;
+  function active() { return state === "ready" || state === "started"; }
+  function usable() {
+    if (context.state === "closed") finish("closed");
+    return active();
+  }
+  function onState() { if (context.state === "closed") finish("closed"); }
+  function finish(reason) {
+    if (!active()) return false;
+    state = reason;
+    context.removeEventListener("statechange", onState);
+    node.port.onmessage = node.onprocessorerror = null;
+    node.port.postMessage(null);
+    node.port.close();
+    node.disconnect();
+    pending = 0;
+    for (const resolve of waiting.splice(0)) resolve(false);
+    return true;
+  }
+  node.port.onmessage = ({ data }) => {
+    if (data === "sync") {
+      waiting.shift()?.(true);
+      return;
+    }
+    const [frames, missed] = data;
+    pending -= frames;
+    consumed += frames;
+    underruns += missed;
+  };
+  node.onprocessorerror = () => finish("failed");
+  context.addEventListener("statechange", onState);
+  try { node.connect(destination); }
+  catch (error) { finish("failed"); throw error; }
+  return Object.freeze({
+    sync() {
+      if (!usable()) return Promise.resolve(false);
+      return new Promise(resolve => {
+        waiting.push(resolve);
+        node.port.postMessage("sync");
+      });
+    },
+    stats() {
+      return { state, consumed, underruns, pending, available: active() ? capacity - pending : 0 };
+    },
+    push(samples) {
+      if (!usable() || !(samples instanceof Float32Array) || !samples.length ||
+          samples.length % 2 || samples.length / 2 > capacity - pending) return false;
+      const copy = new Float32Array(samples);
+      for (const value of copy) if (!(Math.abs(value) <= 1)) return false;
+      node.port.postMessage(copy, [copy.buffer]);
+      pending += samples.length / 2;
+      return true;
+    },
+    start(at) {
+      if (!usable() || state !== "ready") return false;
+      const frame = Math.round(time(at) * context.sampleRate);
+      if (!Number.isSafeInteger(frame)) throw new RangeError("Invalid frame");
+      node.port.postMessage(frame);
+      state = "started";
+      return true;
+    },
+    close() { return finish("closed"); },
   });
 }

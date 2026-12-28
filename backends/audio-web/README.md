@@ -19,7 +19,6 @@ argument routes to an application bus. Stop follows AudioBufferSourceNode
 semantics, so a later call replaces a pending stop. On the ended event the
 adapter disconnects both nodes and future updates return false. Release voice
 references after use. Discard all outstanding voices on context shutdown.
-No streaming or device selection is provided.
 
 Run `examples/audio/run.sh` then `python3 examples/audio/browser.py` from
 the root with Playwright for Python and Chromium. This verifies the native
@@ -27,3 +26,45 @@ Blood WAV in a real browser's offline renderer, including channel values,
 start, gain change, early stop and stale voice behavior. No WASM module or
 physical output device is involved. Tested with Playwright 1.62.0 and
 Chromium 156.0.8078.79 on Linux.
+
+## Bounded stream
+
+Serve output.mjs and queue-processor.mjs together over HTTPS or localhost.
+Check capabilities(context).streaming and handle rejection from openStream
+if module loading or processor creation fails.
+
+```js
+const stream = await openStream(context, 4096, destination);
+if (!stream.push(stereoBlock)) throw Error("Invalid or oversized first block");
+await stream.sync();
+stream.start(context.currentTime + 0.05);
+// Push more blocks from the application loop while stats().available permits.
+// Call stream.close() during teardown.
+```
+
+Supply normalized interleaved stereo Float32Array data at the context rate,
+up to the chosen capacity of 1–1048576 frames. Push copies the block and
+returns false on invalid data, backpressure or a closed stream. The host
+counts in-flight blocks toward capacity. Only one start is accepted. Missing
+frames render silence. Refill resumes on the next available render quantum.
+Stats show acknowledged frames. Await sync() to flush pending counters
+including underruns during silence. It confirms delivery to the processor,
+not audible playback. Close discards queued data, resolves pending syncs
+with false and disconnects the node. Processor errors set state to failed.
+
+## Output changes
+
+Use observeDevice(context, listener) to receive state, sink and device-list
+changes where available. Call the returned unsubscribe function during
+teardown. Capability values are snapshots. Selection support means the
+context exposes setSinkId, without implying permission. Await
+selectDevice(context, sink) for selected, unsupported or closed. The browser's
+original DOMException is forwarded on failure. The application supplies the
+sink and owns user consent.
+
+The browser fixture checks a 4096-frame offline render with start at frame
+33, an underrun of 991 frames and refill at frame 2048. Three runs took
+2.0–2.6 ms including suspend, synchronization and resume on Chromium
+156.0.8078.79, Xeon Platinum 8573C. It exercises a live silent sink and
+state events. Selection failure uses an injected NotFoundError. Physical
+hotplug, speaker latency and real permission prompts remain unverified.

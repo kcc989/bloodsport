@@ -1,20 +1,46 @@
 """Run after examples/audio/run.sh. Uses an isolated offline browser context."""
 from pathlib import Path
 import shutil
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[2]
 with sync_playwright() as runner:
     browser = runner.chromium.launch(executable_path=shutil.which("chromium"))
     page = browser.new_page()
-    result = page.evaluate("""async ([code, bytes]) => {
-        const url = URL.createObjectURL(new Blob([code], {type: "text/javascript"}));
-        const audio = await import(url);
-        URL.revokeObjectURL(url);
+    modules = {
+        "output.mjs": root / "backends/audio-web/output.mjs",
+        "queue-processor.mjs": root / "backends/audio-web/queue-processor.mjs",
+        "stream.mjs": root / "examples/audio/stream.mjs",
+    }
+
+    class Modules(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                content, mime = b"<title>Audio proof</title>", "text/html"
+            elif self.path[1:] in modules:
+                content, mime = modules[self.path[1:]].read_bytes(), "text/javascript"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.end_headers()
+            self.wfile.write(content)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Modules)
+    Thread(target=server.serve_forever, daemon=True).start()
+    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    result = page.evaluate("""async bytes => {
+        const audio = await import("./output.mjs");
         const ctx = new OfflineAudioContext(2, 18000, 48000);
         const buffer = await ctx.decodeAudioData(new Uint8Array(bytes).buffer);
         const caps = audio.capabilities(ctx);
-        if (caps.streaming || !caps.scheduledGain || !caps.scheduledStop) throw Error("caps");
+        if (!caps.streaming || !caps.scheduledGain || !caps.scheduledStop) throw Error("caps");
         let refused = false;
         try { audio.play(ctx, buffer, -1); }
         catch (e) { refused = e instanceof RangeError; }
@@ -33,7 +59,12 @@ with sync_playwright() as runner:
         if (!voice.ended || !stopped.ended || voice.stop(0.4) || stopped.setGain(1, 0.4))
             throw Error("stale voice");
         return [left[6000], right[6000]];
-    }""", [(root / "backends/audio-web/output.mjs").read_text(),
-           list((root / "target/audio.wav").read_bytes())])
+    }""", list((root / "target/audio.wav").read_bytes()))
     print("Web Audio stereo frame 6000", result, browser.version)
+    print("Web Audio stream", page.evaluate("""async () => Promise.race([
+        (await import('./stream.mjs')).testStream(),
+        new Promise((_, reject) => setTimeout(() => reject(Error('stream timeout')), 15000))
+    ])"""))
+    server.shutdown()
+    server.server_close()
     browser.close()
