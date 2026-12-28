@@ -14,10 +14,16 @@
   "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
   "areas": [
     {
-      "paths": ["backends/bloodshot-core", "packages/animation", "packages/assets", "examples/hello", "examples/animation", "examples/mesh", "examples/skin"],
+      "paths": ["backends/bloodshot-core", "packages/animation", "packages/assets", "examples/hello", "examples/animation", "examples/assets", "examples/mesh", "examples/skin"],
       "method": "Extract scalar, rational, rig, GLB and geometry sources. Replace UI clamp and adapt pose sampling to caller time and storage.",
       "upstream": ["src/core/math/scalar.blood", "src/core/math/rational.blood"],
-      "records": ["backends/bloodshot-core/sources.sha256", "backends/bloodshot-core/verify.py", "vendor/patches/scalar.patch", "examples/mesh/reuse.json"],
+      "records": ["backends/bloodshot-core/sources.sha256", "backends/bloodshot-core/verify.py", "vendor/patches/scalar.patch", "examples/mesh/reuse.json", "examples/assets/samples.sha256", "examples/assets/README.md"],
+      "optional_samples": {
+        "source": "https://github.com/KhronosGroup/glTF-Sample-Assets",
+        "revision": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+        "BoxTextured": "CC-BY-4.0, Cesium 2017, trademark terms apply",
+        "BoxVertexColors": "CC0-1.0, Marco Hutter 2023"
+      },
       "benchmark": "examples/skin/profile.sh",
       "limits": "Selected GLB streams and clips. No general film evaluator."
     },
