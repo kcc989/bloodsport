@@ -1,5 +1,8 @@
 # Diagnose Afterglow from recorded observations
 
+Try [custom input tapes](TAPES.md) for held actions, selected frames and
+exact fresh replay on the same build.
+
 Run the [Afterglow studio](../../../scripts/conformance/studio/README.md)
 outside the checkout. Its application supplies the input tape, simulation,
 animation, light selection, impact sound and render passes. This optional
