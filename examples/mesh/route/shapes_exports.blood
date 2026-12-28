@@ -1,0 +1,8 @@
+namespace mesh_demo
+
+// The C and WebAssembly interface. Blood programs call the functions themselves.
+
+@export("map_setup")
+pub fn export_map_setup(data: [u8], mut positions: [f32], mut indices: [u32], mut colors: [gfx.Solid]) -> u32 {
+    setup(data, mut positions, mut indices, mut colors)
+}

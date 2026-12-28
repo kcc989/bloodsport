@@ -32,18 +32,13 @@ case "$mode" in
     apps=("${mode#--}") ;;
 esac
 export PATH="$root/.tools/blood:$PATH"
-# Keep the folder between runs, so that Blood compiles only what changed.
-stage=$out/native-stage
-mkdir -p "$stage"
-rm -rf "$stage"/{gfx,gfx-native,bgpu,field}
-mkdir -p "$stage/field"
-cp -R "$sdk/packages/gfx" "$sdk/backends/gfx-native" "$stage/"
-cp -R "$wgpu/packages" "$stage/bgpu"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/field"
 cp "$demo"/*.blood "$stage/field/"
 rm "$stage/field/exports.blood"
 cp -R "$demo/native" "$stage/field/native"
 mv "$stage/field/native/package.blood" "$stage/field/"
-echo 'Workspace {toolchain:"0.0.25",members:["gfx","gfx-native","field","bgpu/*"]}' >"$stage/workspace.blood"
-(cd "$stage" && blood build field.main -o "$out/field-native") >&2
+bash "$sdk/backends/gfx-native/build.sh" "$out/field-native" field.main "$sdk/packages/gfx" "$stage/field"
 cd "$out"
 for app in "${apps[@]}"; do ./field-native "$app" "$demo" "$sdk/packages/gfx"; done

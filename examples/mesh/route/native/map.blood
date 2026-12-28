@@ -1,0 +1,77 @@
+namespace mesh_demo
+
+/// The route scene on a device: its draw list and the route of the actor.
+struct Map {
+    list: gfx_native.DrawList
+    /// The mesh index of the route's line list.
+    line: u32
+    route: Vec<f32>
+    has_line: bool = false
+}
+
+/// What [[frame]] writes for one image.
+struct Plan {
+    pass: gfx.DrawPass
+    draws: Vec<gfx.Draw>
+    lines: Vec<f32>
+}
+
+fn Map.open(d: bgpu.Device, format: bgpu_types.TextureFormat) -> Map needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let glb = load("web/cube.glb")?
+    let bytes = load("web/path.bin")?
+    expect(bytes.len() == 64, "the route does not have eight points")?
+    let route = [f32.from_bits(word_at(bytes, 4 * i)) for i in 0..16]
+    let xyz = [0.0f32; 90]
+    let indices = [0u32; 60]
+    let colors = [gfx.Solid { color: [0.0; 4] }; 7]
+    expect(setup(glb, mut xyz, mut indices, mut colors) == 1, "the mesh cannot be used")?
+    let list = gfx_native.DrawList.open(d, format, 82, load_text("web/list.wgsl")?)
+    // The plan uses these indices.
+    let block = list.add_mesh(d, xyz[0..72], indices[0..36])
+    let marker = list.add_mesh(d, xyz[72..90], indices[36..60])
+    let line = list.add_lines(d, 64)
+    expect(block is .Some(0) && marker is .Some(1) && line is .Some(2), "the meshes were refused")?
+    for color in colors { expect(list.add_material(d, color) is .Some, "a color was refused")? }
+    Map { list: move list, line: 2, route }
+}
+
+priv fn load(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+priv fn load_text(path: str) -> str needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+priv fn word_at(bytes: [u8], at: u64) -> u32 {
+    let word = 0u32
+    for i in 0..4 { word = word | (bytes[at + i].to_u32() << (8 * i.to_u32())) }
+    word
+}
+
+fn Map.plan(m: Map, width: u32, height: u32, progress: f32, orbit: f32, debug: bool) -> Plan fails { Failed } {
+    let nothing: [f32; 4] = [0.0; 4]
+    let pass = [gfx.DrawPass { camera: gfx.Camera { right: nothing, up: nothing, forward: nothing, eye: nothing }, clear: nothing, illumination: nothing }]
+    let draws: Vec<gfx.Draw> = [gfx.Draw { mesh: 0, material: 0, count: 0 } for _ in 0..82]
+    let lines: Vec<f32> = [0.0f32 for _ in 0..192]
+    let count = frame(m.route, mut pass, mut draws, mut lines, width, height, progress, orbit, if debug { 1 } else { 0 })
+    expect(count != 0, "the plan was refused")?
+    draws.truncate(count.to_u64())
+    Plan { pass: pass[0], draws, lines }
+}
+
+/// Draws one image and submits it.
+fn Map.draw(mut m: Map, d: bgpu.Device, output: bgpu.TextureView, progress: f32, orbit: f32, debug: bool) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let size = output.texture()
+    let plan = m.plan(size.width(), size.height(), progress, orbit, debug)?
+    expect(m.list.resize(d, size.width(), size.height()), "the size was refused")?
+    if debug && !m.has_line {
+        let floats = (m.route.len() / 2 - 1) * 6
+        expect(m.list.update(d, m.line, plan.lines[0..floats]), "the route line was refused")?
+        m.has_line = true
+    }
+    let encoder = d.create_command_encoder()
+    let is_drawn = m.list.encode(d, mut encoder, output, plan.pass, plan.draws)
+    let _ = d.submit([encoder.finish()])
+    expect(is_drawn, "the draws were refused")?
+}

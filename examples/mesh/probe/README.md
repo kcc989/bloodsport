@@ -49,7 +49,7 @@ remain visible. The fixed ground is excluded from the debug query.
 The draw list reuses one indexed cube, one marker, seven materials and one
 dynamic line buffer. The renderer receives only pass data, draws and XYZ
 pairs. The [web](../../../backends/gfx-web/post.js) and
-[native](../../../backends/gfx-wgpu/post.h) post targets own an RGBA8 source
+[native](../../../backends/gfx-native/post.blood) post targets own an RGBA8 source
 and up to 16 full-screen pipelines. Supply a WGSL vertex entry named
 `screen` for three vertices and fragment entries reading a 2D float texture
 at group 0 binding 0. Encode the scene into the borrowed view, then encode

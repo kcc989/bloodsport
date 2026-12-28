@@ -2,7 +2,6 @@ namespace mesh_demo
 
 /// Upload once. Zero on invalid GLB, short output or invalid geometry.
 /// Discard every output on failure.
-@export("mesh_decode")
 pub fn decode(data: [u8], mut vertices: [gfx.Vertex], mut indices: [u32], mut info: [gfx.Indexed]) -> u32 {
     let mesh = try { assets.load_glb(data, assets.Primitive {})? }
         catch { bloodshot.Error { .. } => return 0 }
@@ -26,7 +25,6 @@ pub fn decode(data: [u8], mut vertices: [gfx.Vertex], mut indices: [u32], mut in
     0
 }
 
-@export("mesh_material")
 pub fn material(mut output: [gfx.Material], mut pixels: [u8]) -> u32 {
     let m = gfx.Material { width: 32, height: 32, tint: [0.96, 1.0, 1.0, 1.0] }
     if output.len == 0 || !gfx.fits_texture(m, pixels) { return 0 }
@@ -45,7 +43,6 @@ pub fn material(mut output: [gfx.Material], mut pixels: [u8]) -> u32 {
     1
 }
 
-@export("mesh_camera")
 pub fn camera(mut output: [gfx.Camera], width: u32, height: u32, x: f32, y: f32) -> u32 {
     if output.len == 0 || width == 0 || height == 0 ||
         !std.f32.is_finite(x) || !std.f32.is_finite(y) { return 0 }

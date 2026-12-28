@@ -1,0 +1,73 @@
+/// Draws the probe scene offscreen from the files in `web`, and writes its images to the current folder.
+namespace mesh_demo
+
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, physics.Solver } {
+        try {
+            check_images()?
+            0
+        } catch {
+            Failed { what } => {
+                std.sys.Stdio.eprintln("Failed: $what")
+                1
+            }
+            bgpu.Error { message, .. } => {
+                std.sys.Stdio.eprintln("Failed: $message")
+                1
+            }
+        }
+    } }
+}
+
+priv fn check_images() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, physics.Solver } fails { Failed, bgpu.Error } {
+    let capture = gfx_native.Capture.open(960, 640)?
+    let done = try { draw_all(capture)? }
+    capture.close()
+    done?
+}
+
+priv fn draw_all(c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Fs, physics.Solver } fails { Failed } {
+    let bytes = [0u8; 328]
+    let ids = [0u32; 6]
+    expect(description(mut bytes) == 328 && open(bytes[0..327], mut ids) == 0, "a cut scene was taken")?
+    expect(open(bytes, mut ids) == 1 && open(bytes, mut ids) == 0, "the scene must open once")?
+    let d: view bgpu.Device = c.device
+    let panel = Panel.open(d, .Rgba8Unorm)?
+    let resident = panel.post.view()
+    expect(resident is .None && panel.post.resize(d, 960, 640), "the size was refused")?
+    resident = panel.post.view()
+
+    save(mut panel, c, mut ids, "start.rgba", Look { wire: true, effect: 1 }, 0)?
+    save(mut panel, c, mut ids, "pick.rgba", Look { click: .Some([480.0, 320.0]), wire: true, effect: 1 }, 3)?
+    save(mut panel, c, mut ids, "motion.rgba", Look { ticks: 8, wire: true, effect: 1 }, 3)?
+    save(mut panel, c, mut ids, "solid.rgba", Look { effect: 1 }, 3)?
+    save(mut panel, c, mut ids, "bypass.rgba", Look {}, 3)?
+    save(mut panel, c, mut ids, "plain.rgba", Look { orbit: 0.25 }, 3)?
+    let .Some(image) = panel.post.view() else { fail Failed { what: "no image" } }
+    write_image(c, image.texture(), "raw.rgba")?
+    expect(close(mut ids) == 1 && close(mut ids) == 0, "the scene must close once")?
+    expect(open(bytes, mut ids) == 1, "the scene did not open again")?
+    save(mut panel, c, mut ids, "miss.rgba", Look { click: .Some([80.0, 100.0]) }, 0)?
+    expect(close(mut ids) == 1, "the scene did not close")?
+
+    expect(panel.post.view() == resident, "the image was replaced")?
+    expect(!panel.post.resize(d, 0, 640) && panel.post.view() == resident, "an empty size was taken")?
+    expect(panel.post.resize(d, 751, 515) && panel.post.view() != resident, "the image was not replaced")?
+    panel.close(d)
+}
+
+/// `selected` is the body that the scene must report as selected.
+priv fn save(mut p: Panel, c: gfx_native.Capture, mut ids: [u32], path: str, look: Look, selected: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs, physics.Solver } fails { Failed } {
+    p.draw(c.device, c.view(), mut ids, look)?
+    expect(ids[5] == selected, "$path selects ${ids[5]}, not $selected")?
+    write_image(c, c.texture(), path)?
+}
+
+priv fn write_image(c: gfx_native.Capture, source: bgpu.Texture, path: str) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let pixels = try { c.read_rgba8(source, 4 << 20)? } catch { e => fail Failed { what: e.text() } }
+    try { std.sys.Fs.write(path, pixels)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}

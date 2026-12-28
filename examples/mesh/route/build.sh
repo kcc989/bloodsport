@@ -17,7 +17,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R backends/bloodshot-core packages/{assets,gfx} "$stage/"
 mkdir "$stage/demo"
-cp "$demo"/*.blood examples/mesh/main.blood "$stage/demo/"
+cp "$demo"/*.blood examples/mesh/{main,exports}.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo"] }' > workspace.blood
 "$blood" check

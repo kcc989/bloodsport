@@ -1,0 +1,8 @@
+namespace mesh_demo
+
+// The C and WebAssembly interface. Blood programs call the functions themselves.
+
+@export("map_frame")
+pub fn export_map_frame(route: [f32], mut pass: [gfx.DrawPass], mut draws: [gfx.Draw], mut lines: [f32], w: u32, h: u32, progress: f32, orbit: f32, debug: u32) -> u32 {
+    frame(route, mut pass, mut draws, mut lines, w, h, progress, orbit, debug)
+}
