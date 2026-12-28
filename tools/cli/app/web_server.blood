@@ -1,0 +1,175 @@
+/// A small HTTP server for one built web site. Only programs on this machine can reach it.
+namespace bs_cli
+
+priv const MAX_CONTENT: u64 = 65536
+priv const MAX_HEAD: u64 = 65536
+/// Browsers open connections before they need them, so many can be idle.
+priv const MAX_CLIENTS: u64 = 256
+
+priv struct Site {
+    folder: str,
+    /// The file to read again for each request of `/content.json`.
+    content: Option<str>,
+}
+
+/// One connection. It gets one answer and then closes.
+priv struct Client {
+    fd: std.os.Fd,
+    token: u64,
+    head: std.bytes.Bytes = std.bytes.Bytes.new(),
+    answer: std.bytes.Bytes = std.bytes.Bytes.new(),
+    sent: u64 = 0,
+}
+
+priv fn serve(site: Site, port: u16, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let place = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127, 0, 0, 1]), port)
+    let listener = try { std.sys.Net.listen(place, std.sys.ListenOptions {})? } catch { e => fail unusable(e) }
+    defer close_socket(move listener)
+    try { std.sys.Net.set_nonblocking(listener, true)? } catch { e => fail unusable(e) }
+    let poller = try { std.sys.Poll.open()? } catch { e => fail unusable(e) }
+    defer close_poller(mut poller)?
+    let bound = try { std.sys.Net.local_port(listener)? } catch { e => fail unusable(e) }
+    try { std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))? } catch { e => fail unusable(e) }
+    say("http://127.0.0.1:$bound/")?
+    let clients: Vec<Client> = []
+    let outcome = try attend_all(site, listener, mut poller, mut clients, watcher)
+    for client in move clients {
+        let Client { fd, .. } = move client
+        let _ = close_socket(move fd)
+    }
+    outcome?
+}
+
+/// Answers requests until a signal comes.
+priv fn attend_all(site: Site, listener: std.os.Fd, mut poller: std.sys.Poller, mut clients: Vec<Client>, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals
+} fails { Problem } {
+    let next: u64 = 1
+    while true {
+        let stop = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+        if stop is .Some(signal) {
+            // Ctrl-C is the usual way to end the server.
+            if signal is .Int { break }
+            fail interrupted(signal)
+        }
+        let events: Vec<std.sys.PollEvent> = []
+        try { let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000))? } catch { e => fail unusable(e) }
+        for event in events {
+            if event.token.raw == 0 {
+                while clients.len() < MAX_CLIENTS {
+                    let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch { std.sys.IoError { .. } => break }
+                    let known = try {
+                        std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: next }, std.sys.Interest.of(.Readable))?
+                        true
+                    } catch { std.sys.IoError { .. } => false }
+                    if !known {
+                        let _ = close_socket(move fd)
+                        break
+                    }
+                    clients.push(Client { fd: move fd, token: next })
+                    next += 1
+                }
+                continue
+            }
+            for i in 0..clients.len() {
+                if clients[i].token != event.token.raw { continue }
+                if !attend(mut clients[i], site, mut poller) { drop_client(mut clients, i) }
+                break
+            }
+        }
+    }}
+
+/// The poller forgets a socket when it closes.
+priv fn drop_client(mut clients: Vec<Client>, at: u64) needs { std.sys.Net } {
+    let ended = try { clients.swap_remove(at)? } catch { std.NotFound { .. } => return }
+    let Client { fd, .. } = move ended
+    let _ = close_socket(move fd)
+}
+
+/// False when the other side was gone already.
+priv fn close_socket(move fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    try {
+        std.sys.Net.close(move fd)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Reads the request or writes the answer of a ready connection. False when it is finished or broken.
+priv fn attend(mut client: Client, site: Site, mut poller: std.sys.Poller) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    if client.answer.len() == 0 {
+        let size = try { std.sys.Net.recv_upto(client.fd, mut client.head, 16384)? } catch {
+            std.sys.IoError { kind, .. } => return kind is .WouldBlock,
+        }
+        if size == 0 || client.head.len() > MAX_HEAD { return false }
+        if !has_blank_line(client.head.view_of()) { return true }
+        client.answer = answer_to(client.head.view_of(), site)
+        try { std.sys.Poll.modify_fd(mut poller, client.fd.borrow(), std.sys.Token { raw: client.token }, std.sys.Interest.of(.Writable))? } catch {
+            std.sys.IoError { .. } => return false,
+        }
+    }
+    while client.sent < client.answer.len() {
+        client.sent += try { std.sys.Net.send_from(client.fd, client.answer, client.sent)? } catch {
+            std.sys.IoError { kind, .. } => return kind is .WouldBlock,
+        }
+    }
+    false
+}
+
+priv fn has_blank_line(head: [u8]) -> bool {
+    for i in 3..head.len() {
+        if head[i] == '\n' && head[i - 1] == '\r' && head[i - 2] == '\n' && head[i - 3] == '\r' { return true }
+    }
+    false
+}
+
+/// The complete answer to one request.
+priv fn answer_to(head: [u8], site: Site) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let size: u64 = 0
+    while size < head.len() && head[size] != '\r' { size += 1 }
+    let line = std.text.from_utf8_lossy(head[0..size])
+    let words = [part.clone() for part in line.split(" ")]
+    if words.len() != 3 { return reply("400 Bad Request", "text/plain", [], true) }
+    let show = words[0] == "GET"
+    if !show && words[0] != "HEAD" { return reply("501 Not Implemented", "text/plain", [], true) }
+    let end: u64 = 0
+    while end < words[1].len() && words[1].byte(end) != '?' && words[1].byte(end) != '#' { end += 1 }
+    let path = ""
+    std.enc.push_percent_decode_lossy(mut path, words[1][0..end])
+    if !path.starts_with("/") { return reply("404 Not Found", "text/plain", [], show) }
+    if path == "/content.json" && site.content is .Some(file) {
+        let data = try { std.sys.Fs.read_regular_bounded_nofollow(file, MAX_CONTENT)? } catch {
+            std.sys.IoError { .. } => return reply("400 Bad Request", "text/plain", [], show),
+        }
+        return reply("200 OK", "application/json", data.view_of(), show)
+    }
+    if path.ends_with("/") { path.push("index.html") }
+    let name = path[1..path.len()].clone()
+    let file = std.path.join(site.folder, name)
+    if !is_plain_path(name) || !is_file(file) { return reply("404 Not Found", "text/plain", [], show) }
+    let data = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => return reply("404 Not Found", "text/plain", [], show) }
+    reply("200 OK", media_type(name), data.view_of(), show)
+}
+
+priv fn reply(status: str, kind: str, body: [u8], show: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    if show { out.push_bytes(body) }
+    out
+}
+
+priv fn media_type(name: str) -> str {
+    match std.path.extension(name) ?? "" {
+        "html" => "text/html",
+        "js" | "mjs" => "text/javascript",
+        "wasm" => "application/wasm",
+        "json" => "application/json",
+        "css" => "text/css",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "txt" | "md" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}

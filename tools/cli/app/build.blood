@@ -28,6 +28,14 @@ priv fn doctor(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
         probe("blood", project.folder, "blood", ["--version"], "blood 0.0.25 "),
         probe("cc", project.folder, std.sys.Env.var("BLOOD_CC") ?? "clang", ["--version"], ""),
     ]
+    let web = project.protocol is .Browser
+    if web { probes.push(probe("wasm-ld", project.folder, "wasm-ld", ["--version"], "")) }
+    if web && has_kit(project) {
+        probes.push(try {
+            check_kit(project)?
+            Probe { name: "sdk", ok: true, detail: text(member(project.config, "kit")?, "revision") }
+        } catch { why => Probe { name: "sdk", ok: false, detail: why.message.clone() } })
+    }
     let tools: Vec<(str, std.json.Value)> = []
     let failed: Vec<(str, std.json.Value)> = []
     for found in probes {
@@ -37,7 +45,7 @@ priv fn doctor(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
     say(facts([
         ("ok", .Bool { value: failed.is_empty() }), ("tools", facts(tools)),
         ("platform", word(if std.os.linux() { "Linux" } else { "Darwin" })),
-        ("runtime", word("native")),
+        ("runtime", word(if web { "WebGPU browser required, untested" } else { "native" })),
     ]).encode())?
     if failed.is_empty() { return }
     fail Problem {
@@ -54,7 +62,8 @@ priv fn build(path: str, output: str, target: Option<str>) -> str needs {
     let project = open_project(path)?
     let taken = try { std.sys.Fs.stat(output)?; true } catch { std.sys.IoError { .. } => false }
     if taken { fail problem("output must be a new directory") }
-    if target == Option.Some("web") {
+    let web = project.protocol is .Browser
+    if target == Option.Some("web") && !web {
         fail Problem {
             message: "program requires native stdio", code: "unsupported_host",
             details: facts([("supported", word("native"))]),
@@ -64,6 +73,12 @@ priv fn build(path: str, output: str, target: Option<str>) -> str needs {
     defer close_watcher(move watcher)?
     let scratch = open_scratch()?
     defer scratch.close_quiet()
+    if web {
+        let staged = "${scratch.path()}/build"
+        build_browser(project, staged, target == Option.Some("native"), false, watcher)?
+        copy_files(staged, output, files_below(staged, "the build has a link")?)?
+        return facts([("output", word(output))]).encode()
+    }
     let program = "${scratch.path()}/program"
     run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
     try {
@@ -72,6 +87,8 @@ priv fn build(path: str, output: str, target: Option<str>) -> str needs {
     } catch { e => fail unusable(e) }
     facts([("output", word(output))]).encode()
 }
+
+priv const WEB_COMMANDS: str = "web host supports check, test, build and interactive run"
 
 /// The limit for one timed run.
 priv const BENCH_MS: u64 = 120_000
@@ -83,6 +100,7 @@ priv fn bench(path: str, options: BenchOptions) -> str needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let project = open_project(path)?
+    if project.protocol is .Browser { fail needs_stdio(WEB_COMMANDS) }
     let native = project.protocol is .Native
     if options.scenario.is_some() && (native || options.inputs.is_some()) {
         fail problem("scenario requires an observable project and supplies its own inputs")

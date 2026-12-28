@@ -1,6 +1,5 @@
 """Local Blood program registration and browser templates."""
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -16,45 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ("minimal", "observable", "decisions", "rail", *portable.HOSTS)
 CONFIG = "bloodsport.json"
 
-def create(folder, template):
-    """Create a browser starter. The Blood program creates the others."""
-    if template not in portable.HOSTS:
-        raise ValueError("start this template through tools/cli/bloodsport")
-    folder.mkdir(parents=True)
-    print(json.dumps(populate(folder, template)))
-
-
-def populate(folder, template, archive=None):
-    if template not in portable.HOSTS:
-        return populate_from_kit(folder, template, archive)
-    app = folder / "app"
-    app.mkdir()
-    if archive:
-        import kit
-        deps = [kit.sdk.PACKAGES["gfx"]]
-        if template == "physics":
-            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.PACKAGES["physics"],
-                         kit.sdk.FFI_PACKAGES["platform_web"]])
-        members, provenance = kit.install(folder, archive, deps, True)
-    dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
-    if archive:
-        config["kit"] = provenance
-        dependencies = members
-    for dep in ([] if archive else dependencies):
-        # A folder with its own manifest is another package.
-        nested = [path.parent for path in (ROOT / dep).glob("*/**/package.blood")]
-        for path in (ROOT / dep).rglob("*"):
-            if any(path.is_relative_to(other) for other in nested):
-                continue
-            if path.suffix == ".blood" or path.name.startswith("LICENSE"):
-                dest = folder / dep / path.relative_to(ROOT / dep)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, dest)
-    return register(folder, dependencies, config)
-
-
-def populate_from_kit(folder, template, archive):
-    """Replace the packages that the Blood starter copied with the kit's packages."""
+def populate(folder, template, archive):
+    """Create a Blood starter, and take its packages and browser files from the kit."""
     import kit
     starter = folder / "starter"
     run = subprocess.run([diagnostics.CLI, "new", starter, "--template", template], capture_output=True, text=True)
@@ -63,12 +25,36 @@ def populate_from_kit(folder, template, archive):
     config = json.loads(run.stdout)
     dependencies = sorted(path.parent.relative_to(starter).as_posix()
                           for path in starter.rglob("package.blood") if path.parent != starter / "app")
-    for name in ("app", "content.json"):
+    if template == "physics":
+        dependencies.remove("packages/bbox3d")  # The physics package brings its solver.
+    for name in ("app", "web", "content.json"):
         if (starter / name).exists():
             (starter / name).rename(folder / name)
     shutil.rmtree(starter)
-    members, config["kit"] = kit.install(folder, archive, dependencies, False)
+    web = template in portable.HOSTS
+    if template == "physics":
+        dependencies.append(kit.sdk.FFI_PACKAGES["platform_web"])
+    members, config["kit"] = kit.install(folder, archive, dependencies, web)
+    if web:
+        kit_files(folder, template == "physics")
     return register(folder, members, config)
+
+
+def kit_files(folder, physics):
+    sdk, web = folder / "sdk", folder / "web"
+    sources = ["backends/gfx-web/triangle.js", *["vendor/bloodshot/" + name for name in (
+        "LICENSE", "THIRD-PARTY-NOTICES.md", "src/linux/geometry.wgsl.inc")]]
+    if physics:
+        sources.append("backends/platform-web/host.js")
+        shutil.copy(sdk / "packages/bbox3d/reuse.json", web / "solver-reuse.json")
+        shutil.copyfile(Path(__file__).with_name("portable_build.py"), folder / "build.py")
+    else:
+        manifest = folder / "app/package.blood"
+        manifest.write_text(manifest.read_text().replace("../packages/", "../sdk/packages/"))
+    for name in sources:
+        shutil.copy(sdk / name, web)
+    pins = dict(line.split("=", 1) for line in (sdk / "vendor/bloodshot.lock").read_text().splitlines())
+    (web / "SOURCE.txt").write_text(f"geometry.wgsl.inc from Bloodshot src/linux at {pins['revision']}\n")
 
 
 def register(folder, dependencies, config):
@@ -155,10 +141,6 @@ def prepare(args, tmp):
         import seek_physics
         return seek_physics.run(args, config)
     web = config["protocol"] == portable.PROTOCOL
-    if args.command == "describe" or args.command in ("doctor", "build", "bench", "test", "seek") and not web:
-        raise ValueError("start this command through tools/cli/bloodsport")
-    if args.command == "doctor":
-        return portable.doctor(config, folder)
     if args.command == "live":
         if not web or "inspector" not in config or "reload" not in config:
             raise unsupported("expected inspector and reload registrations")
@@ -174,21 +156,4 @@ def prepare(args, tmp):
             raise unsupported("project requires a browser explorer registration")
         import explorer
         raise SystemExit(explorer.main(args, folder, config, tmp))
-    if args.command == "build":
-        dest = args.output.absolute()
-        if dest.exists() or dest.is_symlink():
-            raise ValueError("output must be a new directory")
-        portable.build(folder, config, tmp / "build", args.target == "native")
-        shutil.copytree(tmp / "build", dest)
-        print(json.dumps(dict(output=str(dest))))
-        return
-    if not web:
-        raise ValueError("start this command through tools/cli/bloodsport")
-    if args.command == "test" and not args.scenario:
-        return portable.build(folder, config, tmp / "tests", native=True, tests=True)
-    if args.command != "run" or args.inputs or args.live or args.record:
-        raise unsupported("web host supports check, test, build and interactive run")
-    if args.timeout_ms:
-        raise unsupported("use audit --backend web for bounded browser trials")
-    portable.build(folder, config, tmp / "web")
-    return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
+    raise ValueError("start this command through tools/cli/bloodsport")

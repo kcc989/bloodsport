@@ -1,0 +1,81 @@
+{
+  "name": "physics",
+  "entry": "launch",
+  "protocol": "webgpu.v1",
+  "module": "scene",
+  "solver": true,
+  "rewind": {"protocol": "bloodsport.rewind.1", "max_bytes": 1048576},
+  "audit": {
+    "protocol": "bloodsport.audit.1",
+    "inputs": {
+      "sample0": {"steps": 8},
+      "sample1": {"steps": 4, "key": "Space"},
+      "sample2": {"steps": 1},
+      "sample3": {"steps": 6, "click": true},
+      "sample4": {
+        "steps": 1,
+        "content": {"schema": "triangle.content.1", "snapshot": "launch.1.bbox3d.1", "fields": {"scale": 0.5}}
+      }
+    },
+    "invariants": {
+      "alignment": {"stream": "error", "within": [0, 0.01]},
+      "extent": {"stream": "radius", "within": [1, 200]}
+    }
+  },
+  "search": {
+    "protocol": "bloodsport.search.1",
+    "checkpoint": "launch.1.bbox3d.1",
+    "actions": {"wait": {"steps": 8}, "short": {"steps": 4}, "jump": {"steps": 8, "key": "Space"}},
+    "initial": ["wait"],
+    "legal": "controls.legal",
+    "observe": ["tick", "body.y", "body.vy"],
+    "choices": [
+      {"when": {"stream": "body.y", "within": [0, 0.299]}, "names": ["wait", "short", "jump"]},
+      {"when": {"stream": "body.vy", "within": [0.1, 10]}, "names": ["short", "wait"]}
+    ],
+    "objectives": {"ascent": [{"stream": "body.y", "within": [1.5, 2.5]}, {"stream": "body.vy", "within": [1, 5]}]}
+  },
+  "diagnosis": {
+    "protocol": "bloodsport.host-diagnosis.1",
+    "snapshot": "launch.1.bbox3d.1",
+    "streams": {
+      "tick": "integer",
+      "frame": "integer",
+      "generation": "integer",
+      "x": "number",
+      "y": "number",
+      "radius": "number",
+      "error": "number"
+    }
+  },
+  "inspector": {
+    "protocol": "bloodsport.inspector.1",
+    "tunables": ["scale"],
+    "observations": ["frame", "radius", "x", "y"],
+    "reload": true
+  },
+  "reload": {
+    "schema": "triangle.content.1",
+    "snapshot": "launch.1.bbox3d.1",
+    "fields": {"scale": "number"},
+    "bounds": {"scale": [0.25, 1.25]}
+  },
+  "explorer": {
+    "protocol": "bloodsport.browser.1",
+    "corpus": [
+      {"steps": 8},
+      {"steps": 4, "key": "Space"},
+      {"steps": 1},
+      {"steps": 6, "click": true},
+      {
+        "steps": 1,
+        "content": {"schema": "triangle.content.1", "snapshot": "launch.1.bbox3d.1", "fields": {"scale": 0.5}}
+      }
+    ],
+    "native": "launch.v1",
+    "coordinates": ["x", "y", "radius", "error"],
+    "ranges": {"error": [0, 0.01], "radius": [1, 200], "x": [0, 640], "y": [0, 400]},
+    "tick": "tick",
+    "frame": "frame"
+  }
+}

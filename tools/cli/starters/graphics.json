@@ -1,0 +1,65 @@
+{
+  "name": "graphics",
+  "entry": "draw",
+  "protocol": "webgpu.v1",
+  "module": "draw",
+  "solver": false,
+  "audit": {
+    "protocol": "bloodsport.audit.1",
+    "inputs": {
+      "sample0": {"steps": 1, "move": [100, 150]},
+      "sample1": {"steps": 1, "move": [320, 200]},
+      "sample2": {"steps": 1, "move": [500, 210]},
+      "sample3": {
+        "steps": 1,
+        "content": {"schema": "triangle.content.1", "snapshot": "pointer.1", "fields": {"scale": 0.5}}
+      }
+    },
+    "invariants": {
+      "alignment": {"stream": "error", "within": [0, 0.01]},
+      "extent": {"stream": "radius", "within": [1, 200]}
+    }
+  },
+  "diagnosis": {
+    "protocol": "bloodsport.host-diagnosis.1",
+    "snapshot": "pointer.1",
+    "streams": {
+      "tick": "integer",
+      "frame": "integer",
+      "generation": "integer",
+      "x": "number",
+      "y": "number",
+      "radius": "number",
+      "error": "number"
+    }
+  },
+  "inspector": {
+    "protocol": "bloodsport.inspector.1",
+    "tunables": ["scale"],
+    "observations": ["frame", "radius", "x", "y"],
+    "reload": true
+  },
+  "reload": {
+    "schema": "triangle.content.1",
+    "snapshot": "pointer.1",
+    "fields": {"scale": "number"},
+    "bounds": {"scale": [0.25, 1.25]}
+  },
+  "explorer": {
+    "protocol": "bloodsport.browser.1",
+    "corpus": [
+      {"steps": 1, "move": [100, 150]},
+      {"steps": 1, "move": [320, 200]},
+      {"steps": 1, "move": [500, 210]},
+      {
+        "steps": 1,
+        "content": {"schema": "triangle.content.1", "snapshot": "pointer.1", "fields": {"scale": 0.5}}
+      }
+    ],
+    "native": "pointer.v1",
+    "coordinates": ["x", "y", "radius", "error"],
+    "ranges": {"error": [0, 0.01], "radius": [1, 200], "x": [0, 640], "y": [0, 400]},
+    "tick": "tick",
+    "frame": "frame"
+  }
+}

@@ -102,40 +102,10 @@ def main():
     source.add_argument("--interactive", action="store_true", help="one JSON action per line on stdin")
     source.add_argument("--actions", type=Path, help="JSON array of named actions")
     source.add_argument("--replay", type=Path, help="verify a previously exported run folder")
-    doctor = subs.add_parser("doctor", help="probe selected project build dependencies")
-    doctor.add_argument("--project", type=Path, required=True)
-    build = subs.add_parser("build", help="export a program, web site or Linux host library")
-    build.add_argument("--project", type=Path, required=True)
-    build.add_argument("--output", type=Path, required=True)
-    build.add_argument("--target", choices=["native", "web"])
     describe = subs.add_parser("describe", help="list registrations as JSON")
-    bench = subs.add_parser("bench", help="measure repeated deterministic native runs")
-    bench.add_argument("--project", type=Path, required=True)
-    bench.add_argument("--repeat", type=int, default=5)
-    bench.add_argument("--inputs", type=Path)
-    bench.add_argument("--scenario")
-    for cmd in ("check", "test"):
-        action = subs.add_parser(cmd, help=f"{cmd} built-ins or an independent project")
-        action.add_argument("--project", type=Path)
-        action.add_argument("--isolated", action="store_true", help="stage declared project sources")
-        if cmd == "test":
-            action.add_argument("--scenario")
-            action.add_argument("--record", type=Path, help="save a scenario trace before checking assertions")
-            action.add_argument("--evidence", type=Path, help="new project scenario timeline and optional frames")
-            action.add_argument("--on-failure", type=Path, help="new folder for failed scenario assertions")
-    run = subs.add_parser("run", help="execute a registered application")
-    run.add_argument("--port", type=int, default=0, help="web loopback port (default ephemeral)")
-    source = run.add_mutually_exclusive_group(required=True)
-    source.add_argument("--example")
-    source.add_argument("--project", type=Path)
-    run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
-    run.add_argument("--record", type=Path, help="create a new headless trace")
-    run.add_argument("--live", metavar="STREAM", help="emit selected observations immediately as JSON lines")
     describe.add_argument("--project", type=Path)
-    for command in (run, audit):
-        command.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
-    run.add_argument("--adapter", type=Path, help="trusted external v2 program")
-    for command in (run, build, bench, explore, repro):
+    audit.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
+    for command in (explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
     rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
     rewind.add_argument("--project", type=Path, required=True)
@@ -183,15 +153,13 @@ def main():
     reduce.add_argument("--timeout-ms", type=int)
     args = parser.parse_args()
     with diagnostics.report(args):
-        return dispatch(args, parser)
+        return dispatch(args)
 
 
-def dispatch(args, parser):
-    if (args.command in ("run", "audit") and args.timeout_ms is not None
+def dispatch(args):
+    if (args.command == "audit" and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
         raise ValueError("expected --timeout-ms in 100..120000")
-    if args.command == "test" and (args.record or args.on_failure or args.evidence) and not args.scenario:
-        parser.error("scenario recording requires --scenario")
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)
@@ -214,8 +182,6 @@ def dispatch(args, parser):
         return rewind.run(args)
     if args.command == "diagnose":
         sys.exit(diagnose.run(args))
-    if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
-        parser.error("a named scenario requires --project")
     if args.command == "new":
         if args.recorder and (not args.kit or args.template != "minimal"):
             raise diagnostics.failure("recorder_requires_minimal_kit",
@@ -223,7 +189,7 @@ def dispatch(args, parser):
         if args.kit:
             import kit
             return kit.create(args.directory, args.template, args.kit, args.recorder)
-        return projects.create(args.directory, args.template)
+        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "describe" and not args.project:
         from recording.capabilities import inventory
         registrations = {}
