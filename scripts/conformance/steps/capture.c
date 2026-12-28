@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     LitPass pass=lit_material_open(c.device,c.queue,WGPUTextureFormat_RGBA8Unorm,W,H,
         indices,I,6,N,1,4,512,mesh,sizeof mesh,J,(LitAtlas){atlas,1024,1024,sizeof atlas},
         (LitBudget){SIZE_MAX,SIZE_MAX,0});
-    for (unsigned mode=0; mode<4; mode++) {
+    for (unsigned mode=0; mode<6; mode++) {
         char path[64];
         struct timespec a,b;
         clock_gettime(CLOCK_MONOTONIC,&a);
