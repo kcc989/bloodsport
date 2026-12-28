@@ -132,6 +132,12 @@ scripts/conformance/causeway/install.sh "$lab/paired" --web
 python3 "$lab/paired/browser.py" --soak 100 > "$lab/paired/soak.json"
 ```
 
+To keep stepping during local asset delivery, run
+`python3 "$lab/paired/browser.py" --overlap 40`. The
+[overlap test](../scripts/conformance/causeway#overlap-delivery-with-simulation)
+checks the same publication deadline on both hosts, including bad digests,
+missing files and late replies.
+
 ## Graphics prerequisites
 
 For either graphics path add unzip, the Vulkan loader and a Vulkan ICD,
