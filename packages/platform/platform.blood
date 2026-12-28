@@ -5,6 +5,8 @@ pub struct Capabilities {
     window: bool = false
     keyboard: bool = false
     pointer: bool = false
+    gamepad: bool = false
+    touch: bool = false
     capture: bool = false
     fullscreen: bool = false
     filesystem: bool = false
@@ -37,7 +39,7 @@ test "clock rejects a backward sample" {
 }
 
 @derive(Copy, Eq)
-pub enum Feature { Window, Keyboard, Pointer, Capture, Fullscreen, Filesystem }
+pub enum Feature { Window, Keyboard, Pointer, Gamepad, Touch, Capture, Fullscreen, Filesystem }
 
 @derive(Copy, Eq)
 pub enum Support { Available, Unsupported }
@@ -47,6 +49,8 @@ pub fn support(caps: Capabilities, feature: Feature) -> Support {
         .Window => caps.window
         .Keyboard => caps.keyboard
         .Pointer => caps.pointer
+        .Gamepad => caps.gamepad
+        .Touch => caps.touch
         .Capture => caps.capture
         .Fullscreen => caps.fullscreen
         .Filesystem => caps.filesystem

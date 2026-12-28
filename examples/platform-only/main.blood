@@ -2,9 +2,12 @@ namespace platform_only
 
 priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs { std.sys.Clock, platform_native.Host } {
     let button = input.Button { code: 44 }
+    let captured = false
     let clock = platform.Clock {}
     if !platform_native.set_title(handle, "Space up") { window.closed = true }
     while !window.closed {
+        let was_captured = captured
+        let was_focused = window.focused
         input.reset_edges(mut button)
         while platform_native.poll(handle) is .Some(event) {
             input.sample(mut button, event)
@@ -13,11 +16,17 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
             }
             if event.kind is .Resize { window.width = event.a; window.height = event.b }
             if event.kind is .Focus { window.focused = true }
-            if event.kind is .Blur { window.focused = false }
+            if event.kind is .Blur {
+                window.focused = false
+                captured = false
+            }
+            if event.kind is .MouseDown && event.a == 1 {
+                if platform_native.capture(handle, !captured) { captured = !captured }
+            }
         }
         if !platform.advance(mut clock, platform_native.Host.now_ns()) { window.closed = true }
-        if button.presses + button.releases > 0u64 {
-            if !platform_native.set_title(handle, if button.held { "Space down" } else { "Space up" }) {
+        if button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
+            if !platform_native.set_title(handle, if !window.focused { "Paused" } else if captured { "Captured" } else if button.held { "Space down" } else { "Space up" }) {
                 window.closed = true
             }
         }

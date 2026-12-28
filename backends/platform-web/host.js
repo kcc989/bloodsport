@@ -1,32 +1,152 @@
-// Bind only while the caller owns this canvas. SDL scancodes for the proof's keys.
-const keys = new Map([["Space", 44], ["Escape", 41]]);
+// Stable wire values shared with platform_native.poll. Consumers own their event queue.
+export const Kind = Object.freeze({
+  Down: 1, Up: 2, Motion: 3, Blur: 4, Focus: 5, Resize: 6, Close: 7,
+  Relative: 8, MouseDown: 9, MouseUp: 10, TouchDown: 11, TouchMove: 12,
+  TouchUp: 13, PadAxis: 14, PadDown: 15, PadUp: 16, PadAdded: 17,
+  PadRemoved: 18, Capture: 19,
+});
+const keys = new Map([["Space", 44], ["Escape", 41], ["ArrowRight", 79],
+  ["ArrowLeft", 80], ["ArrowDown", 81], ["ArrowUp", 82]]);
+for (let i = 0; i < 26; i++) keys.set("Key" + String.fromCharCode(65 + i), 4 + i);
+
+export function capabilities(canvas) {
+  return {
+    capture: !!canvas.requestPointerLock && !!document.exitPointerLock,
+    gamepad: !!navigator.getGamepads,
+    touch: !!window.PointerEvent && navigator.maxTouchPoints > 0,
+  };
+}
+
+// Sample standard controllers once at the caller's frame boundary. No implicit loop.
+export function samplePads(previous, devices, send) {
+  const seen = new Set();
+  for (const pad of devices) {
+    if (!pad || !pad.connected || pad.mapping !== "standard") continue;
+    const id = pad.index;
+    seen.add(id);
+    const old = previous.get(id);
+    if (!old) send(Kind.PadAdded, 0, 0, id);
+    const axes = pad.axes.slice(0, 4).map(v => Math.round(v * 32767));
+    const buttons = pad.buttons.map(v => v.pressed);
+    axes.forEach((v, i) => {
+      if (v !== (old?.axes[i] ?? 0)) send(Kind.PadAxis, i, v, id);
+    });
+    buttons.forEach((v, i) => {
+      if (v !== (old?.buttons[i] ?? false)) send(v ? Kind.PadDown : Kind.PadUp, i, 0, id);
+    });
+    previous.set(id, { axes, buttons });
+  }
+  for (const id of previous.keys()) {
+    if (!seen.has(id)) {
+      previous.delete(id);
+      send(Kind.PadRemoved, 0, 0, id);
+    }
+  }
+}
 
 export function attach(canvas, emit) {
   const lifetime = new AbortController();
   const options = { signal: lifetime.signal };
-  const send = (kind, a = 0, b = 0) =>
-    emit({ kind, a, b, t_ns: BigInt(Math.round(performance.now() * 1e6)) });
-  for (const [type, kind] of [["keydown", 1], ["keyup", 2]]) {
+  const pads = new Map();
+  const contacts = new Set();
+  let sequence = 0, last = 0n, focused = false, locked = false;
+  const send = (kind, a = 0, b = 0, device = 0) => {
+    if (options.signal.aborted) return;
+    const time = BigInt(Math.round(performance.now() * 1e6));
+    if (time > last) last = time;
+    emit({ kind, a, b, device, t_ns: last, sequence: sequence++ });
+  };
+  const unlock = () => {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  };
+  const focus = () => {
+    const next = document.activeElement === canvas && document.hasFocus() && !document.hidden;
+    if (next === focused) return;
+    focused = next;
+    if (!focused) {
+      unlock();
+      contacts.clear();
+      samplePads(pads, [], send);
+    }
+    send(focused ? Kind.Focus : Kind.Blur);
+  };
+  for (const target of [window, canvas]) {
+    target.addEventListener("focus", focus, options);
+    target.addEventListener("blur", focus, options);
+  }
+  document.addEventListener("visibilitychange", focus, options);
+  document.addEventListener("pointerlockchange", () => {
+    locked = document.pointerLockElement === canvas;
+    if (locked && !focused) unlock();
+    send(Kind.Capture, Number(locked));
+  }, options);
+  document.addEventListener("pointerlockerror", () => send(Kind.Capture, -1), options);
+  for (const [type, kind] of [["keydown", Kind.Down], ["keyup", Kind.Up]]) {
     canvas.addEventListener(type, event => {
       const code = keys.get(event.code);
-      if (code === undefined) return;
+      if (!focused || code === undefined) return;
       event.preventDefault();
       send(kind, code);
     }, options);
   }
-  canvas.addEventListener("blur", () => send(4), options);
-  canvas.addEventListener("focus", () => send(5), options);
-  window.addEventListener("blur", () => send(4), options);
-  canvas.addEventListener("pointermove", event =>
-    send(3, Math.floor(event.offsetX), Math.floor(event.offsetY)), options);
+  for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+    canvas.addEventListener(type, event => {
+      if (type === "pointerdown") canvas.focus();
+      if (!focused) return;
+      const x = Math.floor(event.offsetX), y = Math.floor(event.offsetY);
+      if (event.pointerType === "touch") {
+        const id = event.pointerId;
+        if (type === "pointerdown") {
+          contacts.add(id);
+          canvas.setPointerCapture(id);
+          send(Kind.TouchDown, x, y, id);
+        } else if (contacts.has(id)) {
+          if (type === "pointermove") send(Kind.TouchMove, x, y, id);
+          else {
+            contacts.delete(id);
+            send(Kind.TouchUp, x, y, id);
+          }
+        }
+      } else if (type === "pointermove") {
+        if (locked) send(Kind.Relative, event.movementX, event.movementY);
+        else send(Kind.Motion, x, y);
+      } else if (type === "pointerdown" || type === "pointerup") {
+        if (!locked && type === "pointerdown") canvas.setPointerCapture(event.pointerId);
+        send(type === "pointerdown" ? Kind.MouseDown : Kind.MouseUp, event.button + 1);
+      }
+    }, options);
+  }
   const resize = new ResizeObserver(() => {
     canvas.width = canvas.clientWidth;
     canvas.height = canvas.clientHeight;
-    send(6, canvas.width, canvas.height);
+    send(Kind.Resize, canvas.width, canvas.height);
   });
   resize.observe(canvas);
-  return () => {
+  focus();
+  function detach() {
     lifetime.abort();
     resize.disconnect();
+    unlock();
+    pads.clear();
+    contacts.clear();
+  }
+  detach.capture = async () => {
+    if (!focused || options.signal.aborted || !capabilities(canvas).capture) return false;
+    try {
+      await canvas.requestPointerLock();
+      if (options.signal.aborted || !focused) { unlock(); return false; }
+      return true;
+    } catch { return false; }
   };
+  detach.release = unlock;
+  detach.pollPads = () => {
+    if (!focused || options.signal.aborted || !navigator.getGamepads) return false;
+    try { samplePads(pads, navigator.getGamepads(), send); }
+    catch (error) {
+      if (error.name !== "SecurityError") throw error;
+      return false;
+    }
+    return true;
+  };
+  return detach;
 }

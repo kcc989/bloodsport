@@ -4,6 +4,11 @@ pub fn capabilities() -> platform.Capabilities {
     platform.Capabilities { window: true, keyboard: true, pointer: true }
 }
 
+pub fn devices(capture: bool, gamepad: bool, touch: bool) -> platform.Capabilities {
+    platform.Capabilities { window: true, keyboard: true, pointer: true,
+        capture: capture, gamepad: gamepad, touch: touch }
+}
+
 /// Browser bridge, one DOM transition per invocation. Return bits held/pressed/released.
 /// The caller keeps its own state and passes the previous held bit, never the edge bits.
 @export("bs_web_button")

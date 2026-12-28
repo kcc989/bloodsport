@@ -1,7 +1,9 @@
 # Platform and input proof
 
 Run from the repo root with Blood 0.0.25. The script stages six packages in
-a temporary workspace so it also works before root workspace registration.
+a temporary workspace. The foundation registry uses `packages/input`,
+`packages/platform`, `backends/headless`, `backends/platform-native`,
+`backends/platform-web` and `examples/platform-only`.
 
 ```sh
 examples/platform-only/proof.sh test
@@ -22,7 +24,7 @@ Web needs Clang with wasm32, wasm-ld and Python 3. Visit
 http://127.0.0.1:8080/ while the command runs. Focus the canvas and use
 Space and Escape. The JS application drains its own queue each frame and
 calls the Blood WASM reducer for every key or blur event. The bridge maps
-only Space and Escape. Browser timestamps use performance.now() in
+Space, Escape, arrows and A–Z. Browser timestamps use performance.now() in
 nanoseconds. Resize and pointer coordinates use CSS pixels.
 
 Optional checks with the web command running in another terminal use
@@ -41,6 +43,36 @@ borrows a timestamp-ordered event slice and advances a caller-owned cursor
 only through the supplied clock time. No simulation or rendering runs inside
 the adapters.
 
-Pointer support covers motion only. Capture, fullscreen, gamepads, touch,
-file access, high-DPI framebuffer metrics and GPU presentation remain open.
+## Host contract
+
+`input.decode` and the JS `Kind` constants share integer tags. Tags 1–7 are
+key down/up, absolute motion, blur, focus, resize and close. Tag 8 carries
+relative motion. Mouse buttons (9/10) use one-based left, middle, right.
+Touch down/move/up (11–13) use logical pixels in a/b and contact ID in device.
+Controller axis (14) uses stick axis 0–3 and value −32767 to 32767. Buttons
+(15/16) use Web standard indices. Added/removed (17/18) use session-local
+device IDs. SDL opens up to eight controllers. Browser pad samples include
+triggers as buttons, SDL triggers are omitted. Polling cannot observe edges
+that occur entirely between gamepad samples. Release local state on blur or
+disconnect. Equal timestamps retain FIFO order. Call `headless.ordered` on
+recordings before replay.
+
+On SDL click to toggle relative mode. The application calls
+`platform_native.capture` and checks its return. Query `devices(handle)` for
+controller subsystem and touch availability. In the browser press L to
+request lock during user activation and U to release it. Tag 19 reports
+actual lock state (1/0) or failure (−1). The function returned by `attach`
+provides capture, release and pollPads methods. Call it to detach. Pass
+the JS capabilities to `platform_web.devices` to refine the portable baseline.
+API presence does not guarantee permission or a connected device.
+
+```sh
+node examples/platform-only/tests/pads.mjs
+clang examples/platform-only/tests/controller.c -lSDL2 -o /tmp/test-controller
+SDL_VIDEODRIVER=dummy /tmp/test-controller
+```
+
+Controller tests use SDL virtual devices and synthetic browser samples.
+The browser proof exercises Chromium pointer lock and emulated touch.
+Fullscreen, file access and high-DPI framebuffer metrics remain open.
 See [reuse.json](reuse.json) for upstream paths, license and benchmark scope.

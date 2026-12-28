@@ -5,25 +5,42 @@
 <title>Bloodsport input probe</title>
 <style>
   body { max-width: 42rem; margin: 8vh auto; padding: 1rem; background: #101725; color: #f5f7fb; font: 18px system-ui }
-  canvas { width: 100%; height: 12rem; border-radius: .5rem; outline-color: #97fdd4 }
+  canvas { touch-action: none; width: 100%; height: 12rem; border-radius: .5rem; outline-color: #97fdd4 }
   output { display: block; margin-top: 1rem; font: 16px monospace }
 </style>
-<h1>Keyboard probe</h1>
-<p>Focus the canvas and hold Space. Escape stops the probe.</p>
+<h1>Input probe</h1>
+<p>Focus the canvas and hold Space. Press L to lock the pointer, U to unlock, and Escape to stop.</p>
 <canvas tabindex="0" aria-label="Space key state"></canvas>
+<p id="status"></p>
 <output>Loading Blood WASM…</output>
 <script type="module">
-import { attach } from "./host.js";
+import { attach, Kind } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
 const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
 const queue = [];
 const detach = attach(canvas, event => queue.push(event));
+const status = document.querySelector("#status");
+let active = false, relative = 0, taps = 0, locked = false, last = 0n, next = 0;
+function control(event) {
+  if (event.repeat) return;
+  if (event.code === "KeyL") detach.capture();
+  if (event.code === "KeyU") detach.release();
+}
+canvas.addEventListener("keydown", control);
 canvas.focus();
 let held = 0, presses = 0, releases = 0, running = true;
 function frame() {
-  for (const { kind, a, t_ns } of queue) {
+  detach.pollPads();
+  for (const { kind, a, b, t_ns, sequence } of queue) {
+    if (t_ns < last || sequence !== next++) throw new Error("Out of order");
+    last = t_ns;
+    if (kind === Kind.Focus) active = true;
+    if (kind === Kind.Blur) active = false;
+    if (kind === Kind.Relative) relative += Math.abs(a) + Math.abs(b);
+    if (kind === Kind.TouchDown) taps++;
+    if (kind === Kind.Capture) locked = a === 1;
     if (kind === 1 && a === 41) { running = false; break; }
     if (kind !== 1 && kind !== 2 && kind !== 4) continue;
     const result = instance.exports.bs_web_button(44, held, kind, a, t_ns);
@@ -39,9 +56,14 @@ function frame() {
   context.font = "bold 28px system-ui";
   context.textAlign = "center";
   context.fillText(held ? "Space down" : "Space up", canvas.width / 2, canvas.height / 2);
+  status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
+    "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
-  else detach();
+  else {
+    canvas.removeEventListener("keydown", control);
+    detach();
+  }
 }
 requestAnimationFrame(frame);
 </script>
