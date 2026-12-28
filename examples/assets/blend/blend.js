@@ -27,12 +27,12 @@ async function run() {
       common+new TextDecoder().decode(await bytes(name+".wgsl"))));
     const json=put(await bytes("cards.json")),bin=put(await bytes("CompareAlphaCoverage.bin"));
     const tex=await bytes("cards.rgba");
-    const [ops]=put(new Uint8Array(26*32)),[data,size]=put(new Uint8Array(192+tex.length));
-    new Uint8Array(app.memory.buffer,data+192,tex.length).set(tex);
+    const [ops]=put(new Uint8Array(26*32)),[data,size]=put(new Uint8Array(256+tex.length));
+    new Uint8Array(app.memory.buffer,data+256,tex.length).set(tex);
     for(let i=0;i<4;i++) {
       const prepare=ids=>{
         const [order]=put(new Uint8Array(new Uint32Array(ids).buffer));
-        return app.blend_plan(...json,...bin,order,ids.length,i>>1,data,48,ops,26);
+        return app.blend_plan(...json,...bin,order,ids.length,i>>1,Number(document.body.dataset.lit),data,64,ops,26);
       };
       if(prepare([2,2])||prepare([0,3])) throw Error("Invalid order accepted");
       if(prepare(i%2?[3,2]:[2,3])!==26) throw Error("Plan failed");

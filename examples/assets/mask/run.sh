@@ -14,8 +14,10 @@ sha256sum -c "$demo/samples.sha256"
 if [[ ${3:-} == --blend ]]; then
     demo=$root/examples/assets/blend
     cp CompareAlphaCoverage.bin "$demo"/{blend.js,card.wgsl,solid.wgsl,over.wgsl} web/
+    cat "$root/backends/gfx-web/lit.wgsl" "$demo/card.wgsl" > web/card.wgsl
     mkdir -p "$root/target"
     python3 -u "$demo/check.py" "$root/target/blend.png"
+    python3 -u "$demo/check.py" "$root/target/lit-blend.png" --lit
     exit
 fi
 clang -std=c23 -O2 -fPIC -shared --embed-dir="$root/backends/gfx-web" \
