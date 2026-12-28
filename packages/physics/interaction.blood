@@ -59,7 +59,7 @@ pub enum QueryShape {
 }
 
 /// The colliders that touch a shape at a place, as rows.
-priv fn Sim.overlap(s: Sim, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<u64>> {
+fn Sim.overlap(s: Sim, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<u64>> {
     let .Some(f) = s.sieve(filter) else { return .None }
     let .Some(cloud) = query_cloud(shape) else { return .None }
     if !finite_position(p) { return .None }
@@ -107,7 +107,7 @@ priv fn plain_cast(p: Vector, cloud: Cloud, delta: Vector) -> Option<Cast> {
     .Some(Cast.new(cloud, bbox3d.WorldTransform { p: place(p) }, vec3(delta), bbox3d.Vec3.ZERO))
 }
 
-priv fn Sim.sweep(s: Sim, p: Vector, cloud: Cloud, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> {
+fn Sim.sweep(s: Sim, p: Vector, cloud: Cloud, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> {
     let .Some(f) = s.sieve(filter) else { return .None }
     let .Some(cast) = plain_cast(p, cloud, delta) else { return .None }
     let length = vec3(delta).length()
@@ -115,7 +115,7 @@ priv fn Sim.sweep(s: Sim, p: Vector, cloud: Cloud, delta: Vector, filter: Filter
     .Some(hits.map({ m => s.sweep_hit(m, length) }))
 }
 
-priv fn Sim.sweep_hit(s: Sim, m: Meeting, length: f32) -> SweepHit {
+fn Sim.sweep_hit(s: Sim, m: Meeting, length: f32) -> SweepHit {
     let collider = s.handle(m.place)
     SweepHit { status: m.status, point: vector(m.point), collider, body: collider.body, distance: m.fraction * length, normal: vector(m.normal) }
 }
@@ -166,7 +166,7 @@ pub fn World.sweep_moving(w: World, p: Vector, shape: QueryShape, delta: Vector,
                     add_meeting(mut own, Meeting { place: at, target: k.to_u32(), point: m.point.add(on), moving: m.moving.add(on), ..m }, vec3(p))
                 }
             }
-            hits.append(mut own)
+            hits.append_move(move own)
         }
         s.sort_meetings(mut hits)
         .Some(hits.map({ m => MovingHit { hit: s.sweep_hit(m, length), fraction: m.fraction, overlap_only: m.still, target_index: m.target } }))

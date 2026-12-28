@@ -11,7 +11,7 @@ pub struct SolverSettings {
     pub max_ccd_substeps: u32 = 1
 }
 
-priv fn SolverSettings.is_valid(s: SolverSettings) -> bool {
+fn SolverSettings.is_valid(s: SolverSettings) -> bool {
     s.iterations >= 1 && s.iterations <= 64 && s.pgs_iterations >= 1 && s.pgs_iterations <= 32 && s.stabilization_iterations <= 32 && s.extra_friction_iterations <= 32 &&
         s.max_ccd_substeps >= 1 && s.max_ccd_substeps <= 32
 }
@@ -34,7 +34,7 @@ pub struct Activation {
 
 pub fn World.activation(w: World, body: Body) -> Option<Activation> { w.look({ s => s.activation(body) }) }
 
-priv fn Sim.activation(s: Sim, body: Body) -> Option<Activation> {
+fn Sim.activation(s: Sim, body: Body) -> Option<Activation> {
     let .Some(i) = s.dynamic_row(body) else { return .None }
     let read = try { Activation { asleep: !s.engine.is_body_awake(s.bodies[i].engine)?, automatic_sleep: s.engine.is_sleep_enabled(s.bodies[i].engine)? } }
     read.ok()
@@ -55,7 +55,7 @@ pub fn World.sleep(w: World, body: Body) -> bool { w.edit({ mut s => s.set_awake
 
 pub fn World.wake(w: World, body: Body) -> bool { w.edit({ mut s => s.set_awake(body, true) }) }
 
-priv fn Sim.set_awake(mut s: Sim, body: Body, on: bool) -> bool {
+fn Sim.set_awake(mut s: Sim, body: Body, on: bool) -> bool {
     let .Some(i) = s.dynamic_row(body) else { return false }
     (try { s.engine.set_awake(s.bodies[i].engine, on)? }).is_ok()
 }

@@ -10,7 +10,7 @@ pub fn World.prepare_hull(w: World, points: Vec<Vector>) -> Option<Hull> {
     w.make({ mut s => s.prepare(form.clone()) })
 }
 
-priv fn Sim.prepare(mut s: Sim, move form: Form) -> Option<Hull> {
+fn Sim.prepare(mut s: Sim, move form: Form) -> Option<Hull> {
     if s.casts.len() >= 4096 || s.next_id == std.u32.MAX { return .None }
     let id = s.next_id
     s.next_id += 1
@@ -67,7 +67,7 @@ pub struct RayHit {
     pub normal: Vector
 }
 
-priv fn Sim.impact(s: Sim, m: Meeting) -> Impact {
+fn Sim.impact(s: Sim, m: Meeting) -> Impact {
     Impact { collider: s.handle(m.place), fraction: m.fraction, point: vector(m.point), moving: vector(m.moving), normal: vector(m.normal), status: m.status }
 }
 

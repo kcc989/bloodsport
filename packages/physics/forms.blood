@@ -20,14 +20,14 @@ priv fn unit_rotation(q: Rotation) -> Option<bbox3d.Quat> {
 
 priv fn is_plain(t: bbox3d.Transform) -> bool { t == bbox3d.Transform.IDENTITY }
 
-priv enum Piece {
+pub enum Piece {
     Ball { center: bbox3d.Vec3, radius: f32 }
     Capsule { capsule: bbox3d.Capsule }
     Hull { hull: bbox3d.Hull }
     Mesh { mesh: bbox3d.Mesh }
 }
 
-priv struct Form {
+pub struct Form {
     kind: ShapeKind = .Ball
     /// In the order of the parts of a compound.
     pieces: Vec<Piece> = []
@@ -42,7 +42,7 @@ priv fn one_piece(kind: ShapeKind, move piece: Piece) -> Form {
     Form { kind, pieces: move pieces, unit }
 }
 
-priv fn Piece.mass(p: Piece) -> bbox3d.MassData {
+fn Piece.mass(p: Piece) -> bbox3d.MassData {
     match p {
         .Ball { center, radius } => bbox3d.Sphere.mass(bbox3d.Sphere { center, radius }, 1.0)
         .Capsule { capsule } => capsule.mass(1.0)
@@ -51,9 +51,9 @@ priv fn Piece.mass(p: Piece) -> bbox3d.MassData {
     }
 }
 
-priv fn Piece.is_convex(p: Piece) -> bool { !(p is .Mesh { .. }) }
+fn Piece.is_convex(p: Piece) -> bool { !(p is .Mesh { .. }) }
 
-priv fn Piece.placed(p: Piece, at: bbox3d.Transform) -> Option<Piece> {
+fn Piece.placed(p: Piece, at: bbox3d.Transform) -> Option<Piece> {
     if is_plain(at) { return .Some(p.clone()) }
     match p {
         .Ball { center, radius } => .Some(.Ball { center: at.point(center), radius })
@@ -64,7 +64,7 @@ priv fn Piece.placed(p: Piece, at: bbox3d.Transform) -> Option<Piece> {
     }
 }
 
-priv fn Piece.bounds(p: Piece, at: bbox3d.Transform) -> bbox3d.AABB {
+fn Piece.bounds(p: Piece, at: bbox3d.Transform) -> bbox3d.AABB {
     match p {
         .Ball { center, radius } => bbox3d.AABB.from_points([at.point(center)], radius)
         .Capsule { capsule } => bbox3d.AABB.from_points([at.point(capsule.center1), at.point(capsule.center2)], capsule.radius)
@@ -81,13 +81,13 @@ priv fn Piece.bounds(p: Piece, at: bbox3d.Transform) -> bbox3d.AABB {
     }
 }
 
-priv fn Form.bounds(f: Form, at: bbox3d.Transform) -> bbox3d.AABB {
+fn Form.bounds(f: Form, at: bbox3d.Transform) -> bbox3d.AABB {
     let box = f.pieces[0].bounds(at)
     for i in 1..f.pieces.len() { box = box.union(f.pieces[i].bounds(at)) }
     box
 }
 
-priv fn Form.is_terrain(f: Form) -> bool { f.kind == .Mesh || f.kind == .Heightfield }
+fn Form.is_terrain(f: Form) -> bool { f.kind == .Mesh || f.kind == .Heightfield }
 
 priv fn capsule_piece(center: bbox3d.Vec3, turn: bbox3d.Quat, radius: f32, half: f32) -> Piece {
     let up = turn.rotate(bbox3d.Vec3 { x: 0.0, y: half, z: 0.0 })

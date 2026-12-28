@@ -131,7 +131,7 @@ pub fn World.pair(w: World, a: Body, b: Body) -> Pair {
 
 pub fn World.set_velocity(w: World, body: Body, v: Vector) -> bool { w.edit({ mut s => s.set_velocity(body, v) }) }
 
-priv fn Sim.set_velocity(mut s: Sim, body: Body, v: Vector) -> bool {
+fn Sim.set_velocity(mut s: Sim, body: Body, v: Vector) -> bool {
     let .Some(i) = s.body_row(body) else { return false }
     if !finite_position(v) || s.bodies[i].motion == .Fixed || s.bodies[i].motion == .PositionKinematic { return false }
     s.wake(i)
@@ -148,7 +148,7 @@ pub fn World.rotation(w: World, body: Body) -> Option<Rotation> {
 
 pub fn World.velocity(w: World, body: Body) -> Option<Vector> { w.look({ s => s.velocity(body) }) }
 
-priv fn Sim.velocity(s: Sim, body: Body) -> Option<Vector> {
+fn Sim.velocity(s: Sim, body: Body) -> Option<Vector> {
     let .Some(i) = s.body_row(body) else { return .None }
     match try { s.engine.body_linear_velocity(s.bodies[i].engine)? } { .Ok(v) => .Some(vector(v)), .Err(_) => .None }
 }

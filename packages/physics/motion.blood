@@ -69,7 +69,7 @@ pub fn World.clear_extra_mass(w: World, body: Body) -> bool {
 
 pub fn World.apply_torque_impulse(w: World, body: Body, impulse: Vector) -> bool { w.edit({ mut s => s.push(body, .TorqueImpulse, impulse) }) }
 
-pub fn World.apply_impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool {
+pub fn World.impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool {
     w.edit({ mut s =>
         let .Some(i) = s.dynamic_row(body) else { return false }
         if !finite_position(impulse) || !finite_position(point) { return false }

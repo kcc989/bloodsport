@@ -41,7 +41,9 @@ pub fn World.contact_graph(w: World, q: GraphQuery) -> Option<ContactGraph> {
                 if s.pairs.get_cloned(key) is .Some(row) && row.active && (q.sensors || !row.sensor) { keys.push((key, row.sensor)) }
             }
         } else {
-            for (key, row) in s.pairs { if row.active && (q.sensors || !row.sensor) { keys.push((key, row.sensor)) } }
+            let known = s.pairs.keys_view()
+            let rows = s.pairs.values_view()
+            for n in 0..known.len { if rows[n].active && (q.sensors || !rows[n].sensor) { keys.push((known[n], rows[n].sensor)) } }
         }
         let total = keys.len().to_u32()
         keys.sort_by({ a, b => if a.0.low != b.0.low { a.0.low.cmp(b.0.low) } else { a.0.high.cmp(b.0.high) } })

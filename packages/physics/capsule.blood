@@ -49,7 +49,7 @@ pub fn World.push_capsule(w: World, shape: Capsule, center: Vector, desired: Vec
 priv const QUARTER_TURN: f32 = 1.5707964
 
 /// A capsule as a segment around its middle. The direction of `up` counts, and not its length.
-priv fn Capsule.solid(c: Capsule) -> Option<bbox3d.Capsule> {
+fn Capsule.solid(c: Capsule) -> Option<bbox3d.Capsule> {
     let .Some(up) = unit_up(c) else { return .None }
     if !dimension(c.radius) || !dimension(c.half_segment) { return .None }
     let end = vec3(up).scale(c.half_segment)
@@ -58,9 +58,9 @@ priv fn Capsule.solid(c: Capsule) -> Option<bbox3d.Capsule> {
 
 priv fn mask_filter(mask: u32) -> bbox3d.QueryFilter { bbox3d.QueryFilter { category_bits: 0xffffffff, mask_bits: mask.to_u64() } }
 
-priv fn Capsule.has_offset(c: Capsule) -> bool { c.offset >= 0.00001 && c.offset < c.radius }
+fn Capsule.has_offset(c: Capsule) -> bool { c.offset >= 0.00001 && c.offset < c.radius }
 
-priv fn Capsule.character(c: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<bbox3d.Character> {
+fn Capsule.character(c: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<bbox3d.Character> {
     let .Some(capsule) = c.solid() else { return .None }
     let .Some(up) = unit_up(c) else { return .None }
     let ok = finite_position(center) && finite_position(desired) && seconds >= 0.000001 && seconds <= 1.0 && c.has_offset() &&
@@ -73,7 +73,7 @@ priv fn Capsule.character(c: Capsule, center: Vector, desired: Vector, seconds: 
     })
 }
 
-priv fn Sim.movement(s: Sim, m: bbox3d.CharacterMove) -> Movement {
+fn Sim.movement(s: Sim, m: bbox3d.CharacterMove) -> Movement {
     let contacts: Vec<Obstacle> = Vec.with_capacity<Obstacle>(m.hits.len())
     for hit in m.hits { if s.shape_row(hit.shape) is .Some(i) { contacts.push(Obstacle { body: s.handle(i).body, normal: vector(hit.normal) }) } }
     Movement { displacement: vector(m.delta), grounded: m.is_grounded, sliding_down_slope: m.is_sliding, contacts: move contacts }
@@ -103,7 +103,7 @@ pub fn World.recover_capsule(w: World, shape: Capsule, center: Vector, distance:
 @derive(Copy)
 priv struct Overlap { depth: f32, normal: bbox3d.Vec3 }
 
-priv fn Sim.deepest(s: Sim, c: bbox3d.Capsule, room: f32, filter: bbox3d.QueryFilter) -> Option<Overlap> {
+fn Sim.deepest(s: Sim, c: bbox3d.Capsule, room: f32, filter: bbox3d.QueryFilter) -> Option<Overlap> {
     let found: Vec<(u64, bbox3d.ShapeId)> = []
     let _ = try {
         s.engine.overlap_aabb(bbox3d.AABB.from_points([c.center1, c.center2], c.radius + room), filter, { shape =>
@@ -119,7 +119,7 @@ priv fn Sim.deepest(s: Sim, c: bbox3d.Capsule, room: f32, filter: bbox3d.QueryFi
     if best.depth > 0.0 { .Some(best) } else { .None }
 }
 
-priv fn Sim.overlap_with(s: Sim, shape: bbox3d.ShapeId, c: bbox3d.Capsule) -> Overlap fails { bbox3d.WorldError } {
+fn Sim.overlap_with(s: Sim, shape: bbox3d.ShapeId, c: bbox3d.Capsule) -> Overlap fails { bbox3d.WorldError } {
     let at = s.engine.body_transform(s.engine.shape_body(shape)?)?.relative_to(bbox3d.Pos.ZERO)
     match s.engine.shape_geometry(shape)? {
         .Sphere { sphere } => overlap_of([at.point(sphere.center)], sphere.radius, c)

@@ -13,7 +13,7 @@ priv struct JointRow {
 priv const WHOLE_TURN: f32 = 3.11
 priv const TAU: f32 = 6.2831855
 
-priv fn Sim.joint_place(s: Sim, id: u32) -> Option<u64> {
+fn Sim.joint_place(s: Sim, id: u32) -> Option<u64> {
     let (low, high) = (0u64, s.joints.len())
     while low < high {
         let mid = (low + high) / 2
@@ -22,17 +22,17 @@ priv fn Sim.joint_place(s: Sim, id: u32) -> Option<u64> {
     if low < s.joints.len() && s.joints[low].id == id { .Some(low) } else { .None }
 }
 
-priv fn Sim.joint_row(s: Sim, j: Joint) -> Option<u64> { if j.world == s.key { s.joint_place(j.id) } else { .None } }
+fn Sim.joint_row(s: Sim, j: Joint) -> Option<u64> { if j.world == s.key { s.joint_place(j.id) } else { .None } }
 
 priv fn frame_at(anchor: Vector, q: bbox3d.Quat) -> bbox3d.Transform { bbox3d.Transform { p: vec3(anchor), q } }
 
 priv fn is_length(v: f32) -> bool { v >= 0.000001 && v <= 1000000.0 }
-priv fn Spring.is_valid(k: Spring) -> bool {
+fn Spring.is_valid(k: Spring) -> bool {
     is_length(k.rest_length) && is_length(k.stiffness) && k.damping >= 0.0 && k.damping <= 1000000.0 && is_length(k.maximum_force)
 }
 
 /// Joins two bodies. One of them has to be dynamic, and the second one for a spring.
-priv fn Sim.link(mut s: Sim, a: Body, b: Body, link: Link) -> Option<Joint> {
+fn Sim.link(mut s: Sim, a: Body, b: Body, link: Link) -> Option<Joint> {
     let .Some(i) = s.body_row(a) else { return .None }
     let .Some(k) = s.body_row(b) else { return .None }
     if a == b || !(s.is_dynamic(i) || s.is_dynamic(k)) || s.next_id == std.u32.MAX { return .None }
@@ -100,9 +100,9 @@ priv fn Sim.link(mut s: Sim, a: Body, b: Body, link: Link) -> Option<Joint> {
 /// The engine has no lengths below this.
 priv fn least_length(v: f32) -> f32 { std.num.max(v, 0.005) }
 
-priv fn Sim.wake_joint(mut s: Sim, j: u64) { let _ = try { s.engine.wake_joint_bodies(s.joints[j].engine)? } }
+fn Sim.wake_joint(mut s: Sim, j: u64) { let _ = try { s.engine.wake_joint_bodies(s.joints[j].engine)? } }
 
-priv fn Sim.remove_joint(mut s: Sim, j: u64) {
+fn Sim.remove_joint(mut s: Sim, j: u64) {
     let (id, first, second) = (s.joints[j].id, s.joints[j].first, s.joints[j].second)
     let _ = try { s.engine.destroy_joint(s.joints[j].engine, true)? }
     for body in [first, second] { if s.body_place(body) is .Some(i) { drop_id(mut s.bodies[i].joints, id) } }
@@ -110,7 +110,7 @@ priv fn Sim.remove_joint(mut s: Sim, j: u64) {
     s.joints.retain({ row => row.id != id })
 }
 
-priv fn Sim.set_limits(mut s: Sim, joint: Joint, limits: Option<Limits>) -> bool {
+fn Sim.set_limits(mut s: Sim, joint: Joint, limits: Option<Limits>) -> bool {
     let .Some(j) = s.joint_row(joint) else { return false }
     let .Axis { joint: axis, motor, .. } = s.joints[j].link else { return false }
     let id = s.joints[j].engine
@@ -142,8 +142,9 @@ priv fn Sim.set_limits(mut s: Sim, joint: Joint, limits: Option<Limits>) -> bool
     true
 }
 
-priv fn Motor.is_valid(m: Motor, kind: AxisKind) -> bool {
-    let bounded = { v: f32 => std.f32.abs(v) <= 1000000.0 }
+priv fn bounded(v: f32) -> bool { std.f32.abs(v) <= 1000000.0 }
+
+fn Motor.is_valid(m: Motor, kind: AxisKind) -> bool {
     match m {
         .Off => true
         .Velocity { speed, gain, maximum } => bounded(speed) && bounded(gain) && bounded(maximum) && gain > 0.0 && maximum > 0.0
@@ -154,7 +155,7 @@ priv fn Motor.is_valid(m: Motor, kind: AxisKind) -> bool {
     }
 }
 
-priv fn Sim.set_motor(mut s: Sim, joint: Joint, motor: Motor) -> bool {
+fn Sim.set_motor(mut s: Sim, joint: Joint, motor: Motor) -> bool {
     let .Some(j) = s.joint_row(joint) else { return false }
     let .Axis { joint: axis, limits, .. } = s.joints[j].link else { return false }
     if !motor.is_valid(axis.kind) { return false }
@@ -207,7 +208,7 @@ priv struct Travel { place: f32, speed: f32, mass: f32 }
 @derive(Copy)
 priv struct Reach { a: u64, b: u64, between: bbox3d.Vec3, axis: bbox3d.Vec3 }
 
-priv fn Sim.reach(s: Sim, j: u64) -> Option<Reach> {
+fn Sim.reach(s: Sim, j: u64) -> Option<Reach> {
     let row = s.joints[j]
     let .Some(a) = s.body_place(row.first) else { return .None }
     let .Some(b) = s.body_place(row.second) else { return .None }
@@ -222,7 +223,7 @@ priv fn Sim.reach(s: Sim, j: u64) -> Option<Reach> {
     .Some(Reach { a, b, between: to.point(vec3(right)).sub(from.point(vec3(left))), axis: from.q.rotate(vec3(axis)).normalize() })
 }
 
-priv fn Sim.coordinate(s: Sim, j: u64) -> Option<f32> {
+fn Sim.coordinate(s: Sim, j: u64) -> Option<f32> {
     match s.joints[j].link {
         .Fixed { .. } => .None
         .Spherical { .. } => .None
@@ -235,7 +236,7 @@ priv fn Sim.coordinate(s: Sim, j: u64) -> Option<f32> {
 }
 
 /// How two points move apart along a direction, and how heavy that is.
-priv fn Sim.travel_along(s: Sim, r: Reach, way: bbox3d.Vec3, right: Vector) -> Travel fails { bbox3d.WorldError } {
+fn Sim.travel_along(s: Sim, r: Reach, way: bbox3d.Vec3, right: Vector) -> Travel fails { bbox3d.WorldError } {
     let (a, b) = (s.bodies[r.a].engine, s.bodies[r.b].engine)
     // Both see the same point, where the second body is held.
     let point = s.pose(r.b).point(vec3(right))
@@ -250,14 +251,14 @@ priv fn Sim.travel_along(s: Sim, r: Reach, way: bbox3d.Vec3, right: Vector) -> T
 
 /// Sets what the engine cannot follow alone: a motor that pushes harder the farther it is from its speed, a slider whose spring has a greatest force,
 /// and a spring whose stiffness is a force and not an acceleration.
-priv fn Sim.drive_joints(mut s: Sim, dt: f32) {
+fn Sim.drive_joints(mut s: Sim, dt: f32) {
     for n in 0..s.driven.len() {
         let .Some(j) = s.joint_place(s.driven[n]) else { continue }
         let _ = try { s.drive_joint(j, dt)? }
     }
 }
 
-priv fn Sim.drive_joint(mut s: Sim, j: u64, dt: f32) fails { bbox3d.WorldError } {
+fn Sim.drive_joint(mut s: Sim, j: u64, dt: f32) fails { bbox3d.WorldError } {
     let id = s.joints[j].engine
     if !s.engine.is_joint_awake(id)? { return }
     let .Some(r) = s.reach(j) else { return }

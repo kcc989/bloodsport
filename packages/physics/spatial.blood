@@ -47,7 +47,7 @@ pub fn World.candidates(w: World, bounds: Bounds, filter: Filter) -> Option<Vec<
 }
 
 /// The box around all shapes of a collider.
-priv fn Sim.box_of(s: Sim, i: u64) -> bbox3d.AABB {
+fn Sim.box_of(s: Sim, i: u64) -> bbox3d.AABB {
     let box = bbox3d.AABB.EMPTY
     let _ = try {
         let at = if s.body_place(s.colliders[i].body) is .Some(b) { s.pose(b) } else { bbox3d.WorldTransform {} }
@@ -57,7 +57,7 @@ priv fn Sim.box_of(s: Sim, i: u64) -> bbox3d.AABB {
 }
 
 /// The box around a shape. That of the engine has some room in it.
-priv fn Sim.shape_box(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform) -> bbox3d.AABB fails { bbox3d.WorldError } {
+fn Sim.shape_box(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform) -> bbox3d.AABB fails { bbox3d.WorldError } {
     match s.engine.shape_geometry(shape)? {
         .Sphere { sphere } => bbox3d.AABB.from_points([at.point(sphere.center)], sphere.radius)
         .Capsule { capsule } => bbox3d.AABB.from_points([at.point(capsule.center1), at.point(capsule.center2)], capsule.radius)
@@ -75,7 +75,7 @@ priv fn Sim.shape_box(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform) -> bb
     }
 }
 
-priv fn Sim.sample(s: Sim, i: u64) -> SpatialSample {
+fn Sim.sample(s: Sim, i: u64) -> SpatialSample {
     let at = if s.body_place(s.colliders[i].body) is .Some(b) { s.pose(b).mul(s.colliders[i].local) } else { bbox3d.WorldTransform {} }
     SpatialSample { collider: s.handle(i), position: point_of(at.p), rotation: rotation_of(at.q), bounds: bounds_of(s.box_of(i)) }
 }

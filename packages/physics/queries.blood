@@ -2,11 +2,9 @@
 namespace physics
 
 /// A cloud of points with a rubber sheet around it, grown by a radius.
-priv struct Cloud { points: Vec<bbox3d.Vec3> = [], radius: f32 = 0.0 }
+pub struct Cloud { points: Vec<bbox3d.Vec3> = [], radius: f32 = 0.0 }
 
-priv fn Cloud.proxy(c: Cloud) -> bbox3d.ShapeProxy from { c } { bbox3d.ShapeProxy.new(c.points[..], c.radius) }
-
-priv fn Piece.cloud(p: Piece) -> Option<Cloud> {
+fn Piece.cloud(p: Piece) -> Option<Cloud> {
     match p {
         .Ball { center, radius } => .Some(Cloud { points: [center], radius })
         .Capsule { capsule } => .Some(Cloud { points: [capsule.center1, capsule.center2], radius: capsule.radius })
@@ -28,9 +26,9 @@ priv fn query_cloud(shape: QueryShape) -> Option<Cloud> {
 
 /// A filter that was checked.
 @derive(Copy)
-priv struct Sieve { filter: bbox3d.QueryFilter, sensors: bool, skip: u32 }
+pub struct Sieve { filter: bbox3d.QueryFilter, sensors: bool, skip: u32 }
 
-priv fn Sim.sieve(s: Sim, f: Filter) -> Option<Sieve> {
+fn Sim.sieve(s: Sim, f: Filter) -> Option<Sieve> {
     let skip = 0u32
     if f.exclude is .Some(body) {
         if s.body_row(body) is .None { return .None }
@@ -40,7 +38,7 @@ priv fn Sim.sieve(s: Sim, f: Filter) -> Option<Sieve> {
 }
 
 /// The collider of a shape, if the sieve lets it through.
-priv fn Sim.sifted(s: Sim, shape: bbox3d.ShapeId, f: Sieve) -> Option<u64> {
+fn Sim.sifted(s: Sim, shape: bbox3d.ShapeId, f: Sieve) -> Option<u64> {
     let .Some(i) = s.shape_row(shape) else { return .None }
     if s.colliders[i].body == f.skip || (s.colliders[i].sensor && !f.sensors) { return .None }
     .Some(i)
@@ -51,6 +49,9 @@ priv fn compare_rows(s: Sim, a: u64, b: u64) -> std.Ordering {
     let (x, y) = (s.colliders[a].body, s.colliders[b].body)
     if x != y { x.cmp(y) } else { a.cmp(b) }
 }
+
+/// Of two numbers that are not alike.
+priv fn compare_numbers(a: f32, b: f32) -> std.Ordering { if a < b { .Less } else { .Greater } }
 
 // Rays.
 
@@ -68,13 +69,13 @@ priv fn ray_way(origin: Vector, direction: Vector, limit: f32) -> Option<bbox3d.
 }
 
 /// The nearest collider on a ray. The first of those that are as near.
-priv fn Sim.first_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f: Sieve) -> Option<RayMeeting> {
+fn Sim.first_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f: Sieve) -> Option<RayMeeting> {
     let best: Option<RayMeeting> = .None
     let _ = try {
         s.engine.cast_ray_at_sides(place(origin), way, f.filter, true, { hit =>
             if s.sifted(hit.shape, f) is .Some(i) {
                 let d = hit.fraction * limit
-                if best is .Some(b) && !(d < b.distance || (d == b.distance && compare_rows(s, i, b.place) is .Lt)) { b.distance / limit } else {
+                if best is .Some(b) && !(d < b.distance || (d == b.distance && compare_rows(s, i, b.place) is .Less)) { b.distance / limit } else {
                     best = .Some(RayMeeting { place: i, distance: d, point: hit.point, normal: hit.normal })
                     // A little more, so that another one that is as near is seen too.
                     std.num.min(hit.fraction * 1.000001, 1.0)
@@ -86,7 +87,7 @@ priv fn Sim.first_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f
 }
 
 /// Every collider on a ray, the nearest first.
-priv fn Sim.all_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f: Sieve) -> Vec<RayMeeting> {
+fn Sim.all_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f: Sieve) -> Vec<RayMeeting> {
     let hits: Vec<RayMeeting> = []
     let _ = try {
         s.engine.cast_ray_at_sides(place(origin), way, f.filter, true, { hit =>
@@ -104,18 +105,18 @@ priv fn Sim.all_on_ray(s: Sim, origin: Vector, way: bbox3d.Vec3, limit: f32, f: 
             -1.0
         })?
     }
-    hits.sort_by({ a, b => if a.distance != b.distance { a.distance.total_cmp(b.distance) } else { compare_rows(s, a.place, b.place) } })
+    hits.sort_by({ a, b => if a.distance != b.distance { compare_numbers(a.distance, b.distance) } else { compare_rows(s, a.place, b.place) } })
     hits
 }
 
 // Overlaps.
 
 /// The colliders that a cloud touches, in order and each once.
-priv fn Sim.touched(s: Sim, cloud: Cloud, at: bbox3d.WorldTransform, f: Sieve) -> Vec<u64> {
+fn Sim.touched(s: Sim, cloud: Cloud, at: bbox3d.WorldTransform, f: Sieve) -> Vec<u64> {
     let rows: Vec<u64> = []
     let options = bbox3d.PlaceOptions { filter: f.filter, sensors: f.sensors }
     let _ = try {
-        s.engine.overlap_placed(at, cloud.proxy(), options, { shape =>
+        s.engine.overlap_placed(at, bbox3d.ShapeProxy.new(cloud.points[..], cloud.radius), options, { shape =>
             if s.sifted(shape, f) is .Some(i) && !rows.contains(i) { rows.push(i) }
             true
         })?
@@ -127,7 +128,7 @@ priv fn Sim.touched(s: Sim, cloud: Cloud, at: bbox3d.WorldTransform, f: Sieve) -
 // Casts.
 
 /// A cloud on its way: it goes and turns evenly, about the origin of its points.
-priv struct Cast {
+pub struct Cast {
     cloud: Cloud
     from: bbox3d.WorldTransform
     delta: bbox3d.Vec3
@@ -137,7 +138,7 @@ priv struct Cast {
 }
 
 @derive(Copy)
-priv struct Meeting {
+pub struct Meeting {
     place: u64 = 0
     fraction: f32
     /// On the target, and on what moves.
@@ -152,22 +153,22 @@ priv struct Meeting {
     still: bool = false
 }
 
-priv fn Cast.new(cloud: Cloud, from: bbox3d.WorldTransform, delta: bbox3d.Vec3, spin: bbox3d.Vec3) -> Cast {
+fn Cast.new(cloud: Cloud, from: bbox3d.WorldTransform, delta: bbox3d.Vec3, spin: bbox3d.Vec3) -> Cast {
     let reach: f32 = 0.0
     for p in cloud.points { reach = std.num.max(reach, p.length_squared()) }
     Cast { cloud: cloud.clone(), from, delta, spin, reach: std.f32.sqrt(reach) }
 }
 
-priv fn Cast.turns(c: Cast) -> bool { c.spin != bbox3d.Vec3.ZERO }
+fn Cast.turns(c: Cast) -> bool { c.spin != bbox3d.Vec3.ZERO }
 
 /// Where the cloud is at `t`, from where it began.
-priv fn Cast.pose(c: Cast, t: f32) -> bbox3d.Transform {
+fn Cast.pose(c: Cast, t: f32) -> bbox3d.Transform {
     if !c.turns() { return bbox3d.Transform { p: c.delta.scale(t), q: c.from.q } }
     bbox3d.Transform { p: c.delta.scale(t), q: bbox3d.Quat.from_rotation_vector(c.spin.scale(t)).mul(c.from.q).normalize() }
 }
 
 /// All that the cloud passes, from where it began.
-priv fn Cast.box(c: Cast) -> bbox3d.AABB {
+fn Cast.box(c: Cast) -> bbox3d.AABB {
     if c.turns() { return bbox3d.AABB.from_points([bbox3d.Vec3.ZERO, c.delta], c.reach + c.cloud.radius + 0.001) }
     let box = bbox3d.AABB.EMPTY
     for p in c.cloud.points {
@@ -178,7 +179,7 @@ priv fn Cast.box(c: Cast) -> bbox3d.AABB {
 }
 
 /// Whether the cloud, taken as a box, can pass a box at all. A long way that goes across is mostly far from what is in its box.
-priv fn Cast.can_meet(c: Cast, size: bbox3d.Vec3, box: bbox3d.AABB) -> bool {
+fn Cast.can_meet(c: Cast, size: bbox3d.Vec3, box: bbox3d.AABB) -> bool {
     let center = box.center()
     let half = box.extents().add(size)
     let (first, last): (f32, f32) = (0.0, 1.0)
@@ -196,7 +197,7 @@ priv fn Cast.can_meet(c: Cast, size: bbox3d.Vec3, box: bbox3d.AABB) -> bool {
 }
 
 /// Half of the size of a box around the cloud wherever it is turned, from its origin.
-priv fn Cast.size(c: Cast) -> bbox3d.Vec3 {
+fn Cast.size(c: Cast) -> bbox3d.Vec3 {
     if c.turns() { return bbox3d.Vec3.splat(c.reach + c.cloud.radius + 0.001) }
     let size = bbox3d.Vec3.ZERO
     for p in c.cloud.points { size = size.max(c.from.q.rotate(p).abs()) }
@@ -205,13 +206,13 @@ priv fn Cast.size(c: Cast) -> bbox3d.Vec3 {
 
 /// Goes as far as nothing can be in the way, again and again, until the cloud touches the target or is past it. `target` is where the cloud
 /// began from. While it only goes, a step ends where the planes that part the two meet, and so few are needed.
-priv fn Cast.advance(c: Cast, target: bbox3d.ShapeProxy) -> Option<Meeting> {
+fn Cast.advance(c: Cast, target: bbox3d.ShapeProxy) -> Option<Meeting> {
     let cache = bbox3d.SimplexCache {}
     let t: f32 = 0.0
     let most: u32 = if c.turns() { 128 } else { 64 }
     for round in 0..most {
         let at = c.pose(t)
-        let d = bbox3d.shape_distance(target, c.cloud.proxy(), at, true, mut cache)
+        let d = bbox3d.shape_distance(target, bbox3d.ShapeProxy.new(c.cloud.points[..], c.cloud.radius), at, true, mut cache)
         let size = 1.0 + std.num.max(d.point_a.abs().max_element(), c.reach)
         let near = 0.000002 * size
         if d.distance <= near {
@@ -230,12 +231,12 @@ priv fn Cast.advance(c: Cast, target: bbox3d.ShapeProxy) -> Option<Meeting> {
         if next == t { return .Some(Meeting { fraction: t, point: d.point_a, moving: d.point_b, normal: d.normal, status: .Converged }) }
         t = next
     }
-    let d = bbox3d.shape_distance(target, c.cloud.proxy(), c.pose(t), true, mut cache)
+    let d = bbox3d.shape_distance(target, bbox3d.ShapeProxy.new(c.cloud.points[..], c.cloud.radius), c.pose(t), true, mut cache)
     .Some(Meeting { fraction: t, point: d.point_a, moving: d.point_b, normal: d.normal, status: if d.distance < 0.001 { .Converged } else { .OutOfIterations } })
 }
 
 /// Where a cast first meets one shape of the engine.
-priv fn Sim.meet_shape(s: Sim, c: Cast, shape: bbox3d.ShapeId, size: bbox3d.Vec3) -> Option<Meeting> fails { bbox3d.WorldError } {
+fn Sim.meet_shape(s: Sim, c: Cast, shape: bbox3d.ShapeId, size: bbox3d.Vec3) -> Option<Meeting> fails { bbox3d.WorldError } {
     let at = s.engine.body_transform(s.engine.shape_body(shape)?)?.relative_to(c.from.p)
     match s.engine.shape_geometry(shape)? {
         .Sphere { sphere } => c.advance(bbox3d.ShapeProxy.new([at.point(sphere.center)], sphere.radius))
@@ -270,7 +271,7 @@ priv fn nearer(a: Option<Meeting>, b: Meeting) -> Option<Meeting> {
 }
 
 /// What a cast meets, each collider once and the first one first. Points are in the world.
-priv fn Sim.meetings(s: Sim, c: Cast, f: Sieve) -> Vec<Meeting> {
+fn Sim.meetings(s: Sim, c: Cast, f: Sieve) -> Vec<Meeting> {
     let hits: Vec<Meeting> = []
     let size = c.size()
     let shapes: Vec<bbox3d.ShapeId> = []
@@ -302,8 +303,8 @@ priv fn add_meeting(mut hits: Vec<Meeting>, m: Meeting, origin: bbox3d.Vec3) {
     hits.push(new)
 }
 
-priv fn Sim.sort_meetings(s: Sim, mut hits: Vec<Meeting>) {
+fn Sim.sort_meetings(s: Sim, mut hits: Vec<Meeting>) {
     hits.sort_by({ a, b =>
-        if a.fraction != b.fraction { a.fraction.total_cmp(b.fraction) } else if a.target != b.target { a.target.cmp(b.target) } else { compare_rows(s, a.place, b.place) }
+        if a.fraction != b.fraction { compare_numbers(a.fraction, b.fraction) } else if a.target != b.target { a.target.cmp(b.target) } else { compare_rows(s, a.place, b.place) }
     })
 }

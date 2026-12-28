@@ -36,7 +36,7 @@ pub fn World.collider_info(w: World, collider: Collider) -> Option<ColliderInfo>
     w.look({ s => match s.collider_row(collider) { .Some(i) => .Some(s.describe(i)), .None => .None } })
 }
 
-priv fn Sim.describe(s: Sim, i: u64) -> ColliderInfo {
+fn Sim.describe(s: Sim, i: u64) -> ColliderInfo {
     let box = s.box_of(i)
     let c = s.colliders[i]
     ColliderInfo { kind: c.kind, minimum: vector(box.lower_bound), maximum: vector(box.upper_bound), sensor: c.sensor, membership: c.groups.membership }
@@ -84,7 +84,7 @@ priv const MOST_LINES: u32 = 262144
 priv const ARCS: u64 = 20
 
 /// Draws until `line` wants no more, and tells whether it came to that.
-priv fn Sim.draw(s: Sim, mask: u32, line: |Body, bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool {
+fn Sim.draw(s: Sim, mask: u32, line: |Body, bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool {
     for i in 0..s.colliders.len() {
         if (s.colliders[i].groups.membership & mask) == 0 { continue }
         let body = s.handle(i).body
@@ -98,7 +98,7 @@ priv fn Sim.draw(s: Sim, mask: u32, line: |Body, bbox3d.Vec3, bbox3d.Vec3| -> bo
     false
 }
 
-priv fn Sim.draw_shape(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform, line: |bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool fails { bbox3d.WorldError } {
+fn Sim.draw_shape(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform, line: |bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool fails { bbox3d.WorldError } {
     match s.engine.shape_geometry(shape)? {
         .Sphere { sphere } => {
             let c = at.point(sphere.center)
@@ -129,7 +129,7 @@ priv fn Sim.draw_shape(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform, line
         .Mesh { .. } => {
             let .Some(mesh) = s.engine.shape_mesh(shape)? else { return true }
             for t in mesh.triangles {
-                let (a, b, c) = (at.point(mesh.vertices[t.index1.to_u64()]), at.point(mesh.vertices[t.index2.to_u64()]), at.point(mesh.vertices[t.index3.to_u64()]))
+                let (a, b, c) = (at.point(mesh.vertices[t.corners[0].to_u64()]), at.point(mesh.vertices[t.corners[1].to_u64()]), at.point(mesh.vertices[t.corners[2].to_u64()]))
                 if !line(a, b) || !line(b, c) || !line(c, a) { return false }
             }
         }

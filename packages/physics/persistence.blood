@@ -35,14 +35,17 @@ priv const MOST_SAVE: u64 = 67108864
 
 /// Check envelope and checksum only, without reading what is in it.
 pub fn inspect_save(bytes: [u8]) -> SaveInfo {
-    let info = { status: SaveStatus => SaveInfo { status, version: if bytes.len() >= SAVE_HEAD { word_at(bytes, 4) } else { 0 } } }
-    if bytes.len() < SAVE_HEAD || bytes.len() > MOST_SAVE { return info(.Size) }
-    if word_at(bytes, 0) != SAVE_MAGIC { return info(.Signature) }
-    if word_at(bytes, 4) != CHECKPOINT_VERSION { return info(.Version) }
-    if word_at(bytes, 8).to_u64() != bytes.len() - SAVE_HEAD { return info(.Length) }
+    SaveInfo { status: save_status(bytes), version: if bytes.len() >= SAVE_HEAD { word_at(bytes, 4) } else { 0 } }
+}
+
+priv fn save_status(bytes: [u8]) -> SaveStatus {
+    if bytes.len() < SAVE_HEAD || bytes.len() > MOST_SAVE { return .Size }
+    if word_at(bytes, 0) != SAVE_MAGIC { return .Signature }
+    if word_at(bytes, 4) != CHECKPOINT_VERSION { return .Version }
+    if word_at(bytes, 8).to_u64() != bytes.len() - SAVE_HEAD { return .Length }
     let sum = checksum(bytes[SAVE_HEAD..])
-    if word_at(bytes, 12) != (sum & 0xffffffff).to_u32() || word_at(bytes, 16) != (sum >> 32).to_u32() { return info(.Checksum) }
-    info(.Ok)
+    if word_at(bytes, 12) != (sum & 0xffffffff).to_u32() || word_at(bytes, 16) != (sum >> 32).to_u32() { return .Checksum }
+    .Ok
 }
 
 priv fn checksum(bytes: [u8]) -> u64 {
@@ -55,7 +58,7 @@ priv fn checksum(bytes: [u8]) -> u64 {
 pub fn World.load_checked(bytes: [u8]) -> SaveLoad {
     let status = inspect_save(bytes).status
     if status != .Ok { return SaveLoad { status, world: .None } }
-    let world: Option<World> = match decode_sim(bytes) { .Ok(s) => keep_world(move s), .Err(_) => .None }
+    let world: Option<World> = match try { decode_sim(bytes)? } { .Ok(s) => keep_world(move s), .Err(_) => .None }
     SaveLoad { status: if world is .None { .Payload } else { .Ok }, world }
 }
 
@@ -150,7 +153,7 @@ priv fn put_collider(mut out: Vec<u8>, c: ColliderRow) {
     put_tokens(mut out, c.partners[..])
 }
 
-priv fn Sim.encode(s: Sim) -> Option<Vec<u8>> {
+fn Sim.encode(s: Sim) -> Option<Vec<u8>> {
     let table = bbox3d.GeometryTable.new()
     let image = std.bytes.Bytes.new()
     s.engine.save_state(mut table, mut image)
@@ -184,8 +187,7 @@ priv fn Sim.encode(s: Sim) -> Option<Vec<u8>> {
         put_float(mut out, r.restitution)
         put_vec(mut out, vector(r.velocity))
     }
-    let keys: Vec<PairKey> = Vec.with_capacity<PairKey>(s.pairs.len())
-    for (key, _) in s.pairs { keys.push(key) }
+    let keys = s.pairs.keys()
     keys.sort_by(compare_keys)
     put_word(mut out, keys.len().to_u32())
     for key in keys {

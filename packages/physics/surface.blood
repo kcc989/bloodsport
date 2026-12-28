@@ -32,28 +32,28 @@ pub fn World.clear_contact_rule(w: World, a: Collider, b: Collider) -> bool {
         for x in s.colliders[i].shapes.clone() {
             for y in s.colliders[k].shapes.clone() { let _ = try { s.engine.clear_contact_rule(x, y)? } }
         }
-        let _ = s.rules.swap_remove(at)
+        let _ = try { s.rules.swap_remove(at)? }
         s.wake_pair(i, k)
         true
     })
 }
 
 /// The rows of two colliders of different bodies that are no sensors.
-priv fn Sim.solid_pair(s: Sim, a: Collider, b: Collider) -> Option<(u64, u64)> {
+fn Sim.solid_pair(s: Sim, a: Collider, b: Collider) -> Option<(u64, u64)> {
     let .Some(i) = s.collider_row(a) else { return .None }
     let .Some(k) = s.collider_row(b) else { return .None }
     if a.body == b.body || s.colliders[i].sensor || s.colliders[k].sensor { return .None }
     .Some((i, k))
 }
 
-priv fn Sim.rule_place(s: Sim, a: u64, b: u64) -> Option<u64> {
+fn Sim.rule_place(s: Sim, a: u64, b: u64) -> Option<u64> {
     let (low, high) = (std.num.min(a, b), std.num.max(a, b))
     for n in 0..s.rules.len() { if s.rules[n].low == low && s.rules[n].high == high { return .Some(n) } }
     .None
 }
 
 /// Gives a rule to all shapes of two colliders. Together they can have at most 4096 pairs.
-priv fn Sim.apply_rule(mut s: Sim, rule: RuleRow, i: u64, k: u64) -> bool {
+fn Sim.apply_rule(mut s: Sim, rule: RuleRow, i: u64, k: u64) -> bool {
     let (a, b) = if s.colliders[i].token == rule.surface { (i, k) } else { (k, i) }
     if s.colliders[a].shapes.len() * s.colliders[b].shapes.len() > 4096 { return false }
     let own = bbox3d.ContactRule { friction: .Some(rule.friction), restitution: .Some(rule.restitution), surface_velocity: rule.velocity }
@@ -66,7 +66,7 @@ priv fn Sim.apply_rule(mut s: Sim, rule: RuleRow, i: u64, k: u64) -> bool {
 }
 
 /// Gives the rules of a collider to its new shapes.
-priv fn Sim.renew_rules(mut s: Sim, i: u64) {
+fn Sim.renew_rules(mut s: Sim, i: u64) {
     let token = s.colliders[i].token
     for n in 0..s.rules.len() {
         let rule = s.rules[n]
@@ -75,7 +75,7 @@ priv fn Sim.renew_rules(mut s: Sim, i: u64) {
     }
 }
 
-priv fn Sim.wake_pair(mut s: Sim, i: u64, k: u64) {
+fn Sim.wake_pair(mut s: Sim, i: u64, k: u64) {
     for body in [s.colliders[i].body, s.colliders[k].body] { if s.body_place(body) is .Some(b) { s.wake(b) } }
 }
 
@@ -120,14 +120,14 @@ pub fn World.locks(w: World, b: Body) -> Option<AxisLocks> {
     })
 }
 
-priv fn Sim.dynamic_row(s: Sim, b: Body) -> Option<u64> {
+fn Sim.dynamic_row(s: Sim, b: Body) -> Option<u64> {
     let .Some(i) = s.body_row(b) else { return .None }
     if s.is_dynamic(i) { .Some(i) } else { .None }
 }
 
 pub fn World.velocity_at(w: World, b: Body, p: Vector) -> Option<Vector> { w.look({ s => s.velocity_at(b, p) }) }
 
-priv fn Sim.velocity_at(s: Sim, b: Body, p: Vector) -> Option<Vector> {
+fn Sim.velocity_at(s: Sim, b: Body, p: Vector) -> Option<Vector> {
     let .Some(i) = s.body_row(b) else { return .None }
     if !finite_position(p) { return .None }
     let id = s.bodies[i].engine
@@ -136,4 +136,4 @@ priv fn Sim.velocity_at(s: Sim, b: Body, p: Vector) -> Option<Vector> {
 }
 
 /// The center of mass in the world. The engine has none for a body that is not dynamic.
-priv fn Sim.center_of(s: Sim, i: u64) -> bbox3d.Pos { s.pose(i).point(s.body_mass(i).center) }
+fn Sim.center_of(s: Sim, i: u64) -> bbox3d.Pos { s.pose(i).point(s.body_mass(i).center) }

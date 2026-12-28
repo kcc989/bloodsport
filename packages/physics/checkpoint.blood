@@ -22,7 +22,7 @@ pub fn Checkpoint.release(save: Checkpoint) -> bool { std.hot.try_box_drop<Saved
 
 pub fn Checkpoint.restore(save: Checkpoint) -> Option<World> {
     let sim = std.hot.try_with_box<Saved, Option<Sim>>(save.key, { saved =>
-        match decode_sim(saved.data[..]) {
+        match try { decode_sim(saved.data[..])? } {
             .Ok(s) => {
                 s.origin = saved.origin
                 s.origin_ids = saved.ids
@@ -44,7 +44,7 @@ pub fn World.restored_joint(w: World, old: Joint) -> Option<Joint> {
 }
 
 /// Whether something was in the world that this one was restored from when it was saved.
-priv fn Sim.knows(s: Sim, world: u64, id: u32) -> bool { s.origin != 0 && world == s.origin && id < s.origin_ids }
+fn Sim.knows(s: Sim, world: u64, id: u32) -> bool { s.origin != 0 && world == s.origin && id < s.origin_ids }
 
 /// Pair this portable state with the application's original Description.
 @derive(Copy)
@@ -69,7 +69,7 @@ pub fn World.capture(w: World, body: Body) -> Option<BodyState> {
 /// Put a body somewhere with its speeds. It forgets a target that it had.
 pub fn World.set_state(w: World, body: Body, state: BodyState) -> bool { w.edit({ mut s => s.set_state(body, state) }) }
 
-priv fn Sim.set_state(mut s: Sim, body: Body, state: BodyState) -> bool {
+fn Sim.set_state(mut s: Sim, body: Body, state: BodyState) -> bool {
     let .Some(i) = s.body_row(body) else { return false }
     let .Some(q) = unit_rotation(state.rotation) else { return false }
     let (v, turn) = (vec3(state.linear), vec3(state.angular))

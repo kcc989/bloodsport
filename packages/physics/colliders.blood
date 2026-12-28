@@ -22,7 +22,7 @@ pub fn World.add_collider(w: World, body: Body, desc: Attachment) -> Option<Coll
     })
 }
 
-priv fn Sim.add_collider(mut s: Sim, body: Body, desc: Attachment, form: Form) -> Option<u64> {
+fn Sim.add_collider(mut s: Sim, body: Body, desc: Attachment, form: Form) -> Option<u64> {
     let .Some(at) = s.body_row(body) else { return .None }
     let .Some(q) = unit_rotation(desc.rotation) else { return .None }
     let m = desc.material
@@ -85,7 +85,7 @@ pub fn World.contacts(w: World, a: Collider, b: Collider) -> Option<Vec<Contact>
 }
 
 /// Tells `f` of the points where two colliders touch, and of how hard they were pushed apart there.
-priv fn Sim.touch(s: Sim, i: u64, k: u64, f: |Contact, f32| -> ()) {
+fn Sim.touch(s: Sim, i: u64, k: u64, f: |Contact, f32| -> ()) {
     let (friction, restitution) = s.surface(i, k)
     // From the one with fewer shapes, which has fewer contacts to look through.
     let (few, many) = if s.colliders[i].shapes.len() <= s.colliders[k].shapes.len() { (i, k) } else { (k, i) }
@@ -114,10 +114,9 @@ priv fn Sim.touch(s: Sim, i: u64, k: u64, f: |Contact, f32| -> ()) {
 }
 
 /// How two colliders rub and bounce: as a rule for them says, or as the middle of their materials.
-priv fn Sim.surface(s: Sim, i: u64, k: u64) -> (f32, f32) {
-    let (a, b) = (s.colliders[i], s.colliders[k])
-    if !s.rules.is_empty() && s.rule_place(a.token, b.token) is .Some(n) { return (s.rules[n].friction, s.rules[n].restitution) }
-    (0.5 * (a.friction + b.friction), 0.5 * (a.restitution + b.restitution))
+fn Sim.surface(s: Sim, i: u64, k: u64) -> (f32, f32) {
+    if !s.rules.is_empty() && s.rule_place(s.colliders[i].token, s.colliders[k].token) is .Some(n) { return (s.rules[n].friction, s.rules[n].restitution) }
+    (0.5 * (s.colliders[i].friction + s.colliders[k].friction), 0.5 * (s.colliders[i].restitution + s.colliders[k].restitution))
 }
 
 /// Return each overlapping collider, even when multiple hits share a body.
@@ -245,7 +244,7 @@ pub fn World.rebake_inertia(w: World, b: Body, recipe: [MassEntry], policy: Reba
 }
 
 /// Makes some masses the only mass of a body, whatever its colliders become. One that has no inertia about some axis cannot be used.
-priv fn Sim.freeze_mass(mut s: Sim, at: u64, masses: [bbox3d.MassData], policy: RebakePolicy) -> bool {
+fn Sim.freeze_mass(mut s: Sim, at: u64, masses: [bbox3d.MassData], policy: RebakePolicy) -> bool {
     if masses.len() == 0 { return false }
     let new = sum_mass(masses)
     if !(new.mass > 0.0) || !new.center.is_valid() || !is_solid(new.inertia) { return false }

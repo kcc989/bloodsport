@@ -3,7 +3,7 @@ namespace physics
 
 /// Rows are in the order in which they were made, and their numbers only go up. So a number is found by halving, and all that goes over them has
 /// the same order everywhere.
-priv struct BodyRow {
+pub struct BodyRow {
     id: u32
     engine: bbox3d.BodyId
     motion: Motion
@@ -19,7 +19,7 @@ priv struct BodyRow {
     target: Option<bbox3d.WorldTransform> = .None
 }
 
-priv struct ColliderRow {
+pub struct ColliderRow {
     token: u64
     body: u32
     shapes: Vec<bbox3d.ShapeId> = []
@@ -50,7 +50,8 @@ priv struct PairRow { count: i32 = 0, active: bool = false, sensor: bool = false
 @derive(Copy)
 priv struct RuleRow { low: u64, high: u64, surface: u64, friction: f32, restitution: f32, velocity: bbox3d.Vec3 }
 
-priv struct Sim {
+/// Not for applications: it is public only so that the files of this package can call its functions.
+pub struct Sim {
     /// Of the box that this is in.
     key: u64 = 0
     engine: bbox3d.World
@@ -92,9 +93,9 @@ impl bbox3d.StepHooks for Mixing {
 
 // The door to it. Nothing in a closure may use the same world by its key.
 
-priv fn World.look<R>(w: World, f: |Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
-priv fn World.make<R>(w: World, f: |mut Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box_mut<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
-priv fn World.edit(w: World, f: |mut Sim| -> bool) -> bool { std.hot.try_with_box_mut<Sim, bool>(w.key, f) ?? false }
+fn World.look<R>(w: World, f: |Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
+fn World.make<R>(w: World, f: |mut Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box_mut<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
+fn World.edit(w: World, f: |mut Sim| -> bool) -> bool { std.hot.try_with_box_mut<Sim, bool>(w.key, f) ?? false }
 
 priv fn keep_world(move s: Sim) -> Option<World> {
     match std.hot.try_box_new<Sim>(move s) {
@@ -119,7 +120,7 @@ priv fn new_engine(gravity: Vector) -> Option<bbox3d.World> {
 
 // Finding rows.
 
-priv fn Sim.body_place(s: Sim, id: u32) -> Option<u64> {
+fn Sim.body_place(s: Sim, id: u32) -> Option<u64> {
     let (low, high) = (0u64, s.bodies.len())
     while low < high {
         let mid = (low + high) / 2
@@ -128,7 +129,7 @@ priv fn Sim.body_place(s: Sim, id: u32) -> Option<u64> {
     if low < s.bodies.len() && s.bodies[low].id == id { .Some(low) } else { .None }
 }
 
-priv fn Sim.token_place(s: Sim, token: u64) -> Option<u64> {
+fn Sim.token_place(s: Sim, token: u64) -> Option<u64> {
     let (low, high) = (0u64, s.colliders.len())
     while low < high {
         let mid = (low + high) / 2
@@ -137,24 +138,24 @@ priv fn Sim.token_place(s: Sim, token: u64) -> Option<u64> {
     if low < s.colliders.len() && s.colliders[low].token == token { .Some(low) } else { .None }
 }
 
-priv fn Sim.body_row(s: Sim, b: Body) -> Option<u64> { if b.world == s.key { s.body_place(b.id) } else { .None } }
+fn Sim.body_row(s: Sim, b: Body) -> Option<u64> { if b.world == s.key { s.body_place(b.id) } else { .None } }
 
-priv fn Sim.collider_row(s: Sim, c: Collider) -> Option<u64> {
+fn Sim.collider_row(s: Sim, c: Collider) -> Option<u64> {
     let .Some(i) = s.token_place(c.token) else { return .None }
     if c.body.world == s.key && s.colliders[i].body == c.body.id { .Some(i) } else { .None }
 }
 
-priv fn Sim.body_handle(s: Sim, id: u32) -> Body { Body { world: s.key, id } }
-priv fn Sim.handle(s: Sim, i: u64) -> Collider { Collider { body: s.body_handle(s.colliders[i].body), token: s.colliders[i].token } }
+fn Sim.body_handle(s: Sim, id: u32) -> Body { Body { world: s.key, id } }
+fn Sim.handle(s: Sim, i: u64) -> Collider { Collider { body: s.body_handle(s.colliders[i].body), token: s.colliders[i].token } }
 
-priv fn Sim.is_dynamic(s: Sim, i: u64) -> bool { s.bodies[i].motion == .Dynamic }
+fn Sim.is_dynamic(s: Sim, i: u64) -> bool { s.bodies[i].motion == .Dynamic }
 
 /// The collider that has an engine shape.
-priv fn Sim.shape_row(s: Sim, shape: bbox3d.ShapeId) -> Option<u64> {
+fn Sim.shape_row(s: Sim, shape: bbox3d.ShapeId) -> Option<u64> {
     match try { s.engine.shape_user_data(shape)? } { .Ok(token) => s.token_place(token), .Err(_) => .None }
 }
 
-priv fn Sim.pose(s: Sim, i: u64) -> bbox3d.WorldTransform { (try { s.engine.body_transform(s.bodies[i].engine)? }).ok() ?? bbox3d.WorldTransform {} }
+fn Sim.pose(s: Sim, i: u64) -> bbox3d.WorldTransform { (try { s.engine.body_transform(s.bodies[i].engine)? }).ok() ?? bbox3d.WorldTransform {} }
 
 priv fn drop_id(mut list: Vec<u32>, id: u32) { list.retain({ x => x != id }) }
 priv fn note_id(mut list: Vec<u32>, id: u32) { if !list.contains(id) { list.push(id) } }
@@ -172,7 +173,7 @@ priv fn engine_filter(g: Groups) -> bbox3d.Filter { bbox3d.Filter { category_bit
 priv fn is_open(g: Groups) -> bool { g.membership == 0xffffffff && g.mask == 0xffffffff }
 
 /// Makes the engine shapes of a collider, all or none.
-priv fn Sim.make_shapes(mut s: Sim, body: bbox3d.BodyId, row: ColliderRow, form: Form) -> Option<Vec<bbox3d.ShapeId>> {
+fn Sim.make_shapes(mut s: Sim, body: bbox3d.BodyId, row: ColliderRow, form: Form) -> Option<Vec<bbox3d.ShapeId>> {
     let made: Vec<bbox3d.ShapeId> = Vec.with_capacity<bbox3d.ShapeId>(form.pieces.len())
     let def = bbox3d.ShapeDef {
         user_data: row.token, density: 0.0, filter: engine_filter(row.groups), is_sensor: row.sensor,
@@ -182,7 +183,7 @@ priv fn Sim.make_shapes(mut s: Sim, body: bbox3d.BodyId, row: ColliderRow, form:
     let ok = true
     for piece in form.pieces {
         let shape = if is_plain(row.local) { s.make_shape(body, def, piece) } else {
-            match piece.placed(row.local) { .Some(p) => s.make_shape(body, def, p), .None => .None }
+            match piece.placed(row.local) { .Some(p) => s.make_shape(body, def, p), .None => Option<bbox3d.ShapeId>.None }
         }
         let .Some(id) = shape else {
             ok = false
@@ -198,7 +199,7 @@ priv fn Sim.make_shapes(mut s: Sim, body: bbox3d.BodyId, row: ColliderRow, form:
     .Some(move made)
 }
 
-priv fn Sim.make_shape(mut s: Sim, body: bbox3d.BodyId, def: bbox3d.ShapeDef, piece: Piece) -> Option<bbox3d.ShapeId> {
+fn Sim.make_shape(mut s: Sim, body: bbox3d.BodyId, def: bbox3d.ShapeDef, piece: Piece) -> Option<bbox3d.ShapeId> {
     let made = try {
         match piece {
             .Ball { center, radius } => s.engine.create_sphere(body, def, bbox3d.Sphere { center, radius })?
@@ -211,7 +212,7 @@ priv fn Sim.make_shape(mut s: Sim, body: bbox3d.BodyId, def: bbox3d.ShapeDef, pi
 }
 
 /// Puts a collider on a body. Its mass is not counted yet.
-priv fn Sim.place_collider(mut s: Sim, at: u64, move row: ColliderRow, form: Form) -> Option<u64> {
+fn Sim.place_collider(mut s: Sim, at: u64, move row: ColliderRow, form: Form) -> Option<u64> {
     if form.is_terrain() && s.bodies[at].motion != .Fixed { return .None }
     let .Some(shapes) = s.make_shapes(s.bodies[at].engine, row, form) else { return .None }
     row.shapes = move shapes
@@ -223,7 +224,7 @@ priv fn Sim.place_collider(mut s: Sim, at: u64, move row: ColliderRow, form: For
 }
 
 /// Calls `f` with the form of a shape, which can be a stored one.
-priv fn Sim.with_form<R>(mut s: Sim, shape: Shape, f: |mut Sim, Form| -> Option<R>) -> Option<R> {
+fn Sim.with_form<R>(mut s: Sim, shape: Shape, f: |mut Sim, Form| -> Option<R>) -> Option<R> {
     if shape is .Shared { resource } {
         let .Some(i) = s.resource_row(resource) else { return .None }
         // Out of the list while the world changes, and back after that.
@@ -236,7 +237,7 @@ priv fn Sim.with_form<R>(mut s: Sim, shape: Shape, f: |mut Sim, Form| -> Option<
     f(mut s, form)
 }
 
-priv fn Sim.resource_row(s: Sim, r: ShapeResource) -> Option<u64> { if r.world == s.key { row_of(s.resources[..], r.id) } else { .None } }
+fn Sim.resource_row(s: Sim, r: ShapeResource) -> Option<u64> { if r.world == s.key { row_of(s.resources[..], r.id) } else { .None } }
 
 priv fn row_of(rows: [ResourceRow], id: u32) -> Option<u64> {
     let (low, high) = (0u64, rows.len())
@@ -249,13 +250,13 @@ priv fn row_of(rows: [ResourceRow], id: u32) -> Option<u64> {
 
 /// What a new body is, without its shape.
 @derive(Copy)
-priv struct NewBody {
+pub struct NewBody {
     motion: Motion, position: Vector, sensor: bool, ccd: bool, groups: Groups, friction: f32, restitution: f32, amount: f32, fixed: bool,
 }
 
-priv fn NewBody.is_valid(n: NewBody) -> bool { finite_position(n.position) && is_surface(n.friction, n.restitution) && is_amount(n.amount) }
+fn NewBody.is_valid(n: NewBody) -> bool { finite_position(n.position) && is_surface(n.friction, n.restitution) && is_amount(n.amount) }
 
-priv fn Sim.add_body(mut s: Sim, n: NewBody, form: Form) -> Option<u32> {
+fn Sim.add_body(mut s: Sim, n: NewBody, form: Form) -> Option<u32> {
     if !n.is_valid() || (form.is_terrain() && n.motion != .Fixed) || s.next_id == std.u32.MAX { return .None }
     let id = s.next_id
     let made = try {
@@ -273,7 +274,7 @@ priv fn Sim.add_body(mut s: Sim, n: NewBody, form: Form) -> Option<u32> {
     }
     if s.place_collider(at, move row, form) is .None {
         let _ = try { s.engine.destroy_body(engine)? }
-        let _ = s.bodies.pop()
+        let _ = try { s.bodies.pop()? }
         return .None
     }
     s.weigh(at)
@@ -281,7 +282,7 @@ priv fn Sim.add_body(mut s: Sim, n: NewBody, form: Form) -> Option<u32> {
 }
 
 /// The mass of one collider, from the origin of its body.
-priv fn ColliderRow.mass(c: ColliderRow) -> bbox3d.MassData {
+fn ColliderRow.mass(c: ColliderRow) -> bbox3d.MassData {
     let m = c.unit
     if !(m.mass > 0.0) { return bbox3d.MassData {} }
     let by = if c.fixed { c.amount / m.mass } else { c.amount }
@@ -290,7 +291,7 @@ priv fn ColliderRow.mass(c: ColliderRow) -> bbox3d.MassData {
     move_mass(own, c.local)
 }
 
-priv fn Sim.collider_masses(s: Sim, at: u64) -> Vec<bbox3d.MassData> {
+fn Sim.collider_masses(s: Sim, at: u64) -> Vec<bbox3d.MassData> {
     let items: Vec<bbox3d.MassData> = Vec.with_capacity<bbox3d.MassData>(s.bodies[at].colliders.len() + 1)
     for token in s.bodies[at].colliders {
         if s.token_place(token) is .Some(i) {
@@ -302,7 +303,7 @@ priv fn Sim.collider_masses(s: Sim, at: u64) -> Vec<bbox3d.MassData> {
 }
 
 /// The whole mass of a body, about its own center and from its origin.
-priv fn Sim.body_mass(s: Sim, at: u64) -> bbox3d.MassData {
+fn Sim.body_mass(s: Sim, at: u64) -> bbox3d.MassData {
     let items = s.collider_masses(at)
     if s.bodies[at].extra is .Some(extra) { items.push(extra) }
     if items.is_empty() { return bbox3d.MassData {} }
@@ -310,7 +311,7 @@ priv fn Sim.body_mass(s: Sim, at: u64) -> bbox3d.MassData {
 }
 
 /// Gives the engine the mass of a body. Its center of mass moves on as fast as before.
-priv fn Sim.weigh(mut s: Sim, at: u64) {
+fn Sim.weigh(mut s: Sim, at: u64) {
     if s.bodies[at].motion != .Dynamic { return }
     let id = s.bodies[at].engine
     let data = s.body_mass(at)
@@ -321,10 +322,10 @@ priv fn Sim.weigh(mut s: Sim, at: u64) {
     }
 }
 
-priv fn Sim.wake(mut s: Sim, at: u64) { let _ = try { s.engine.set_awake(s.bodies[at].engine, true)? } }
+fn Sim.wake(mut s: Sim, at: u64) { let _ = try { s.engine.set_awake(s.bodies[at].engine, true)? } }
 
 /// Ends the pairs of a collider that is going away. The next step tells of those that were active.
-priv fn Sim.end_pairs(mut s: Sim, i: u64) {
+fn Sim.end_pairs(mut s: Sim, i: u64) {
     let partners = std.mem.take(mut s.colliders[i].partners)
     let own = s.handle(i)
     for token in partners {
@@ -340,23 +341,19 @@ priv fn Sim.end_pairs(mut s: Sim, i: u64) {
     if !s.rules.is_empty() { s.rules.retain({ r => r.low != own.token && r.high != own.token }) }
 }
 
-priv fn Sim.remove_body(mut s: Sim, at: u64) {
+fn Sim.remove_body(mut s: Sim, at: u64) {
     let id = s.bodies[at].id
     let joints = std.mem.take(mut s.bodies[at].joints)
     for joint in joints { if s.joint_place(joint) is .Some(j) { s.remove_joint(j) } }
     for token in s.bodies[at].colliders.clone() { if s.token_place(token) is .Some(i) { s.end_pairs(i) } }
     let _ = try { s.engine.destroy_body(s.bodies[at].engine)? }
-    for list in [0, 1, 2] {
-        match list {
-            0 => drop_id(mut s.aimed, id)
-            1 => drop_id(mut s.followed, id)
-            _ => drop_id(mut s.loaded, id)
-        }
-    }
+    drop_id(mut s.aimed, id)
+    drop_id(mut s.followed, id)
+    drop_id(mut s.loaded, id)
 }
 
 /// Takes out the rows of bodies that are gone.
-priv fn Sim.forget(mut s: Sim, gone: [u32]) {
+fn Sim.forget(mut s: Sim, gone: [u32]) {
     if gone.len() == 1 {
         let id = gone[0]
         s.bodies.retain({ b => b.id != id })
@@ -371,7 +368,7 @@ priv fn Sim.forget(mut s: Sim, gone: [u32]) {
 
 // Steps.
 
-priv fn Sim.step(mut s: Sim, seconds: f32, count: u32) -> bool {
+fn Sim.step(mut s: Sim, seconds: f32, count: u32) -> bool {
     if count < 1 || count > 256 || !std.f32.is_finite(seconds) { return false }
     let dt = seconds / count.to_f32()
     if !(dt >= 0.000001 && dt <= 1.0) { return false }
@@ -422,7 +419,7 @@ priv fn blend(from: bbox3d.WorldTransform, to: bbox3d.WorldTransform, t: f32) ->
     bbox3d.WorldTransform { p: from.p.offset(d.scale(t)), q: from.q.mul(bbox3d.Quat.from_axis_angle(axis, angle * t)).normalize() }
 }
 
-priv fn Sim.aim(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32, dt: f32) {
+fn Sim.aim(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32, dt: f32) {
     for j in 0..s.aimed.len() {
         let .Some(i) = s.body_place(s.aimed[j]) else { continue }
         let .Some(target) = s.bodies[i].target else { continue }
@@ -431,7 +428,7 @@ priv fn Sim.aim(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32,
 }
 
 /// The engine turns by small steps, and so a body that follows a target ends up near it. This puts it there.
-priv fn Sim.arrive(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32) {
+fn Sim.arrive(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32) {
     for j in 0..s.aimed.len() {
         let .Some(i) = s.body_place(s.aimed[j]) else { continue }
         let .Some(target) = s.bodies[i].target else { continue }
@@ -441,7 +438,7 @@ priv fn Sim.arrive(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u
 }
 
 /// A force of the engine lasts one step.
-priv fn Sim.push_loads(mut s: Sim) {
+fn Sim.push_loads(mut s: Sim) {
     for j in 0..s.loaded.len() {
         let .Some(i) = s.body_place(s.loaded[j]) else { continue }
         let id = s.bodies[i].engine
@@ -453,7 +450,7 @@ priv fn Sim.push_loads(mut s: Sim) {
 }
 
 /// Counts what began and what ended in a step of the engine, and tells of the pairs for which that made a difference.
-priv fn Sim.tell(mut s: Sim, substep: u32) {
+fn Sim.tell(mut s: Sim, substep: u32) {
     let began: Vec<(u64, u64, bool)> = []
     let ended: Vec<(u64, u64)> = []
     for e in s.engine.contact_end_events() { if s.tokens_of(e.shape_a, e.shape_b) is .Some(t) { ended.push(t) } }
@@ -474,11 +471,11 @@ priv fn Sim.tell(mut s: Sim, substep: u32) {
     }
 }
 
-priv fn Sim.tokens_of(s: Sim, a: bbox3d.ShapeId, b: bbox3d.ShapeId) -> Option<(u64, u64)> {
+fn Sim.tokens_of(s: Sim, a: bbox3d.ShapeId, b: bbox3d.ShapeId) -> Option<(u64, u64)> {
     match try { (s.engine.shape_user_data(a)?, s.engine.shape_user_data(b)?) } { .Ok(t) => .Some(t), .Err(_) => .None }
 }
 
-priv fn Sim.count_pair(mut s: Sim, a: u64, b: u64, by: i32, sensor: bool) {
+fn Sim.count_pair(mut s: Sim, a: u64, b: u64, by: i32, sensor: bool) {
     let key = if a < b { PairKey { low: a, high: b } } else { PairKey { low: b, high: a } }
     let row = PairRow {}
     if s.pairs.get_cloned(key) is .Some(r) { row = r } else {
@@ -497,14 +494,14 @@ priv fn Sim.count_pair(mut s: Sim, a: u64, b: u64, by: i32, sensor: bool) {
 }
 
 /// A pair is told of when one of its bodies is dynamic.
-priv fn Sim.counts(s: Sim, i: u64, k: u64) -> bool {
+fn Sim.counts(s: Sim, i: u64, k: u64) -> bool {
     for body in [s.colliders[i].body, s.colliders[k].body] {
         if s.body_place(body) is .Some(b) && s.is_dynamic(b) { return true }
     }
     false
 }
 
-priv fn Sim.settle_pair(mut s: Sim, key: PairKey, substep: u32) {
+fn Sim.settle_pair(mut s: Sim, key: PairKey, substep: u32) {
     let .Some(row) = s.pairs.get_cloned(key) else { return }
     let .Some(i) = s.token_place(key.low) else { return }
     let .Some(k) = s.token_place(key.high) else { return }

@@ -10,7 +10,7 @@ pub fn World.store_shape(w: World, shape: Shape) -> Option<ShapeResource> {
     w.make({ mut s => s.store(form.clone()) })
 }
 
-priv fn Sim.store(mut s: Sim, move form: Form) -> Option<ShapeResource> {
+fn Sim.store(mut s: Sim, move form: Form) -> Option<ShapeResource> {
     if s.resources.len() >= 4096 || s.next_id == std.u32.MAX { return .None }
     let id = s.next_id
     s.next_id += 1
@@ -31,7 +31,7 @@ pub fn World.stored_shapes(w: World) -> Option<u32> { w.look({ s => .Some(s.reso
 pub fn World.local_bounds(w: World, resource: ShapeResource) -> Option<Bounds> {
     w.look({ s =>
         let .Some(i) = s.resource_row(resource) else { return .None }
-        .Some(bounds_of(s.resources[i].form.bounds(bbox3d.Transform.IDENTITY)))
+        .Some(bounds_of(Form.bounds(s.resources[i].form, bbox3d.Transform.IDENTITY)))
     })
 }
 
@@ -52,7 +52,7 @@ pub fn Body.host_token(body: Body) -> u32 { body.id }
 pub fn World.replace_shape(w: World, c: Collider, resource: ShapeResource) -> bool { w.edit({ mut s => s.replace_shape(c, resource) }) }
 
 /// The rows of a collider and of a shape that it can get.
-priv fn Sim.replacement(s: Sim, c: Collider, r: ShapeResource) -> Option<(u64, u64)> {
+fn Sim.replacement(s: Sim, c: Collider, r: ShapeResource) -> Option<(u64, u64)> {
     let .Some(i) = s.collider_row(c) else { return .None }
     let .Some(k) = s.resource_row(r) else { return .None }
     let .Some(at) = s.body_row(c.body) else { return .None }
@@ -60,7 +60,7 @@ priv fn Sim.replacement(s: Sim, c: Collider, r: ShapeResource) -> Option<(u64, u
     .Some((i, k))
 }
 
-priv fn Sim.replace_shape(mut s: Sim, c: Collider, r: ShapeResource) -> bool {
+fn Sim.replace_shape(mut s: Sim, c: Collider, r: ShapeResource) -> bool {
     let .Some((i, k)) = s.replacement(c, r) else { return false }
     let .Some(at) = s.body_row(c.body) else { return false }
     let form = std.mem.replace(mut s.resources[k].form, Form {})

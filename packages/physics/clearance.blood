@@ -22,7 +22,7 @@ pub fn World.plan_shape(w: World, c: Collider, r: ShapeResource) -> Option<Shape
 }
 
 /// What is in the way of a planned shape, as rows. With `first` no more than one of them.
-priv fn Sim.in_the_way(s: Sim, p: ShapePlan, options: Clearance, first: bool) -> Option<Vec<u64>> {
+fn Sim.in_the_way(s: Sim, p: ShapePlan, options: Clearance, first: bool) -> Option<Vec<u64>> {
     let .Some((i, k)) = s.replacement(p.collider, p.resource) else { return .None }
     let .Some(f) = s.sieve(options.filter) else { return .None }
     let .Some(at) = s.body_row(p.collider.body) else { return .None }
@@ -54,13 +54,13 @@ priv fn Sim.in_the_way(s: Sim, p: ShapePlan, options: Clearance, first: bool) ->
 }
 
 /// What touches a mesh at a place. Another mesh gives no answer.
-priv fn Sim.touched_by_mesh(s: Sim, piece: Piece, at: bbox3d.WorldTransform, f: Sieve) -> Option<Vec<u64>> {
+fn Sim.touched_by_mesh(s: Sim, piece: Piece, at: bbox3d.WorldTransform, f: Sieve) -> Option<Vec<u64>> {
     let .Mesh { mesh } = piece else { return .Some([]) }
     let rows: Vec<u64> = []
     let near: Vec<bbox3d.ShapeId> = []
     let ok = true
     let done = try {
-        s.engine.overlap_aabb(piece.bounds(at.relative_to(bbox3d.Pos.ZERO)).inflate(0.001), f.filter, { shape =>
+        s.engine.overlap_aabb(Piece.bounds(piece, at.relative_to(bbox3d.Pos.ZERO)).inflate(0.001), f.filter, { shape =>
             near.push(shape)
             true
         })?
@@ -71,7 +71,7 @@ priv fn Sim.touched_by_mesh(s: Sim, piece: Piece, at: bbox3d.WorldTransform, f: 
             let own: Option<Piece> = match s.engine.shape_geometry(shape)? {
                 .Sphere { sphere } => .Some(.Ball { center: sphere.center, radius: sphere.radius })
                 .Capsule { capsule } => .Some(.Capsule { capsule })
-                .Hull { .. } => match s.engine.shape_hull(shape)? { .Some(hull) => .Some(.Hull { hull: hull.clone() }), .None => .None }
+                .Hull { .. } => match s.engine.shape_hull(shape)? { .Some(hull) => .Some(.Hull { hull: hull.to_owned() }), .None => .None }
                 _ => .None
             }
             let .Some(other) = own else {
@@ -83,7 +83,7 @@ priv fn Sim.touched_by_mesh(s: Sim, piece: Piece, at: bbox3d.WorldTransform, f: 
             mesh.query(bbox3d.Vec3.ONE, other.bounds(to), { v1, v2, v3, _triangle =>
                 let cache = bbox3d.SimplexCache {}
                 let corners: [bbox3d.Vec3; 3] = [v1, v2, v3]
-                hit = bbox3d.shape_distance(bbox3d.ShapeProxy.new(corners, 0.0), cloud.proxy(), to, true, mut cache).distance <= 0.0
+                hit = bbox3d.shape_distance(bbox3d.ShapeProxy.new(corners, 0.0), bbox3d.ShapeProxy.new(cloud.points[..], cloud.radius), to, true, mut cache).distance <= 0.0
                 !hit
             })
             if hit { rows.push(i) }
@@ -95,7 +95,7 @@ priv fn Sim.touched_by_mesh(s: Sim, piece: Piece, at: bbox3d.WorldTransform, f: 
 /// Instantaneous overlap at the current collider pose. None means invalid.
 pub fn World.shape_clear(w: World, p: ShapePlan, options: Clearance) -> Option<bool> { w.look({ s => s.is_clear(p, options) }) }
 
-priv fn Sim.is_clear(s: Sim, p: ShapePlan, options: Clearance) -> Option<bool> {
+fn Sim.is_clear(s: Sim, p: ShapePlan, options: Clearance) -> Option<bool> {
     match s.in_the_way(p, options, true) { .Some(rows) => .Some(rows.is_empty()), .None => .None }
 }
 

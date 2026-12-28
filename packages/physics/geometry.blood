@@ -6,7 +6,7 @@ pub fn World.mass(w: World, body: Body) -> Option<f32> {
 
 pub fn World.angular_velocity(w: World, body: Body) -> Option<Vector> { w.look({ s => s.angular_velocity(body) }) }
 
-priv fn Sim.angular_velocity(s: Sim, body: Body) -> Option<Vector> {
+fn Sim.angular_velocity(s: Sim, body: Body) -> Option<Vector> {
     let .Some(i) = s.body_row(body) else { return .None }
     match try { s.engine.body_angular_velocity(s.bodies[i].engine)? } { .Ok(v) => .Some(vector(v)), .Err(_) => .None }
 }
