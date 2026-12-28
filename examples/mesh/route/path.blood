@@ -2,8 +2,7 @@ namespace mesh_demo
 
 /// Find a path around two barriers on a 7 by 5 grid. Write XZ corners and
 /// return the float count, or zero.
-@export("map_path")
-pub fn map_path(mut out: [f32]) -> u32 {
+fn find_path(mut out: [f32]) -> u32 {
     let cells = Vec.filled(35, 1u16)
     for z in 0..5 {
         for x in 0..7 {

@@ -14,8 +14,8 @@ package is needed.
 
 After `scripts/bootstrap.sh`, use Linux x86-64 with Clang 19, LLD, Python
 3 and Git. The [navigation package](../../../packages/nav/README.md)
-finds a path with eight corners around two barriers. Both hosts call the
-same Blood function, `map_path`.
+finds a path with eight corners around two barriers. All hosts use the
+same Blood function in [path.blood](path.blood).
 The GLB uses the same [Bloodshot-backed decoder](../main.blood) as the
 indexed cube. See [reuse details](../reuse.json).
 

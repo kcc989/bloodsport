@@ -18,8 +18,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/route"
 cp "$root/examples/mesh/main.blood" "$stage/route/mesh.blood"
-cp "$demo"/{scene,shapes}.blood "$demo"/native/*.blood "$stage/route/"
+cp "$demo"/{scene,shapes,path}.blood "$demo"/native/*.blood "$stage/route/"
 export PATH="$root/.tools/blood:$PATH"
 bash "$root/backends/gfx-native/build.sh" "$PWD/native" mesh_demo.main \
-  "$root"/packages/{assets,gfx} "$root/backends/bloodshot-core" "$stage/route"
+  "$root"/packages/{assets,gfx,nav,bnav} "$root/backends/bloodshot-core" "$stage/route"
 ./native
