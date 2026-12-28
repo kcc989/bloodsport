@@ -1,4 +1,7 @@
 """Exercise the actual CLI under two injected scheduling policies with no display."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import os
 import struct
 import subprocess

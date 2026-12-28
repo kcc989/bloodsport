@@ -1,4 +1,7 @@
 """Run against proof.sh web with Playwright and Chromium installed."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import os
 from playwright.sync_api import sync_playwright
 

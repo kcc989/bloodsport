@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 cd "$(dirname "$0")"
 build_cli() { blood build pulse_cli.main -o pulse-replay >&2; }
 native() { blood build pulse_native.main -o pulse-app >&2; }
@@ -24,6 +25,6 @@ case "${1:-check}" in
         if [[ ! -d native ]]; then exit 0; fi
         native
         web
-        xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'PULSE_DISPLAY=$DISPLAY python3 check.py' ;;
+        xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PULSE_DISPLAY=$DISPLAY SDL_VIDEODRIVER=x11 python3 check.py' ;;
     *) exit 2 ;;
 esac

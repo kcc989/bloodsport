@@ -1,4 +1,7 @@
 """Inject pointer and keyboard input only inside run.sh's disposable X server."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 import os
 import re

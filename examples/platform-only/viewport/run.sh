@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 base=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$base/../../.." && pwd)
 work=$(mktemp -d)
@@ -28,7 +29,7 @@ case ${1:-check} in
 esac
 case ${1:-check} in
     check|wayland)
-        xvfb-run -a -s '-screen 0 1024x768x24' bash "$base/display.sh" "${1:-check}" ;;
+        xvfb-run -a -n "$((300 + $$ % 10000))" -s '-screen 0 1024x768x24 -noreset' bash "$base/display.sh" "${1:-check}" ;;
 esac
 case ${1:-check} in
     check|web)

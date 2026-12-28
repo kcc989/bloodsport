@@ -1,4 +1,7 @@
 """Compare X11 focus with Chromium's DOM signals on a dedicated Xvfb."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +13,8 @@ import time
 
 from playwright.sync_api import sync_playwright
 
-assert os.environ["PLATFORM_XVFB"] == os.environ["DISPLAY"]
+if not os.getenv("DISPLAY") or os.getenv("PLATFORM_XVFB") != os.environ["DISPLAY"]:
+    raise SystemExit("Use run.sh in its dedicated Xvfb")
 x=c.CDLL("libX11.so.6")
 x.XOpenDisplay.restype=c.c_void_p
 d=c.c_void_p(x.XOpenDisplay(None))

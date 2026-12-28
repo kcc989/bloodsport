@@ -1,4 +1,7 @@
 """Real Chromium wheel/tap plus deterministic DOM cases and shared BSIR playback."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import subprocess
 
 

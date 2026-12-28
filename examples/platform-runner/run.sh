@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$root/examples/platform-runner
 caller=$PWD
@@ -73,6 +74,6 @@ case ${1:-check} in
         web
         "${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Ibackends/platform-native \
             "$base/controller.c" backends/platform-native/window.c -lSDL2 -o controller
-        xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'PLATFORM_XVFB=$DISPLAY python3 "$1"' sh "$base/check.py" ;;
+        xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11 python3 "$1"' sh "$base/check.py" ;;
     *) exit 2 ;;
 esac

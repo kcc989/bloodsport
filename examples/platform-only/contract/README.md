@@ -38,6 +38,32 @@ Applications own the loop, focus policy, device retry and publication.
 The suite provides no evidence about physical peripherals, audible output,
 a real GPU fault or presentation latency.
 
+### Other platform checks
+
+Run these independently when changing a particular host binding. They are
+outside `--installed-all`. Use Python Playwright and the prerequisites
+above. The viewport check also uses Pillow.
+
+| Command from the checkout | Sources | What it exercises |
+| --- | --- | --- |
+| `examples/platform-only/pointer/run.sh --installed-check` | Audited kit | X11 confinement, Chromium lock, blur and focus emulation |
+| `examples/platform-only/fullscreen/run.sh --installed-check` | Audited kit | X11 fullscreen ownership and Chromium grant races |
+| `examples/platform-only/pair/run.sh --installed-check` | Audited kit | Dummy SDL contacts and Chromium gesture replay |
+| `examples/platform-only/transfer/check.sh --installed-check` | Audited kit | Rooted reads, partial edits, polling and Chromium file snapshots |
+| `examples/platform-only/viewport/run.sh check` | Working tree | Private X11 windows and Chromium scale, text and delayed drag parity |
+| `examples/platform-runner/run.sh check` | Working tree | X11 and Chromium profiles, replay, virtual devices and selected saves |
+
+The kit audit compares installed files against a fresh selection from
+the same archive. Start with a trusted checkout and compiler. The audit
+does not establish publisher identity or cover app code staged from the
+working tree. For example, altering the installed `backends/platform-web/host.js`
+must fail the audit even if the example still builds.
+
+Python probes use assertions and reject direct `-O` or `-OO` execution
+before touching a display or writing fixtures. Use the shell launchers
+to run with an inherited PYTHONOPTIMIZE setting. Never set the private
+display markers yourself. XTest injects input on the marked display.
+
 ### Reference run
 
 [3133974](https://github.com/kcc989/bloodsport/commit/313397416bdbdd7faff914ece67a1362be5a9cf1)

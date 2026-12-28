@@ -1,4 +1,7 @@
 """Use only inside the disposable Xvfb launched by run.sh."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 import os
 import re
@@ -7,8 +10,9 @@ import time
 
 from PIL import ImageGrab
 
-display = os.environ["VIEW_TEST_DISPLAY"]
-assert display == os.environ["DISPLAY"]
+if not os.getenv("DISPLAY") or os.getenv("VIEW_TEST_DISPLAY") != os.environ["DISPLAY"]:
+    raise SystemExit("Use run.sh in its dedicated Xvfb")
+display = os.environ["DISPLAY"]
 wayland = os.environ["SDL_VIDEODRIVER"] == "wayland"
 title = "Weston Compositor - screen0" if wayland else "Viewport"
 x = c.CDLL("libX11.so.6")
@@ -76,7 +80,8 @@ try:
     for down in (1, 0):
         xt.XTestFakeKeyEvent(d, key, down, 0)
     x.XSync(d, 0)
-    assert proc.wait(timeout=5) == 0
+    if proc.wait(timeout=5) != 0:
+        raise RuntimeError(f"Native probe exited with {proc.returncode}")
     print("viewport pixels and pointer passed", os.environ["SDL_VIDEODRIVER"])
 finally:
     if proc.poll() is None:
@@ -129,7 +134,8 @@ if not wayland:
         for down in (1, 0):
             xt.XTestFakeKeyEvent(d, key, down, 0)
         x.XSync(d, 0)
-        assert proc.wait(timeout=5) == 0
+        if proc.wait(timeout=5) != 0:
+            raise RuntimeError(f"Native probe exited with {proc.returncode}")
         print("X11 selection, resize, replacement and handoff passed")
     finally:
         if proc.poll() is None:

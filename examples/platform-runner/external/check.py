@@ -1,4 +1,7 @@
 """Operate the staged public application inside the disposable Xvfb only."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 base=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$base/../../.." && pwd)
 work=$(mktemp -d)
