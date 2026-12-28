@@ -912,3 +912,40 @@ which interpolation or conversion stage rounded differently or establish
 a hardware tolerance. To repeat on Linux set `VK_DRIVER_FILES` to the
 chosen Vulkan ICD manifest before each native replay. Chromium's bundled
 SwiftShader may need `BS_ALLOW_NONCOMPLIANT=1` for this test.
+
+## Draft a scenario from a trusted recording
+
+`scenario` reads an application-registered v2 trace without running any
+code from it. It writes a new JSON suite for `play`. Choose a known-good
+recording and review the draft before adopting its checks.
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+proof=$(mktemp -d)
+"$cli" new "$proof/app" --template decisions
+"$cli" test --project "$proof/app" --scenario weights --record "$proof/run.json"
+"$cli" scenario "$proof/run.json" --name priority --through 1 \
+  --stream routing.choice --stream routing.eligible --output "$proof/priority.json"
+"$cli" build --project "$proof/app" --output "$proof/bin"
+"$cli" play --adapter "$proof/bin/station-router" --suite "$proof/priority.json" --scenario priority
+```
+
+The draft retains all commands from input zero through the specified
+inclusive index, or the full sequence if omitted. This preserves setup and
+keeps the original tick numbers. Each selected stream creates an exact
+ordered `values` assertion at every retained input, including an empty list
+when no event occurred. Select up to 100,000 assertions. Replace an exact
+numeric list with `within` only when the allowed range is justified.
+
+The suite includes the structural stream contract and excludes snapshots,
+build metadata and values from unselected streams. Commands and selected
+values can still be sensitive. The source digest identifies the file used
+to draft the case. The CLI checks the selected prefix against the stream
+schema but cannot establish that the recording itself is correct.
+
+Native `bench` reports stdin and stdout byte counts. For an observable
+project, `workload` includes input count, total observations and samples per
+stream. Counter entries include minimum, maximum and last value. These
+describe one validated warmup, and every timed process must emit identical
+bytes. The measured interval includes startup and stdio. It excludes
+compilation and aggregation. Use `summarize` to group matching reports.

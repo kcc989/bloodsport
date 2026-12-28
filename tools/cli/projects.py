@@ -145,12 +145,30 @@ def registration(folder):
     return data
 
 
+def workload(trace):
+    """Summarize the verified warmup outside the timed subprocess samples."""
+    streams = {}
+    observations = 0
+    for tick in trace["ticks"]:
+        for row in tick["streams"]:
+            observations += 1
+            counts = streams.setdefault(row["stream"], dict(samples=0))
+            counts["samples"] += 1
+            if row["kind"] == "counter":
+                value = row["value"]
+                counts["min"] = min(counts.get("min", value), value)
+                counts["max"] = max(counts.get("max", value), value)
+                counts["last"] = value
+    return dict(inputs=len(trace["inputs"]), observations=observations, streams=streams)
+
+
 def benchmark(binary, config, commands, repeats, cwd, case=None):
     """Measure complete processes after warmup, outside compilation and validation."""
     if not 1 <= repeats <= 100:
         raise ValueError("expected 1..100 repetitions")
     name = config["name"]
     verified = None
+    metrics = None
     payload = b""
     if commands is not None:
         payload = adapters.request_bytes(commands)
@@ -164,6 +182,7 @@ def benchmark(binary, config, commands, repeats, cwd, case=None):
             if commands is not None:
                 trace = adapters.read_trace(BytesIO(data), name, commands, 0, None, None, None,
                                             config.get("trace_schema"))
+                metrics = workload(trace)
                 if case:
                     verified = scenarios.check(config, case, trace)
             baseline = hashlib.sha256(data).hexdigest()
@@ -176,7 +195,8 @@ def benchmark(binary, config, commands, repeats, cwd, case=None):
                           scope="native process including startup and stdio",
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                           input_sha256=hashlib.sha256(payload).hexdigest(),
-                          stdout_sha256=baseline, samples_ns=times,
+                          stdout_sha256=baseline, samples_ns=times, workload=metrics,
+                          stdin_bytes=len(payload), stdout_bytes=len(data),
                           median_ns=statistics.median(times),
                           p95_ns=sorted(times)[(95 * len(times) - 1) // 100])))
 
