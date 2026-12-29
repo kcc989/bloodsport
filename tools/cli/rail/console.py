@@ -17,7 +17,6 @@ from playwright.sync_api import Error as BrowserError, sync_playwright
 HERE = Path(__file__).resolve().parent
 CLI = HERE.parent
 sys.path.insert(0, str(CLI))
-import projects
 from recording import actions, surfaces, timelines
 from recording.actions import require
 from recording.observations import Observer
@@ -69,9 +68,21 @@ def check_capture(replay):
     return data, saved
 
 
+def isolate(app, target):
+    """Copy the declared sources only. The isolated run of the commands checks the registration."""
+    names = json.loads((app/"bloodsport.json").read_bytes())["isolated_sources"]
+    for name in ["bloodsport.json", *names]:
+        source = app/name
+        require(source.resolve() == source and source.is_file() and source.is_relative_to(app),
+                f"only regular project files can be isolated: {name}")
+        (target/name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target/name)
+    return target
+
+
 def build(app, tmp):
-    work = projects.isolate(app, tmp)
-    cfg = projects.registration(work)
+    work = isolate(app, tmp/"isolated")
+    cfg = json.loads((work/"bloodsport.json").read_bytes())
     require(cfg["entry"] == "rail.main", "expected a trusted rail starter")
     palette = bytes.fromhex("".join(cfg["indexed_frame"]["palette"]))
     require(len(palette) == 33, "expected eleven RGB colors")
@@ -190,8 +201,7 @@ def run(app, output, host, replay, observe=False):
                 host = saved["origin"]
                 report = read(replay/"observations.json")
         # Freeze one source set for the CLI and both view builds.
-        (tmp/"source").mkdir()
-        app = projects.isolate(app, tmp/"source")
+        app = isolate(app, tmp/"source")
         identity = provenance(app)
         if replay:
             require(saved.get("build") == identity, "different sources or compiler")

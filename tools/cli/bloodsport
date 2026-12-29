@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
-# Run a developer command. Most use the Blood program in tools/cli/app, the others Python.
-# Python programs that draw use --image-program, see failure_pixels.py.
+# Build the Blood program in tools/cli/app after a change, and run a developer command with it.
 set -euo pipefail
 cli=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 root=$(cd "$cli/../.." && pwd)
-
-# --diagnostics FILE can come before the command.
-command=${1-}
-case "$command" in
-    --diagnostics) command=${3-} ;;
-    --diagnostics=*) command=${2-} ;;
-esac
-case "$command" in
-    api|new|kit|check|test|run|replay|inspect|describe|doctor|build|bench|\
-    diff|summarize|scenario|fuzz|session|play|diagnose|explore|seek|audit|reduce|reproduce|\
-    schema|sample|record|capture|compare|export-session|export-repro|manifolds|rewind|live|\
-    --image-program) ;;
-    *) exec python3 "$cli/commands.py" "$@" ;;
-esac
 
 if ! command -v blood >/dev/null; then
     export PATH="$root/.tools/blood:$PATH"

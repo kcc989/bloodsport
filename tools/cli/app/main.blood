@@ -1,16 +1,15 @@
-/// The developer commands that no longer need Python. `tools/cli/bloodsport` starts this program
-/// for them and the Python program for the others.
+/// The developer commands. `tools/cli/bloodsport` builds and starts this program.
 namespace bs_cli
 
 /// Bloodsport developer commands.
 @derive(cli.Command)
+@cli.Command(name: "bloodsport")
 priv struct Options {
     @cli.Command(help: "Save the command outcome to a new JSON file", value_name: "NEW.json")
     diagnostics: Option<str>,
     command: Verb,
 }
 
-/// The forms marked "Python" are still in `tools/cli/commands.py`.
 @derive(cli.Command)
 priv enum Verb {
     /// Query Blood packages and public symbols
@@ -356,7 +355,7 @@ priv enum Verb {
         @cli.Command(help: "Allow reloads of web/content.json")
         allow_reload: bool,
     },
-    /// Check registered properties over seeded suites and reduce failures. Browser projects: Python
+    /// Check registered properties over seeded suites and reduce failures.
     Audit {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,
@@ -401,9 +400,9 @@ priv enum Verb {
         recorded: bool,
         @cli.Command(help: "Registered stream to compare, repeatable", value_name: "STREAM")
         select: Vec<str>,
-        @cli.Command(help: "Allowance for a host coordinate, at most 0.01, repeatable (Python)", value_name: "STREAM=ABS")
+        @cli.Command(help: "Allowance for a host coordinate, at most 0.01, repeatable", value_name: "STREAM=ABS")
         tolerance: Vec<str>,
-        @cli.Command(help: "Render and compare both host checkpoint frames (Python)")
+        @cli.Command(help: "Render and compare both host checkpoint frames")
         pixels: bool,
         @cli.Command(help: "Shared JSON array of commands")
         inputs: str,

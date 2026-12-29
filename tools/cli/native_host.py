@@ -5,9 +5,8 @@ import subprocess
 
 from adapters import canonical
 
-# ./bloodsport builds this program before it starts a Python command.
+# ./bloodsport builds this program before it starts a command.
 PROGRAM = Path(__file__).resolve().parents[2] / "target/bloodsport-cli"
-CHANNELS = ("x", "y", "z", "vx", "vy", "vz", "qx", "qy", "qz", "qw", "mass", "wx", "wy", "wz")
 
 
 def sample(request, cwd=None, timeout=30):

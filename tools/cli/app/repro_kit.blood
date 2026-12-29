@@ -216,7 +216,7 @@ priv fn public_case(folder: str, config: std.json.Value) -> Vec<(str, std.json.V
 
 /// Packs a kit, after its own runner reproduced the failure.
 priv fn export_repro(root: str, options: ExportReproOptions) -> str needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals
 } fails { Problem } {
     if options.template != "graphics" && options.template != "physics" { fail misuse("use --template graphics or --template physics") }
     if exists(options.output)? { fail problem("expected a new output file") }
