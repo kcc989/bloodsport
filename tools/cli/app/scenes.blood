@@ -42,10 +42,10 @@ priv fn check_host_commands(commands: std.json.Value) fails { Problem } {
     }
 }
 
-priv fn stale_build(why: str, artifact: str) -> Problem {
+priv fn stale_build(why: str, artifact: str, backend: str) -> Problem {
     Problem {
         message: "invalid physics build: $why", code: "stale_artifact",
-        details: facts([("backend", word("native")), ("artifact", word(artifact))]),
+        details: facts([("backend", word(backend)), ("artifact", word(artifact))]),
     }
 }
 
@@ -53,17 +53,17 @@ priv fn stale_build(why: str, artifact: str) -> Problem {
 /// `native` or `web`.
 priv fn check_receipt(folder: str, config: std.json.Value, backend: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = std.path.join(folder, "solver-build.json")
-    if !is_regular(path) || size_of(path)? > 65536 { fail stale_build("expected a local solver-build.json", "solver-build.json") }
-    let receipt = try { read_json(path)? } catch { _ => fail stale_build("solver-build.json is not JSON", "solver-build.json") }
+    if !is_regular(path) || size_of(path)? > 65536 { fail stale_build("expected a local solver-build.json", "solver-build.json", backend) }
+    let receipt = try { read_json(path)? } catch { _ => fail stale_build("solver-build.json is not JSON", "solver-build.json", backend) }
     for key in ["target", "kit", "application"] {
         if receipt.get_view(key).is_none() {
-            fail stale_build("solver-build.json requires target, kit and application fields", "solver-build.json")
+            fail stale_build("solver-build.json requires target, kit and application fields", "solver-build.json", backend)
         }
     }
     let target = if backend == "native" { native_target(folder)? } else { WASM.clone() }
     let binary = if backend == "native" { "libscene.so" } else { "scene.wasm" }
     if text(receipt, "target") != target || !same(member(receipt, "kit")?, member(config, "kit")?) {
-        fail stale_build("solver-build.json target or source kit differs", "solver-build.json")
+        fail stale_build("solver-build.json target or source kit differs", "solver-build.json", backend)
     }
     let library = std.path.join(folder, binary)
     let current = is_regular(library)
@@ -71,7 +71,7 @@ priv fn check_receipt(folder: str, config: std.json.Value, backend: str) needs {
         let found = facts([("name", word(binary)), ("sha256", word(file_digest(library)?))])
         current = same(member(receipt, "application")?, found)
     }
-    if !current { fail stale_build("$binary missing or differs from solver-build.json", binary) }
+    if !current { fail stale_build("$binary missing or differs from solver-build.json", binary, backend) }
 }
 
 /// Opens the build of a physics project for a search, and gives its configuration a trace schema.

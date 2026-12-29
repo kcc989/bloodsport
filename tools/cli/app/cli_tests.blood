@@ -1180,3 +1180,54 @@ test "the list of all registrations has the formats of the commands" {
         assert try { let _ = describe_all("/r")?; false } catch { Problem { .. } => true }
     }
 }
+
+test "a live page shows and accepts registered numbers only" {
+    let rule = parse(r#"{"schema":"s","snapshot":"n","fields":{"scale":"number","count":"integer"},"bounds":{"scale":[0.25,2],"count":[0,9]}}"#)?
+    let panel = Panel { rule, observations: ["x"], options: LiveOptions { tuning: true, reload: false }, content: "/app/web/content.json" }
+    let shown = parse(r#"{"schema":"s","snapshot":"n","revision":4,"fields":{"scale":1,"count":2},"observations":{"x":1.5,"secret":7},"more":1}"#)?
+    let state = public_state(panel, shown)?
+    assert canonical(state) == r#"{"fields":{"count":2,"scale":1},"observations":{"x":1.5},"revision":4,"schema":"s","snapshot":"n"}"#
+    provide { std.sys.MemFs } {
+        assert requested(panel, parse(r#"{"op":"get"}"#)?, state)?.is_none()
+        let edit = requested(panel, parse(r#"{"op":"set","revision":4,"fields":{"scale":0.5}}"#)?, state)? ?? .Null
+        assert canonical(member(edit, "fields")?) == r#"{"count":2,"scale":0.5}"#
+        for (request, message) in [
+            (r#"{"op":"get","x":1}"#, "unsupported or disabled operation"), (r#"{"op":"reload","revision":4}"#, "unsupported or disabled operation"),
+            (r#"{"op":"set","revision":3,"fields":{"scale":1}}"#, "stale or invalid revision"), (r#"{"op":"set","revision":4.0,"fields":{"scale":1}}"#, "stale or invalid revision"),
+            (r#"{"op":"set","revision":4,"fields":{}}"#, "unregistered tunable"), (r#"{"op":"set","revision":4,"fields":{"x":1}}"#, "unregistered tunable"),
+            (r#"{"op":"set","revision":4,"fields":{"scale":3}}"#, "invalid tunable type or bounds"), (r#"{"op":"set","revision":4,"fields":{"count":1.5}}"#, "invalid tunable type or bounds"),
+            (r#"{"op":"set","revision":4,"fields":{"scale":true}}"#, "invalid tunable type or bounds"), (r#"{"op":"set","revision":4,"fields":[]}"#, "expected a tunable patch and revision"),
+        ] {
+            let refusal = try { let _ = requested(panel, parse(request)?, state)?; "accepted" } catch { Problem { message, .. } => message }
+            assert refusal == message
+        }
+    }
+}
+
+test "a changed or foreign save cannot start a scene" {
+    provide { std.sys.MemFs } {
+        let identity = parse(r#"{"snapshot":"n"}"#)?
+        make_folder("/save")?
+        let digests: Vec<(str, std.json.Value)> = []
+        for (name, content) in [
+            ("solver.bin", "world"), ("state.json", r#"{"snapshot":"n","frames":1,"tick":8,"held":0,"generation":0,"scale":1.0}"#),
+            ("inputs.json", r#"[{"steps":8},{"steps":2}]"#), ("observations.json", r#"[{"tick":8,"scale":1,"generation":0},{}]"#),
+        ] {
+            write_text("/save/$name", content)?
+            digests.push((name.clone(), word(digest_of(std.bytes.of_str(content))?)))
+        }
+        write_text("/save/manifest.json", canonical(facts([
+            ("format", word(REWIND_FORMAT)), ("identity", identity.clone()), ("resume_from", count(1)), ("files_sha256", facts(digests)),
+        ])))?
+        let saved = open_save("/save", identity)?
+        assert saved.at == 1
+        assert text(saved.state, "data") == "d29ybGQ="
+        for (snapshot, bytes, message) in [
+            ("m", "world", "incompatible save protocol, backend, host or build"), ("n", "World", "missing, oversized or changed save file solver.bin"),
+        ] {
+            write_text("/save/solver.bin", bytes)?
+            let refusal = try { let _ = open_save("/save", facts([("snapshot", word(snapshot))]))?; "accepted" } catch { Problem { message, .. } => message }
+            assert refusal == message
+        }
+    }
+}

@@ -1,0 +1,248 @@
+/// `bloodsport rewind`: save the physics of a built launch scene, and continue from the save in a new
+/// native process or browser. A save works only with the same build.
+namespace bs_cli
+
+priv struct RewindOptions {
+    /// The trusted folder with the native or web build.
+    build: str,
+    /// `native` or `web`.
+    backend: str,
+    output: str,
+    /// A file with commands, and the first command after the new save.
+    inputs: Option<str>,
+    at: Option<i64>,
+    /// The folder of an earlier save, and a file with other commands to try after it.
+    resume: Option<str>,
+    branch: Option<str>,
+}
+
+priv const REWIND_FORMAT: str = "bloodsport.rewind.1"
+/// The files of a web build that a page reads.
+priv const PAGE_FILES: [str; 6] = ["index.html", "controls.js", "host.js", "scene.wasm", "triangle.js", "geometry.wgsl.inc"]
+/// The files of a save, without its manifest.
+priv const SAVE_FILES: [str; 4] = ["solver.bin", "state.json", "inputs.json", "observations.json"]
+
+/// What runs the commands: one build with its host.
+priv struct Stage { backend: str, build: str, contract: std.json.Value }
+
+/// A saved state with all commands of the first run and their observations. The next command has the
+/// index `frames` of the state.
+priv struct Saved { state: std.json.Value, commands: Vec<std.json.Value>, rows: Vec<std.json.Value>, at: u64 }
+
+/// The observations of a run, and its save. `host` names the browser.
+priv struct Passage { rows: Vec<std.json.Value>, save: std.json.Value = .Null, host: std.json.Value }
+
+/// The build and the host that a save belongs to.
+priv fn build_identity(build: str, backend: str, config: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if config.get_view("kit").is_some() { check_receipt(build, config, backend)? }
+    let refusal = "expected a regular local launch build"
+    let native = backend == "native"
+    // A page could follow a link to any file.
+    if !native { let _ = files_below(build, refusal)? }
+    let names: Vec<str> = if native { ["libscene.so"] } else { PAGE_FILES.to_vec() }
+    let digests: Vec<(str, std.json.Value)> = []
+    for name in names {
+        let path = std.path.join(build, name)
+        if !is_regular(path) { fail problem(refusal) }
+        digests.push((name.clone(), word(file_digest(path)?)))
+    }
+    let host = if native { own_program()? } else { browser_driver() }
+    facts([
+        ("backend", word(backend)), ("arch", word(answer_of("uname", ["-m"], build)?)), ("os", word(answer_of("uname", ["-s"], build)?)),
+        ("snapshot", member(member(config, "diagnosis")?, "snapshot")?.to_owned()), ("registration_sha256", word(digest_value(config)?)),
+        ("host_sha256", word(file_digest(host)?)), ("files_sha256", facts(digests)),
+    ])
+}
+
+/// Reads a save and checks that it is complete, unchanged and made by the build `identity`.
+priv fn open_save(folder: str, identity: std.json.Value) -> Saved needs { std.sys.Fs } fails { Problem } {
+    let kind = try { std.sys.Fs.stat(folder)?.kind } catch { e => fail unusable(e) }
+    let manifest = std.path.join(folder, "manifest.json")
+    if !(kind is .Dir) || !is_regular(manifest) || size_of(manifest)? > 65536 { fail problem("invalid local save manifest") }
+    let info = read_json(manifest)?
+    if text(info, "format") != REWIND_FORMAT || !same(member(info, "identity")?, identity) {
+        fail problem("incompatible save protocol, backend, host or build")
+    }
+    for name in SAVE_FILES {
+        let path = std.path.join(folder, name)
+        let size = if is_regular(path) { size_of(path)? } else { 0 }
+        if size == 0 || size > SAVE_LIMIT || file_digest(path)? != text(member(info, "files_sha256")?, name) {
+            fail problem("missing, oversized or changed save file $name")
+        }
+    }
+    let state = read_json(std.path.join(folder, "state.json"))?
+    let inputs = read_json(std.path.join(folder, "inputs.json"))?
+    let seen = read_json(std.path.join(folder, "observations.json"))?
+    check_host_commands(inputs)?
+    let (commands, rows) = (items_of(inputs), items_of(seen))
+    let at = whole(state, "frames") ?? 0
+    let refusal = "incompatible saved host state"
+    if at < 1 || at >= commands.len() || rows.len() != commands.len() { fail problem(refusal) }
+    let steps: u64 = 0
+    for i in 0..at { steps += number(commands[i], "steps") }
+    let scale = member(state, "scale")?.as_f64() ?? 0.0
+    let valid = whole(info, "resume_from") == Option.Some(at) && text(state, "snapshot") == text(identity, "snapshot")
+        && whole(state, "tick") == Option.Some(steps) && (whole(state, "held") ?? 2) < 2 && (whole(state, "generation") ?? at + 1) <= at
+        && scale >= 0.25 && scale <= 1.25
+    for key in ["tick", "scale", "generation"] { valid = valid && same_number(member(rows[at - 1], key)?, member(state, key)?) }
+    if !valid { fail problem(refusal) }
+    let data = try { std.sys.Fs.read(std.path.join(folder, "solver.bin"))? } catch { e => fail unusable(e) }
+    Saved { state: with_member(state, "data", word(std.enc.base64_str(data, .Standard))), commands, rows, at }
+}
+
+/// Runs `commands` in a new host and saves it before the command `at`. With `saved`, the run starts there instead.
+priv fn pass(stage: Stage, commands: Vec<std.json.Value>, at: u64, saved: Option<std.json.Value>, watcher: std.sys.SignalWatcher) -> Passage needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let extras: Vec<(str, std.json.Value)> = [("save_at", count(at))]
+    if saved is .Some(state) { extras = [("saved", state.clone()), ("restore_at", count(at))] }
+    let found = if stage.backend == "native" { pass_native(stage, commands, move extras, saved.is_some(), watcher)? }
+        else { pass_page(stage, commands, move extras, saved, watcher)? }
+    let left = if saved.is_some() { commands.len() - at } else { commands.len() }
+    if found.rows.len() != left { fail problem("incomplete ${stage.backend} run") }
+    found
+}
+
+priv fn pass_native(stage: Stage, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, resumed: bool, watcher: std.sys.SignalWatcher) -> Passage needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = [
+        ("library", word(std.path.join(stage.build, "libscene.so"))), ("abi", word("launch.v1")), ("motion", .Bool { value: true }),
+        ("commands", array(commands)), ("surfaces", array([array([count(576), count(220)]) for _ in commands])),
+    ]
+    rows.append_move(move extras)
+    let answer = try { ask_host(facts(rows), stage.build, DEFAULT_MS, watcher)? } catch {
+        why => fail if whole(why.details, "exit_code") == Option.Some(REFUSED_SAVE.to_u64()) { problem("solver rejected saved world") } else { why },
+    }
+    if resumed { return Passage { rows: items_of(answer), host: facts([]) } }
+    Passage { rows: items(answer, "rows"), save: member(answer, "checkpoint")?.to_owned(), host: facts([]) }
+}
+
+priv fn pass_page(stage: Stage, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, saved: Option<std.json.Value>, watcher: std.sys.SignalWatcher) -> Passage needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    extras.push(("motion", array([word("body.$name") for name in CHANNELS])))
+    let state = browser_progress(PAGE_MS)
+    let child = start_browser(stage.build)?
+    let outcome = try pass_open_page(mut child, mut state, stage, commands, move extras, watcher)
+    let clean = stop_browser(move child)
+    let (version, run) = outcome?
+    if !run.failure.is_null() { fail problem("browser rewind failed: ${canonical(run.failure)}") }
+    if !clean { fail no_browser() }
+    if saved is .Some(given) {
+        let expected = facts([("frames", member(given, "frames")?.to_owned()), ("snapshot", member(given, "snapshot")?.to_owned())])
+        if !same(run.restored, expected) { fail problem("browser did not restore the save") }
+    } else if run.save.is_null() { fail problem("browser did not save its state") }
+    Passage { rows: run.rows.clone(), save: run.save.clone(), host: facts([("browser", word(version)), ("renderer", word(run.renderer))]) }
+}
+
+priv fn pass_open_page(mut child: std.sys.IoChild, mut state: Progress, stage: Stage, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> (str, PageRun) needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let version = browser_version(mut child, mut state, watcher)?
+    (version, run_page(mut child, mut state, stage.contract, commands, move extras, watcher)?)
+}
+
+/// Runs the commands of a file once and writes the save before the command `at` to `folder`.
+priv fn create_save(stage: Stage, options: RewindOptions, identity: std.json.Value, folder: str, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let inputs = read_json(resolve(options.inputs ?? "")?)?
+    check_host_commands(inputs)?
+    let commands = items_of(inputs)
+    let at = options.at ?? 0
+    if at < 1 || at >= commands.len().to_i64() { fail problem("checkpoint must leave a nonempty prefix and suffix") }
+    let first = pass(stage, commands, at.to_u64(), .None, watcher)?
+    let data = try { std.enc.base64_decode_vec(std.bytes.of_str(text(first.save, "data")), .Standard)? } catch {
+        std.Malformed { .. } => fail problem("invalid solver save"),
+    }
+    let state: Vec<(str, std.json.Value)> = []
+    if first.save is .Object { keys: names, values } {
+        for i in 0..names.len() { if names[i] != "data" { state.push((names[i].clone(), values[i].clone())) } }
+    }
+    save_new_bytes("$folder/solver.bin", data)?
+    save_new("$folder/state.json", "${canonical(facts(state))}\n")?
+    save_new("$folder/inputs.json", "${canonical(inputs)}\n")?
+    save_new("$folder/observations.json", "${canonical(array(first.rows))}\n")?
+    let digests: Vec<(str, std.json.Value)> = []
+    for name in SAVE_FILES { digests.push((name.clone(), word(file_digest("$folder/$name")?))) }
+    save_new("$folder/manifest.json", "${canonical(facts([
+        ("format", word(REWIND_FORMAT)), ("identity", identity.clone()), ("resume_from", count(at.to_u64())), ("files_sha256", facts(digests)),
+    ]))}\n")?
+}
+
+priv fn rewind(path: str, options: RewindOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let config = project.config.clone()
+    let registered = if config.get_view("rewind") is .Some(rule) { text(rule, "protocol") } else { "" }
+    let native = if config.get_view("explorer") is .Some(explorer) { text(explorer, "native") } else { "" }
+    if registered != REWIND_FORMAT || !is_true(config, "solver") || text(config, "module") != "scene" || native != "launch.v1" {
+        fail problem("expected a registered launch physics project")
+    }
+    let target = settled(options.output)?
+    if exists(target)? { fail problem("choose a new rewind directory") }
+    if if options.resume.is_some() { options.at.is_some() } else { options.branch.is_some() || options.at.is_none() } {
+        fail problem("use --inputs with --at, or --resume with optional --branch")
+    }
+    let build = resolve(options.build)?
+    let identity = try { build_identity(build, options.backend, config)? } catch {
+        why => {
+            // An old build has a repair, which is a new build.
+            if why.code == "stale_artifact" {
+                why.next = [["build", "--project", project.folder.clone(), "--target", options.backend.clone(), "--output", "$build.rebuilt"]]
+            }
+            fail why
+        },
+    }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let stage = Stage { backend: options.backend.clone(), build: build.clone(), contract: member(config, "explorer")?.to_owned() }
+    if options.backend == "web" {
+        // A page gets only the files that the save names.
+        stage.build = "${scratch.path()}/site"
+        copy_files(build, stage.build, PAGE_FILES.to_vec())?
+    }
+    let near = open_stage(target)?
+    defer near.close_quiet()
+    let staged = "${near.path()}/result"
+    make_folder(staged)?
+    let source = if options.resume is .Some(folder) { folder.clone() } else {
+        create_save(stage, options, identity, staged, watcher)?
+        staged.clone()
+    }
+    let saved = open_save(source, identity)?
+    let restored = pass(stage, saved.commands, saved.at, .Some(saved.state.clone()), watcher)?
+    if difference(array(saved.rows.slice(saved.at, saved.rows.len())), array(restored.rows), 0.0, []) is .Some(found) {
+        fail problem("checkpoint suffix differs: ${canonical(found)}")
+    }
+    let report: Vec<(str, std.json.Value)> = [
+        ("format", word(REWIND_FORMAT)), ("backend", word(options.backend)), ("resume_from", count(saved.at)),
+        ("verified_suffix", count(saved.commands.len() - saved.at)), ("saved_tick", member(saved.state, "tick")?.to_owned()),
+        ("inputs_sha256", word(digest_value(array(saved.commands))?)),
+        ("manifest_sha256", word(file_digest(std.path.join(source, "manifest.json"))?)), ("host", restored.host.clone()),
+    ]
+    if options.branch is .Some(file) {
+        let suffix = read_json(resolve(file)?)?
+        check_host_commands(suffix)?
+        let commands = saved.commands.slice(0, saved.at)
+        commands.append_move(items_of(suffix))
+        check_host_commands(array(commands))?
+        let branch = array(pass(stage, commands, saved.at, .Some(saved.state.clone()), watcher)?.rows)
+        let again = array(pass(stage, commands, saved.at, .Some(saved.state.clone()), watcher)?.rows)
+        if !same(branch, again) { fail problem("branch differs on repeated restore") }
+        report.append_move([
+            ("branch_inputs_sha256", word(digest_value(array(commands))?)), ("branch_length", count(branch.len())),
+            ("branch_difference", difference(array(restored.rows), branch, 0.0, []) ?? .Null),
+        ])
+        save_new("$staged/branch.json", "${canonical(facts([("inputs", array(commands)), ("observations", branch)]))}\n")?
+    }
+    if !same(build_identity(build, options.backend, config)?, identity) { fail problem("build changed during replay") }
+    save_new("$staged/replayed.json", "${canonical(array(restored.rows))}\n")?
+    save_new("$staged/report.json", "${canonical(facts(report))}\n")?
+    publish(staged, target)?
+    say(canonical(facts(report)))?
+}

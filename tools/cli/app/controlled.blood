@@ -163,6 +163,11 @@ priv fn start_browser(build: str) -> std.sys.IoChild needs { std.sys.Env, std.sy
     start_trial("python3", [browser_driver(), build.clone()], build, trial_environment(.None))?
 }
 
+/// The same for one page of `live`, which stays open. `writes` lets the page accept changes.
+priv fn start_live_browser(build: str, writes: bool) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Problem } {
+    start_trial("python3", [browser_driver(), build.clone(), if writes { "--live-edit" } else { "--live" }], build, trial_environment(.None))?
+}
+
 /// The state of a browser that starts now. Its input stays open, because the browser stops when that ends.
 priv fn browser_progress(timeout_ms: u64) -> Progress needs { std.sys.Clock } {
     let state = progress("", timeout_ms)
@@ -276,6 +281,8 @@ priv struct PageRun {
     times: Vec<StepTime> = [],
     /// The state of a pointer host after each step, when the request asks for it.
     saves: Vec<std.json.Value> = [],
+    /// The state of a physics host before the step `save_at`.
+    save: std.json.Value = .Null,
     /// What the page restored at `restore_at`.
     restored: std.json.Value = .Null,
     /// The picture of the step `capture_at`, with its record and its times.
@@ -305,7 +312,7 @@ priv fn broken_rule(contract: std.json.Value, row: std.json.Value, frames: u64, 
 }
 
 /// Runs `commands` in a new page of an open browser. `extras` has more members of the request: `save_pointer`,
-/// `capture_at`, and `restore_at` with `saved`. A run from a saved state has only the rows after it.
+/// `capture_at`, `save_at`, `motion` with the names of the body values, and `restore_at` with `saved`. A run from a saved state has only the rows after it.
 priv fn run_page(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> PageRun needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
@@ -329,6 +336,7 @@ priv fn run_page(mut child: std.sys.IoChild, mut state: Progress, contract: std.
         }
         if whole(answer, "actions_ns").is_some() { break }
         if answer.get_view("renderer").is_some() { found.renderer = text(answer, "renderer") }
+        if answer.get_view("save") is .Some(value) { found.save = value.to_owned() }
         if answer.get_view("restored") is .Some(value) { found.restored = value.to_owned() }
         let .Some(row) = answer.get_view("row") else { continue }
         // The page continues after a broken rule, but this run ends there.
