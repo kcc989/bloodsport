@@ -1,0 +1,86 @@
+name: Release
+# On a pull request, this packs the SDK and tests the archive. To make a release, start it by hand on main:
+# it does the same, then creates a draft. A person publishes the draft, and GitHub creates the tag then.
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version without "v". docs/releases/VERSION.md must have its notes.
+        required: true
+      prerelease:
+        description: Mark it as a pre-release
+        type: boolean
+        default: true
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version || '0.0.0-check' }}
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: github.event_name == 'workflow_dispatch'
+        run: |
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "Start this workflow on main" >&2; exit 1; }
+          [[ -s docs/releases/$VERSION.md ]] || { echo "Write docs/releases/$VERSION.md first" >&2; exit 1; }
+      - run: scripts/bootstrap.sh
+      - run: scripts/release.sh "$VERSION" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+  test:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq clang lld
+      - if: runner.os == 'macOS'
+        run: |
+          brew install lld
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+      - run: scripts/check-release.sh "dist/bloodsport-sdk-$VERSION.tar.gz"
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE: ${{ inputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION already exists. Delete its draft first, or use a new version." >&2
+            exit 1
+          fi
+          gh release create "v$VERSION" dist/* --draft --prerelease="$PRERELEASE" --target "$GITHUB_SHA" \
+            --title "Bloodsport $VERSION" --notes-file "docs/releases/$VERSION.md"

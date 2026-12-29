@@ -166,7 +166,7 @@ priv fn create_site(root: str, folder: str, starter: Starter, physics: bool) -> 
     for (source, name) in [
         ("tools/cli/host.js", "controls.js"), ("backends/gfx-web/triangle.js", "triangle.js"), ("vendor/bloodshot/LICENSE", "LICENSE"),
         ("vendor/bloodshot/THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.md"),
-        ("vendor/bloodshot/src/linux/geometry.wgsl.inc", "geometry.wgsl.inc"),
+        ("vendor/bloodshot/src/linux/geometry.wgsl.inc", "geometry.wgsl.inc"), (SDK_LICENSE.clone(), "BLOODSPORT-LICENSE"),
     ] {
         copy_text("$root/$source", "$folder/web/$name")?
         names.push(name.clone())
@@ -183,7 +183,8 @@ priv fn blood_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Proble
 priv fn create(root: str, folder: str, template: Template) -> str needs { std.sys.Fs } fails { Problem } {
     if exists(folder)? { fail problem("$folder already exists: choose a new project directory") }
     let starter = starter(root, template)?
-    let sources: Vec<str> = ["workspace.blood"]
+    let sources: Vec<str> = ["workspace.blood", "BLOODSPORT-LICENSE"]
+    copy_text("$root/$SDK_LICENSE", "$folder/BLOODSPORT-LICENSE")?
     for file in starter.files {
         copy_text(file.0, std.path.join(folder, file.1))?
         sources.push(file.1.clone())

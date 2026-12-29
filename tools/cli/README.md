@@ -1079,8 +1079,8 @@ content are rejected. A case needing custom app behavior may fail validation.
 Review the remaining inputs and numbers for sensitive information before
 sharing. The kit reproduces the native assertion, not the visual comparison.
 Treat source archives as executable code. Digests detect changes but cannot
-authenticate an untrusted archive. Local evaluation only, subject to the
-[SDK licensing notes](../../docs/SDK.md).
+authenticate an untrusted archive. Bloodsport is under the
+[MIT license](../../LICENSE).
 
 `python3 tools/cli/test_repro_kit.py` checks isolated workflows, extraction,
 repeatable ZIP bytes, digest failures, redaction canaries and unsafe inputs.

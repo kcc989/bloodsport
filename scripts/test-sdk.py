@@ -247,6 +247,17 @@ files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
     graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio",
             "bbox3d", "bloodsport.nav", "physics", "character", "physical_pose"])
+assert files["LICENSE"] == (Path(__file__).resolve().parents[1] / "LICENSE").read_bytes() == (stage / "math/LICENSE").read_bytes()
+# The first kits had no license of the SDK itself.
+older = {path: data for path, data in files.items() if path != "LICENSE"}
+older["SHA256SUMS"] = hashes(older)
+with tarfile.open(stage / "older.tar.gz", "w:gz") as tar:
+    for path, data in older.items():
+        item = tarfile.TarInfo("bloodsport/" + path)
+        item.size = len(data)
+        tar.addfile(item, io.BytesIO(data))
+install(stage / "older.tar.gz", "older", ["bs_math"])
+assert not (stage / "older/LICENSE").exists()
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()
