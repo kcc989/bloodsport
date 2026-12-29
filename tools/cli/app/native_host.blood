@@ -1,0 +1,328 @@
+/// The host of a native game build. This program starts itself with `--host` to load the library of
+/// a controlled project, so a crash or a stall of the game stays in that process. It reads a request
+/// on standard input and writes the public observations of each command as JSON.
+namespace bs_cli
+
+/// The system loader, and the functions that it finds in a game library. `at` is the address of one.
+priv extern service GameLibrary {
+    fn load(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen";
+    fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    @indirect fn version(at: u64) -> u32;
+    @indirect fn open(at: u64, mut world: [u32]) -> i32;
+    @indirect fn close(at: u64, mut world: [u32]) -> i32;
+    @indirect fn height(at: u64, world: [u32]) -> f32;
+    @indirect fn component(at: u64, world: [u32], axis: u32) -> f32;
+    @indirect fn resume(at: u64, world: [u32], mut next: [u32]) -> i32;
+    @indirect fn save(at: u64, world: [u32], mut out: [u8]) -> u32;
+    @indirect fn restore(at: u64, mut world: [u32], data: [u8]) -> i32;
+    @indirect fn key(at: u64, held: u32, tag: i32, code: i32, stamp: u64) -> u32;
+    @indirect fn launch(at: u64, world: [u32], @ptr mut triangle: [f32], triangles: u64, width: u32, height: u32, ticks: u32, jump: u32) -> i32;
+    @indirect fn draw(at: u64, @ptr mut triangle: [f32], triangles: u64, width: u32, height: u32, x: f32, y: f32) -> u32;
+    @indirect fn mark(at: u64, index: u32) -> u64;
+}
+
+/// The body values that `launch_component` gives, in its order.
+priv const CHANNELS: [str; 14] = ["x", "y", "z", "vx", "vy", "vz", "qx", "qy", "qz", "qw", "mass", "wx", "wy", "wz"]
+priv const LAUNCH_SAVE: str = "launch.1.bbox3d.1"
+priv const POINTER_SAVE: str = "pointer.1"
+priv const SAVE_LIMIT: u64 = 1 << 20
+/// `RTLD_NOW`, on Linux and macOS.
+priv const LOAD_NOW: i32 = 2
+/// The key code of the space bar.
+priv const SPACE: i32 = 44
+
+/// A loaded game, and the state of its host.
+priv struct Game {
+    library: u64,
+    launch: bool,
+    world: Vec<u32> = [0, 0],
+    /// The floats of one drawn triangle, with the three corners first.
+    triangle: Vec<f32>,
+    held: u32 = 0,
+    generation: u64 = 0,
+    tick: u64 = 0,
+    scale: std.json.Value,
+    pointer: std.json.Value,
+}
+
+/// How the host answers: all rows in one document, or one line for each row at once.
+@derive(Copy)
+priv enum Answers { Document, Lines }
+
+priv fn symbol(game: Game, name: str) -> u64 needs { GameLibrary } fails { Problem } {
+    let found = lookup_symbol(game.library, name)?
+    if found == 0 { fail problem("the game library has no $name") }
+    found
+}
+
+priv fn lookup_symbol(library: u64, name: str) -> u64 needs { GameLibrary } fails { Problem } {
+    provide { std.mem.Arena } {
+        let label = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => fail problem("invalid symbol") }
+        GameLibrary.find(library, label)
+    }
+}
+
+priv fn load_game(path: str, abi: str) -> Game needs { GameLibrary } fails { Problem } {
+    if abi != "launch.v1" && abi != "pointer.v1" { fail problem("unsupported ABI") }
+    let library = provide { std.mem.Arena } {
+        let place = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => fail problem("invalid library path") }
+        GameLibrary.load(place, LOAD_NOW)
+    }
+    if library == 0 { fail problem("cannot load the game library") }
+    Game {
+        library, launch: abi == "launch.v1", triangle: std.Vec.filled(16, 0.0f32), scale: count(1), pointer: array([count(320), count(200)]),
+    }
+}
+
+/// Copies the world through a save in memory, and closes the old one.
+priv fn restore_world(mut game: Game) needs { GameLibrary } fails { Problem } {
+    let next: Vec<u32> = [0, 0]
+    if GameLibrary.resume(symbol(game, "launch_resume")?, game.world, mut next) != 1 { fail problem("cannot restore checkpoint") }
+    if GameLibrary.close(symbol(game, "launch_close")?, mut game.world) != 1 { fail problem("cannot close previous world") }
+    game.world = next
+}
+
+/// A save of the world and its host after `frames` commands.
+priv fn save_world(game: Game, frames: u64) -> std.json.Value needs { GameLibrary } fails { Problem } {
+    let room: Vec<u8> = std.Vec.filled(SAVE_LIMIT, 0)
+    let size = GameLibrary.save(symbol(game, "launch_save")?, game.world, mut room).to_u64()
+    if size == 0 || size > SAVE_LIMIT { fail problem("solver rejected save") }
+    facts([
+        ("snapshot", word(LAUNCH_SAVE)), ("frames", count(frames)), ("generation", count(game.generation)), ("scale", game.scale.clone()),
+        ("tick", count(game.tick)), ("held", count(game.held.to_u64())), ("data", word(std.enc.base64_str(room[0..size], .Standard))),
+    ])
+}
+
+/// Continues from the save of another process.
+priv fn load_world(mut game: Game, saved: std.json.Value, start: u64) needs { GameLibrary } fails { Problem } {
+    if game.launch {
+        let refusal = "solver rejected saved world"
+        let data = try { std.enc.base64_decode_vec(std.bytes.of_str(text(saved, "data")), .Standard)? } catch {
+            std.Malformed { .. } => fail problem(refusal),
+        }
+        if GameLibrary.restore(symbol(game, "launch_load")?, mut game.world, data) != 1 { fail problem(refusal) }
+        game.tick = number(saved, "tick")
+        game.held = number(saved, "held").to_u32()
+    } else {
+        if text(saved, "snapshot") != POINTER_SAVE || number(saved, "frames") != start { fail problem("invalid native pointer checkpoint") }
+        game.pointer = member(saved, "pointer")?.to_owned()
+        game.tick = start
+    }
+    game.generation = number(saved, "generation")
+    game.scale = member(saved, "scale")?.to_owned()
+}
+
+/// A finite number as JSON. A browser writes a whole number without a decimal point, so this does too.
+priv fn exact_number(value: f64) -> std.json.Value fails { Problem } {
+    if !value.is_finite() { fail problem("non-finite host observation") }
+    if value == value.trunc() && value.abs() < 1e18 { std.json.Value.from_i64(value.to_i64()) } else { std.json.Value.from_f64(value) }
+}
+
+priv fn float_at(list: std.json.Value, index: u64) -> f64 fails { Problem } {
+    let values = list_of(list)?
+    if index >= values.len() { fail problem("expected a pair of numbers") }
+    let .Some(found) = values[index].as_f64() else { fail problem("expected a pair of numbers") }
+    found
+}
+
+/// Applies new content, which can only change the scale of the triangle.
+priv fn apply_content(mut game: Game, content: std.json.Value) needs { GameLibrary } fails { Problem } {
+    let fields = member(content, "fields")?
+    let scale = member(fields, "scale")?
+    let size = scale.as_f64() ?? 0.0
+    let schema = if game.launch { LAUNCH_SAVE } else { POINTER_SAVE }
+    if text(content, "schema") != "triangle.content.1" || text(content, "snapshot") != schema || fields.len() != 1
+        || size < 0.25 || size > 1.25 {
+        fail problem("invalid registered content")
+    }
+    game.scale = scale.to_owned()
+    if game.launch { restore_world(mut game)? }
+    game.generation += 1
+}
+
+/// Runs one command and draws one triangle. Returns the place where its center must be.
+priv fn drive_game(mut game: Game, command: std.json.Value, width: u64, height: u64) -> (f64, f64) needs { GameLibrary } fails { Problem } {
+    if !game.launch {
+        let (x, y) = (float_at(game.pointer, 0)?, float_at(game.pointer, 1)?)
+        let at = symbol(game, "draw_frame")?
+        if GameLibrary.draw(at, mut game.triangle, 1, width.to_u32(), height.to_u32(), x.to_f32(), y.to_f32()) != 1 { fail problem("draw frame failed") }
+        game.tick += 1
+        return (x, y)
+    }
+    let jump: u32 = if is_true(command, "click") { 1 } else { 0 }
+    if text(command, "key") != "" {
+        let at = symbol(game, "launch_key")?
+        // The key goes down and up in the same frame.
+        for tag in [1i32, 2] {
+            let bits = GameLibrary.key(at, game.held, tag, SPACE, game.tick * 1_000_000_000 / 60)
+            game.held = bits & 1
+            jump = jump | (bits >> 1)
+        }
+    }
+    let steps = number(command, "steps")
+    let at = symbol(game, "launch_frame")?
+    if GameLibrary.launch(at, game.world, mut game.triangle, 1, width.to_u32(), height.to_u32(), steps.to_u32(), jump) != 1 { fail problem("launch frame failed") }
+    game.tick += steps
+    let rise = GameLibrary.height(symbol(game, "launch_height")?, game.world).to_f64()
+    let (w, h) = (width.to_f64(), height.to_f64())
+    (w / 2.0, h * 0.9 - rise * std.num.min(width, height).to_f64() * 0.28)
+}
+
+/// What the player can see after a command.
+priv fn observed(game: Game, request: std.json.Value, frame: u64, width: u64, height: u64, place: (f64, f64)) -> std.json.Value needs {
+    GameLibrary
+} fails { Problem } {
+    let (expected_x, expected_y) = place
+    let scale = game.scale.as_f64() ?? 1.0
+    let top = game.triangle[1].to_f64()
+    let x = game.triangle[0].to_f64()
+    let y = (top + game.triangle[3].to_f64()) / 2.0
+    let radius = y - (y + (top - y) * scale).to_f32().to_f64()
+    let (left, down) = ((x - expected_x).abs(), (y - expected_y).abs())
+    let rows: Vec<(str, std.json.Value)> = [
+        ("frame", count(frame)), ("tick", count(game.tick)), ("width", count(width)), ("height", count(height)), ("x", exact_number(x)?),
+        ("y", exact_number(y)?), ("radius", exact_number(radius)?), ("error", exact_number(if left > down { left } else { down })?),
+        ("generation", count(game.generation)), ("scale", exact_number(scale)?),
+    ]
+    let chosen: Option<Vec<str>> = .None
+    if request.get_view("observe") is .Some(names) {
+        let listed = list_of(names)?
+        chosen = .Some([listed[i].as_str() ?? "" for i in 0..listed.len()])
+    }
+    if is_true(request, "motion") {
+        let at = symbol(game, "launch_component")?
+        for i in 0..CHANNELS.len() {
+            let name = "body.${CHANNELS[i]}"
+            let wanted = if chosen is .Some(names) { names.contains(name) } else { true }
+            if wanted { rows.push((name, exact_number(GameLibrary.component(at, game.world, i.to_u32()).to_f64())?)) }
+        }
+    }
+    let all = facts(rows)
+    let .Some(names) = chosen else { return all }
+    let out: Vec<(str, std.json.Value)> = []
+    for name in names { out.push((name.clone(), member(all, name)?.to_owned())) }
+    facts(out)
+}
+
+/// Saves the drawn triangle with its scale, for a picture of this frame.
+priv fn capture_triangle(game: Game, path: str) needs { std.sys.Fs } fails { Problem } {
+    let scale = game.scale.as_f64() ?? 1.0
+    let corners = game.triangle.clone()
+    let (x, y) = (corners[0].to_f64(), (corners[1].to_f64() + corners[3].to_f64()) / 2.0)
+    for i in 0..3u64 {
+        corners[i * 2] = (x + (corners[i * 2].to_f64() - x) * scale).to_f32()
+        corners[i * 2 + 1] = (y + (corners[i * 2 + 1].to_f64() - y) * scale).to_f32()
+    }
+    let out = std.bytes.Bytes.new()
+    for value in corners { out.push_u32_le(value.to_bits()) }
+    save_new_bytes(path, out.view_of())?
+}
+
+/// Runs the commands of one request in a new world. The answer has the rows, or null when each row
+/// already went out as a line.
+priv fn host_game(request: std.json.Value, answers: Answers) -> std.json.Value needs {
+    GameLibrary, std.sys.Clock, std.sys.Fs, std.sys.Stdio
+} fails { Problem } {
+    let game = load_game(text(request, "library"), text(request, "abi"))?
+    let marks = number(request, "markers")
+    if marks == 1 || marks > 16 { fail problem("invalid marker count") }
+    let marker: u64 = if marks > 0 { lookup_symbol(game.library, "bs_profile_read")? } else { 0 }
+    let commands = list_of(member(request, "commands")?)?
+    let surfaces = list_of(member(request, "surfaces")?)?
+    if commands.len() != surfaces.len() { fail problem("expected one surface for each command") }
+    if game.launch {
+        let version = GameLibrary.version(symbol(game, "launch_version")?)
+        if version != 65536 || GameLibrary.open(symbol(game, "launch_open")?, mut game.world) != 1 { fail problem("failed to initialize launch ABI") }
+    }
+    let start = whole(request, "restore_at")
+    let saved: Option<std.json.Value> = .None
+    if request.get_view("saved") is .Some(found) { if !found.is_null() { saved = .Some(found.to_owned()) } }
+    let outcome = try play_commands(mut game, request, commands, surfaces, start, saved, marker, marks, answers)
+    if game.launch {
+        if GameLibrary.close(symbol(game, "launch_close")?, mut game.world) != 1 { fail problem("cannot close world") }
+    }
+    outcome?
+}
+
+priv fn play_commands(mut game: Game, request: std.json.Value, commands: buf<std.json.Value>, surfaces: buf<std.json.Value>, start: Option<u64>, saved: Option<std.json.Value>, marker: u64, marks: u64, answers: Answers) -> std.json.Value needs {
+    GameLibrary, std.sys.Clock, std.sys.Fs, std.sys.Stdio
+} fails { Problem } {
+    if saved is .Some(state) { load_world(mut game, state, start ?? 0)? }
+    let save_at = whole(request, "save_at")
+    let profiled = is_true(request, "profile")
+    let capture = text(request, "capture")
+    let capture_at = whole(request, "capture_at") ?? (commands.len() - std.num.min(1, commands.len()))
+    let rows: Vec<std.json.Value> = []
+    let saves: Vec<std.json.Value> = []
+    let save: Option<std.json.Value> = .None
+    for i in 0..commands.len() {
+        if saved.is_some() && i < (start ?? 0) { continue }
+        if game.launch {
+            if save_at == Option.Some(i) { save = .Some(save_world(game, i)?) }
+            if saved.is_none() && start == Option.Some(i) { restore_world(mut game)? }
+        }
+        let began = std.sys.Clock.now()
+        let command = commands[i]
+        if command.get_view("input").is_some() { fail problem("use a custom adapter for custom commands") }
+        if command.get_view("move") is .Some(place) { game.pointer = place.to_owned() }
+        if is_true(command, "click") { game.pointer = array([count(320), count(200)]) }
+        if command.get_view("content") is .Some(content) { apply_content(mut game, content)? }
+        // Mark 17 clears the marks, and mark 16 counts those of this step.
+        if profiled && marker != 0 { let _ = GameLibrary.mark(marker, 17) }
+        let sent = std.sys.Clock.now()
+        let (width, height) = (float_at(surfaces[i], 0)?.to_u64(), float_at(surfaces[i], 1)?.to_u64())
+        let place = drive_game(mut game, command, width, height)?
+        let row = observed(game, request, i + 1, width, height, place)?
+        if capture != "" && i == capture_at { capture_triangle(game, capture)? }
+        if is_true(request, "save_pointer") {
+            saves.push(facts([
+                ("snapshot", word(POINTER_SAVE)), ("frames", count(i + 1)), ("generation", count(game.generation)), ("scale", game.scale.clone()),
+                ("pointer", game.pointer.clone()),
+            ]))
+        }
+        if answers is .Document {
+            rows.push(row)
+            continue
+        }
+        if profiled {
+            let elapsed = std.sys.Clock.now() - sent
+            let times: Vec<std.json.Value> = []
+            if marker != 0 && GameLibrary.mark(marker, 16) == marks {
+                for k in 0..marks { times.push(count(GameLibrary.mark(marker, k.to_u32()))) }
+            }
+            row = array([row, count(sent - began), count(elapsed), array(times)])
+        }
+        say(canonical(row))?
+    }
+    if game.launch && save_at == Option.Some(commands.len()) { save = .Some(save_world(game, commands.len())?) }
+    if answers is .Lines { return .Null }
+    if save is .Some(state) { return facts([("rows", array(rows)), ("checkpoint", state)]) }
+    if is_true(request, "save_pointer") { return facts([("rows", array(rows)), ("checkpoints", array(saves))]) }
+    array(rows)
+}
+
+/// `--host` answers one request. With `--rows`, each row goes out before the next command. With
+/// `--batch`, each input line is a request and gets one line.
+priv fn host(args: Vec<str>) needs { GameLibrary, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    if args.contains("--batch") {
+        let pending = std.bytes.Bytes.new()
+        while true {
+            let bytes = pending.view_of()
+            let end: u64 = 0
+            while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+            if end < bytes.len() {
+                say(canonical(host_game(parse(take_line(mut pending, end, 1))?, .Document)?))?
+                continue
+            }
+            let size = try { std.sys.Stdio.read_in_max(mut pending, 65536)? } catch { e => fail unusable(e) }
+            if size == 0 { return }
+        }
+    }
+    let given = try { std.sys.Stdio.read_all_bytes(LINE_LIMIT)? } catch { e => fail unusable(e) }
+    let request = parse(try { given.to_str()? } catch { std.Malformed { .. } => fail problem("the request is not UTF-8") })?
+    if args.contains("--rows") {
+        let _ = host_game(request, .Lines)?
+        return
+    }
+    say(canonical(host_game(request, .Document)?))?
+}

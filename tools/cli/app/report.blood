@@ -97,6 +97,11 @@ priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, aga
     let .Some(folder) = project else { return [] }
     match why.code {
         "scenario_failed" | "replay_diverged" | "unsupported_host" => [again.clone()],
+        "stale_artifact" => {
+            let rebuild = again.clone()
+            rebuild[1] = "build"
+            [rebuild]
+        },
         "compiler_failed" => [step(cli, "doctor", folder), step(cli, if command == "test" { "test" } else { "check" }, folder)],
         "missing_file" | "process_failed" | "probe_failed" => [step(cli, "doctor", folder)],
         _ => [step(cli, "describe", folder)],

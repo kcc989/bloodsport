@@ -1,0 +1,261 @@
+/// `bloodsport seek` for physics projects: the paths run in the native build that `--build` names.
+namespace bs_cli
+
+/// A physics project with its trusted native build.
+priv struct Scene { folder: str, library: str }
+
+/// A host process that answers one path after another.
+priv struct SceneWorker { child: std.sys.IoChild, pending: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// The rows of a path, and the save after it.
+priv struct SceneRun { ticks: Vec<std.json.Value>, save: Option<std.json.Value> }
+
+priv const MAX_BROWSER_COMMANDS: u64 = 128
+priv const WORKER_REPLY: u64 = 2 << 20
+
+/// Checks commands for a controlled host. `input` commands are private to an application.
+priv fn check_host_commands(commands: std.json.Value) fails { Problem } {
+    if !commands.is_array() || commands.len() < 1 || commands.len() > MAX_BROWSER_COMMANDS || canonical(commands).len() > 65536 {
+        fail problem("expected 1..128 commands up to 64 KiB")
+    }
+    let known: Vec<str> = ["key", "steps", "move", "click", "content", "input"]
+    let rows = list_of(commands)?
+    for i in 0..rows.len() {
+        let command = rows[i]
+        let steps = whole(command, "steps") ?? 0
+        let valid = command.is_object() && steps >= 1 && steps <= 8
+        if command is .Object { keys: names, .. } {
+            for j in 0..names.len() { valid = valid && known.contains(names[j]) }
+        }
+        if command.get_view("key") is .Some(key) { valid = valid && (key.is_null() || key.as_str() == Option.Some("Space")) }
+        if command.get_view("click") is .Some(click) { valid = valid && click.as_bool().is_some() }
+        if !valid { fail problem("invalid browser command") }
+        if command.get_view("move") is .Some(place) {
+            let inside = place.is_array() && place.len() == 2
+            if inside {
+                let pair = list_of(place)?
+                inside = is_integer(pair[0]) && is_integer(pair[1]) && (pair[0].as_u64() ?? 640) < 640 && (pair[1].as_u64() ?? 400) < 400
+            }
+            if !inside { fail problem("pointer outside 640x400 viewport") }
+        }
+        if command.get_view("input").is_some() { fail problem("use registered launch inputs") }
+    }
+}
+
+priv fn stale_build(why: str, artifact: str) -> Problem {
+    Problem {
+        message: "invalid physics build: $why", code: "stale_artifact",
+        details: facts([("backend", word("native")), ("artifact", word(artifact))]),
+    }
+}
+
+/// Checks that a native build of a source kit project is the one that its receipt describes.
+priv fn check_receipt(folder: str, config: std.json.Value) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let path = std.path.join(folder, "solver-build.json")
+    if !is_regular(path) || size_of(path)? > 65536 { fail stale_build("expected a local solver-build.json", "solver-build.json") }
+    let receipt = try { read_json(path)? } catch { _ => fail stale_build("solver-build.json is not JSON", "solver-build.json") }
+    for key in ["target", "kit", "application"] {
+        if receipt.get_view(key).is_none() {
+            fail stale_build("solver-build.json requires target, kit and application fields", "solver-build.json")
+        }
+    }
+    let target = native_target(folder)?
+    if text(receipt, "target") != target || !same(member(receipt, "kit")?, member(config, "kit")?) {
+        fail stale_build("solver-build.json target or source kit differs", "solver-build.json")
+    }
+    let library = std.path.join(folder, "libscene.so")
+    let current = is_regular(library)
+    if current {
+        let found = facts([("name", word("libscene.so")), ("sha256", word(file_digest(library)?))])
+        current = same(member(receipt, "application")?, found)
+    }
+    if !current { fail stale_build("libscene.so missing or differs from solver-build.json", "libscene.so") }
+}
+
+/// Opens the build of a physics project for a search, and gives its configuration a trace schema.
+priv fn open_scene(project: Project, options: SeekOptions) -> (Scene, std.json.Value) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let config = project.config.clone()
+    let native = if config.get_view("explorer") is .Some(explorer) { text(explorer, "native") } else { "" }
+    let given = options.build ?? ""
+    if given == "" || native != "launch.v1" || !is_true(config, "solver") || config.get_view("search").is_none() || options.capture {
+        fail problem("expected a registered launch project and native --build without capture")
+    }
+    let folder = resolve(given)?
+    let rule = member(config, "search")?
+    let diagnosis = member(config, "diagnosis")?
+    let kinds = member(diagnosis, "streams")?
+    if config.get_view("kit").is_some() { check_receipt(folder, config)? }
+    let library = std.path.join(folder, "libscene.so")
+    if !is_regular(library) { fail problem("expected a regular local launch build") }
+    if !same(member(rule, "checkpoint")?, member(diagnosis, "snapshot")?) { fail problem("incompatible launch checkpoint schema") }
+    let actions = member(rule, "actions")?
+    let commands: Vec<std.json.Value> = []
+    if actions is .Object { keys: names, .. } { for i in 0..names.len() { commands.push(member(actions, names[i])?.to_owned()) } }
+    check_host_commands(array(commands))?
+    let streams: Vec<(str, std.json.Value)> = []
+    let shown = list_of(member(rule, "observe")?)?
+    for i in 0..shown.len() {
+        let name = shown[i].as_str() ?? ""
+        let body = false
+        for channel in CHANNELS { body = body || name == "body.$channel" }
+        let kind: std.json.Value = if body { word("number") } else { member(kinds, name)?.to_owned() }
+        streams.push((name.clone(), facts([("kind", word("event")), ("per_tick", .Bool { value: true }), ("type", kind)])))
+    }
+    streams.push((text(rule, "legal"), facts([("kind", word("event")), ("per_tick", .Bool { value: true }), ("type", word("array"))])))
+    let schema = facts([("id", word("launch.public.1")), ("streams", facts(streams))])
+    check_schema(schema)?
+    let choices = list_of(member(rule, "choices")?)?
+    if choices.len() > MAX_CHOICES { fail problem("expected at most 32 legal action rules") }
+    for i in 0..choices.len() {
+        let _ = legal_names(member(choices[i], "names")?, rule)?
+        let when = member(choices[i], "when")?
+        let known = false
+        for j in 0..shown.len() { known = known || text(when, "stream") == (shown[j].as_str() ?? "") }
+        if !known || when.get_view("tick").is_some() { fail problem("legal action rules require public observations") }
+        check_assertion(with_member(when, "tick", count(0)), 1, schema)?
+    }
+    (Scene { folder, library }, with_member(config, "trace_schema", schema))
+}
+
+/// Starts the process that keeps the build loaded for all paths of one search. A program that is not
+/// a scene needs none.
+priv fn start_workers(scene: Option<Scene>) -> Vec<SceneWorker> needs { std.sys.Env, std.sys.Process } fails { Problem } {
+    let .Some(found) = scene else { return [] }
+    [SceneWorker { child: start_trial(own_program()?, ["--host", "--batch"], found.folder, trial_environment(.None))? }]
+}
+
+/// Ends the process, if there is one. It must have no fault left to report.
+priv fn stop_workers(move workers: Vec<SceneWorker>) needs { std.sys.Process } fails { Problem } {
+    let clean = true
+    for worker in move workers {
+        let SceneWorker { child, .. } = worker
+        child.close_stdin()
+        let ended = try child.wait_within(TRIAL_MS * 1_000_000)
+        child.abort()
+        clean = clean && ended is .Ok(.Some(.Code(0)))
+    }
+    if !clean { fail problem("physics worker failed") }
+}
+
+/// Sends one request to the process and waits for its answer.
+priv fn ask_worker(mut worker: SceneWorker, request: std.json.Value, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Signals
+} fails { Problem } {
+    let deadline = std.sys.Clock.now() + TRIAL_MS * 1_000_000
+    let invalid = "invalid physics worker response"
+    try { worker.child.write_all(std.bytes.of_str("${canonical(request)}\n"))? } catch { _ => fail problem("physics worker failed") }
+    let searched: u64 = 0
+    while true {
+        let bytes = worker.pending.view_of()
+        while searched < bytes.len() && bytes[searched] != '\n' { searched += 1 }
+        if searched < bytes.len() {
+            let answer = parse(take_line(mut worker.pending, searched, 1))?
+            if worker.pending.len() > 0 { fail problem(invalid) }
+            return answer
+        }
+        if searched > WORKER_REPLY { fail problem(invalid) }
+        let stop = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+        if stop is .Some(signal) { fail interrupted(signal) }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail problem("physics trial timed out") }
+        let pause = std.num.min(deadline - now, 25_000_000)
+        let read: Option<u64> = try { .Some(worker.child.read_stdout_within(mut worker.pending, pause)?) } catch { e => no_data(e)? }
+        if read == Option.Some(0) { fail problem("physics worker failed") }
+    }
+    .Null
+}
+
+/// Asks a new host process for one document.
+priv fn ask_host(request: std.json.Value, folder: str, timeout_ms: u64, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let state = progress(canonical(request), timeout_ms)
+    let child = start_trial(own_program()?, ["--host"], folder, trial_environment(.None))?
+    let outcome = try read_answer(mut child, mut state, watcher)
+    child.abort()
+    parse(outcome?)?
+}
+
+priv fn read_answer(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let .Some(line) = next_line(mut child, mut state, watcher)? else { fail malformed(state, "incomplete adapter trace") }
+    if next_line(mut child, mut state, watcher)?.is_some() { fail malformed(state, "too many adapter ticks") }
+    line
+}
+
+/// Runs the actions of `path` after the save `prior`. `workers` has the process that keeps
+/// the build loaded, or none. That process also gives the save after the path.
+priv fn run_scene(mut workers: Vec<SceneWorker>, scene: Scene, contract: Contract, path: Vec<str>, prior: Option<std.json.Value>, watcher: std.sys.SignalWatcher) -> SceneRun needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let commands: Vec<std.json.Value> = []
+    let surfaces: Vec<std.json.Value> = []
+    let actions = member(contract.rule, "actions")?
+    let steps: u64 = 0
+    for name in path {
+        let command = member(actions, name)?
+        steps += number(command, "steps")
+        commands.push(command.to_owned())
+        surfaces.push(array([count(576), count(220)]))
+    }
+    let start = if prior.is_some() { path.len() - 1 } else { 0 }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("library", word(scene.library)), ("abi", word("launch.v1")), ("motion", .Bool { value: true }),
+        ("observe", array([word(name) for name in contract.observe])), ("commands", array(commands)), ("surfaces", array(surfaces)),
+    ]
+    if prior is .Some(state) { rows.append_move([("saved", state.clone()), ("restore_at", count(start))]) }
+    let save: Option<std.json.Value> = .None
+    let found: std.json.Value = .Null
+    if !workers.is_empty() {
+        rows.push(("save_at", count(path.len())))
+        let answer = ask_worker(mut workers[0], facts(rows), watcher)?
+        let state = member(answer, "checkpoint")?
+        let size = text(state, "data").len()
+        if text(state, "snapshot") != text(contract.rule, "checkpoint") || whole(state, "frames") != Option.Some(path.len())
+            || whole(state, "tick") != Option.Some(steps) || size == 0 {
+            fail problem("invalid launch checkpoint")
+        }
+        save = .Some(state.to_owned())
+        found = member(answer, "rows")?.to_owned()
+    } else { found = ask_host(facts(rows), scene.folder, TRIAL_MS, watcher)? }
+    let values = list_of(found)?
+    if values.len() != path.len() - start { fail problem("invalid branch length") }
+    let ticks: Vec<std.json.Value> = []
+    for i in 0..values.len() { ticks.push(scene_tick(contract, values[i], start + i)?) }
+    SceneRun { ticks, save }
+}
+
+priv fn event_of(name: str, tick: u64, value: std.json.Value) -> std.json.Value {
+    facts([("stream", word(name)), ("kind", word("event")), ("tick", count(tick)), ("value", value.clone())])
+}
+
+/// The observations of one command as a tick, with the actions that are legal after it.
+priv fn scene_tick(contract: Contract, row: std.json.Value, tick: u64) -> std.json.Value fails { Problem } {
+    let streams: Vec<std.json.Value> = []
+    for name in contract.observe { streams.push(event_of(name, tick, member(row, name)?)) }
+    let seen: Vec<std.json.Value> = [facts([("streams", array(streams))])]
+    let names = member(contract.rule, "initial")?.to_owned()
+    let choices = list_of(member(contract.rule, "choices")?)?
+    for i in 0..choices.len() {
+        let rule = with_member(member(choices[i], "when")?, "tick", count(0))
+        if evaluate(array([rule]), seen)?[0].pass {
+            names = member(choices[i], "names")?.to_owned()
+            break
+        }
+    }
+    streams.push(event_of(text(contract.rule, "legal"), tick, names))
+    let sample = facts([("tick", count(tick)), ("streams", array(streams))])
+    check_tick(contract.schema, sample, tick)?
+    sample
+}
+
+/// Runs a path from the start in a new process, without saves.
+priv fn prove_scene(scene: Scene, contract: Contract, path: Vec<str>, watcher: std.sys.SignalWatcher) -> Vec<std.json.Value> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let workers = start_workers(.None)?
+    let found = try run_scene(mut workers, scene, contract, path, .None, watcher)
+    stop_workers(move workers)?
+    found?.ticks.clone()
+}

@@ -2,13 +2,12 @@
 import hashlib
 import json
 import math
-from pathlib import Path
 import platform
 import subprocess
-import sys
 
 import adapters
 import explorer
+import native_host
 import parity
 import portable
 
@@ -73,8 +72,8 @@ def run(args, folder, config, tmp):
         raise ValueError("supply an explicit trusted native adapter")
     portable.build(folder, config, tmp / "linux", native=True)
     library = tmp / "linux" / ("lib" + config["module"] + ".so")
-    driver = args.adapter.resolve(strict=True) if args.adapter else Path(__file__).with_name("replay_host.py")
-    command = [driver] if args.adapter else [sys.executable, "-I", driver]
+    driver = args.adapter.resolve(strict=True) if args.adapter else native_host.PROGRAM
+    command = [driver] if args.adapter else [driver, "--host"]
     payload = dict(abi=abi, library=str(library), commands=commands, surfaces=surfaces)
     if args.pixels:
         if args.adapter or args.pixels.exists() or "capture" not in report:

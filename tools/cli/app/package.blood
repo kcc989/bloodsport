@@ -1,5 +1,7 @@
 Package {
     name: "bs_cli"
     entry: "bs_cli.main"
+    // `--host` loads the native library of a game.
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect"] }
     caps: [.Net, .Clock, .Env, .Fs, .Process, .Stdio]
 }

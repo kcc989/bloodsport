@@ -297,7 +297,7 @@ priv enum Verb {
         @cli.Command(positional: true, help: "Saved reports")
         reports: Vec<str>,
     },
-    /// Try registered legal actions toward a public objective. Browser projects: Python
+    /// Try registered legal actions toward a public objective
     Seek {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,
@@ -313,7 +313,7 @@ priv enum Verb {
         budget: i64,
         @cli.Command(help: "Restore each parent path from its local save")
         checkpoint: bool,
-        @cli.Command(help: "Trusted native launch build for a physics project (Python)")
+        @cli.Command(help: "Trusted native launch build for a physics project")
         build: Option<str>,
         @cli.Command(help: "Save a picture of each step from the indexed_frame registration")
         capture: bool,
@@ -528,7 +528,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
-        .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
+        .Seek { .. } => true,
     }
 }
 
@@ -621,6 +621,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
+        // Only an old build has a repair, which is a new build. See `recovery`.
+        .Seek { build: old, .. } => if old is .Some(folder) { out.append_move(["--target", "native", "--output", "${absolute(folder)?}.rebuilt"]) },
         // A build only names its target when the other target cannot work.
         .Build { output, target, .. } => out.append_move(["--target", target.clone() ?? "native", "--output", absolute(output)?]),
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
@@ -679,7 +681,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--assertions", assertions)?
         },
         .Api { .. } | .New { .. } | .Kit { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
-            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
@@ -882,9 +884,8 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if count_true([interactive, actions.is_some(), saved.is_some()]) > 1 {
                 fail misuse("use one of --interactive, --actions and --replay")
             }
-            if scene.is_some() { fail unsupported("--build requires a physics project", open_project(project ?? "")?.config) }
             seek(project ?? "", SeekOptions {
-                objective: objective.clone(), policies: policy.clone(), seeds: seed.clone(), steps, budget, checkpoint, capture,
+                objective: objective.clone(), policies: policy.clone(), seeds: seed.clone(), steps, budget, checkpoint, build: scene.clone(), capture,
                 output: output.clone(), interactive, actions: actions.clone(), replay: saved.clone(),
             })?
             .None
@@ -1049,6 +1050,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--route" { return route(args.slice(1, args.len())) }
+        if args.len() > 0 && args[0] == "--host" {
+            let outcome = provide { std.Unsafe } { provide { GameLibrary } { try host(args) } }
+            if outcome is .Err(why) {
+                std.sys.Stdio.eprintln("bloodsport: ${why.message}")
+                return 1
+            }
+            return 0
+        }
         try {
             let options = cli.parse<Options>(paired(args))?
             run(options)?

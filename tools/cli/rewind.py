@@ -6,8 +6,6 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import subprocess
-import sys
 import tempfile
 from threading import Thread
 
@@ -15,8 +13,8 @@ from adapters import canonical
 from diagnose import digest, write
 import explorer
 import diagnostics
+import native_host
 from portable_build import SYSTEM, WASM
-from host_diagnosis import DRIVER
 import parity
 import portable
 import projects
@@ -57,7 +55,7 @@ def identity(build, backend, config):
     if (not build.is_dir() or any((build / name).is_symlink() or not (build / name).is_file() for name in paths)
             or backend == "web" and any(p.is_symlink() for p in build.rglob("*"))):
         raise ValueError("expected a regular local launch build")
-    host = DRIVER if backend == "native" else Path(explorer.__file__)
+    host = native_host.PROGRAM if backend == "native" else Path(explorer.__file__)
     return dict(backend=backend, arch=platform.machine(), os=platform.system(),
                 snapshot=config["diagnosis"]["snapshot"], registration_sha256=parity.sha(config),
                 host_sha256=digest(host), files_sha256={name: digest(build / name) for name in paths})
@@ -126,8 +124,7 @@ def execute(backend, build, config, commands, at, saved=None):
     request = dict(library=str(build / "libscene.so"), abi="launch.v1", commands=commands, motion=True,
                    surfaces=[[576, 220]] * len(commands), saved=saved,
                    save_at=None if saved else at, restore_at=at if saved else None)
-    result = json.loads(subprocess.check_output([sys.executable, "-I", DRIVER], cwd=build,
-                        input=canonical(request).encode(), timeout=30))
+    result = native_host.sample(request, cwd=build)
     return dict(rows=result) if saved else result
 
 

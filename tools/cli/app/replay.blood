@@ -117,7 +117,7 @@ priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.Sig
     let environment = trial_environment(trial.frames)
     let state = progress(message, trial.timeout_ms)
     state.output_limit = trial.output_limit
-    let child = start_trial(program, source.folder, environment)?
+    let child = start_trial(program, [], source.folder, environment)?
     let outcome = if older { try collect_older(mut child, mut state, trial, watcher) }
         else { try collect(mut child, mut state, trial, watcher) }
     child.abort()
