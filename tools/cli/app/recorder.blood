@@ -15,10 +15,7 @@ priv fn recorder_files(root: str, examples: Vec<str>) -> Vec<str> needs { std.sy
         match example {
             // The console of this example starts the run and replay commands.
             "rail" => {
-                out.append_cloned([
-                    "bloodsport", "players/transport.py", "adapters.py", "diagnostics.py", "lifecycle.py", "portable.py", "portable_build.py",
-                    "projects.py", "scenarios.py",
-                ])
+                out.push("bloodsport")
                 out.append_move(below("app", blood_files("$root/tools/cli/app")?))
                 out.append_move(below("rail", ["console.py", "check_panel.py", "panel.c", "panel.html", "view.blood.in"]))
             },

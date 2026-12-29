@@ -11,11 +11,12 @@ import json
 import os
 import sys
 from pathlib import Path
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from time import perf_counter_ns
 from urllib.parse import unquote, urlsplit
 
-import portable
 
 # Only the named numbers and the marks leave the page.
 STEP = """([command, names, count]) => {
@@ -244,7 +245,7 @@ def main():
         if mode:
             asyncio.run(control(lambda engine, _: LivePage(engine, site, mode == ["--live-edit"])))
             return
-        with portable.server(site, 0) as server:
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site)) as server:
             Thread(target=server.serve_forever, daemon=True).start()
             url = f"http://127.0.0.1:{server.server_port}/"
             try:

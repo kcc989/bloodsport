@@ -18,35 +18,25 @@ inspects it and verifies the repair against recorded inputs.
 | Check application rules | [Audit telemetry](AUDIT.md) · [Explore legal actions](SEEK.md) · [Branch a physics save](REWIND.md) |
 | Register your own adapters | [Renderer](#register-a-renderer) · [Observations and input](#register-observations-and-input-scenarios) |
 
-## Commands in Blood
+## The command program
 
-The commands moved from Python to Blood. The Blood program is in
-[`app`](app). `tools/cli/bloodsport` builds it into `target/bloodsport-cli` on
-first use and after a source change. These commands need only Bash and Blood
-with its linker:
+The commands are a Blood program in [`app`](app). `tools/cli/bloodsport` builds
+it into `target/bloodsport-cli` on first use and after a source change. The
+commands need only Bash and Blood with its linker.
 
-- `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`,
-  `fuzz`, `session`, `play`, `explore`, `seek`, `audit`, `diagnose`,
-  `rewind`, `live`, `reproduce`
-- `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`,
-  `export-repro`, `manifolds`
+Native builds of controlled projects run in a separate process of the same
+program (`--host`, see [`native_host.blood`](app/native_host.blood)). The example
+players start it through [`native_host.py`](native_host.py).
 
-These are all the commands. [`commands.py`](commands.py) has none left: it only
-prints the error for an unknown command.
+Commands that use a browser also need Python 3.10+ with Playwright, because
+Playwright has no Blood version: `explore`, `live`, `diagnose` with a browser
+host, and `audit` and `rewind` with `--backend web`. The small program
+[`browser_driver.py`](browser_driver.py) starts Chromium, sends the commands to the
+page and writes one line for each step. The Blood program checks each line,
+decides what a failure is and stops the driver (see
+[`controlled.blood`](app/controlled.blood)).
 
-Native builds of controlled projects run in a separate process of the Blood
-program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
-commands use it too, through [`native_host.py`](native_host.py).
-
-`explore`, `live`, `audit --backend web`, `rewind --backend web` and `diagnose` with a browser host need Python 3.10+ with Playwright, because Playwright has
-no Blood version. The small program [`browser_driver.py`](browser_driver.py) starts
-Chromium, sends the commands to the page and writes one line for each step. The
-Blood program checks each line, decides what a failure is and stops the driver
-(see [`controlled.blood`](app/controlled.blood)). The other commands that use a
-page can move with the same program.
-
-To move a command, add it to `Verb` in `app/main.blood` and to the list in
-`tools/cli/bloodsport`, and delete the Python version when no other command uses it. Run `blood test tools/cli/app`,
+To add a command, add it to `Verb` in `app/main.blood`. Run `blood test tools/cli/app`,
 `python3 tools/cli/test_api.py` and `python3 tools/cli/test_projects.py`.
 
 ## Report failures to an agent

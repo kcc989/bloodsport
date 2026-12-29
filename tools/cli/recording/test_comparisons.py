@@ -1,6 +1,7 @@
 """Black-box comparison checks. Run from tools/cli with python3 -m unittest recording.test_comparisons."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -35,7 +36,7 @@ async def transport(inputs, cases, field):
             flags.extend(["--compare",alias])
             if alias!="scalar_only":
                 flags.extend(["--compare-frames",alias])
-    server = StdioServerParameters(command=sys.executable,args=flags,env={"PATH":""})
+    server = StdioServerParameters(command=sys.executable,args=flags,env={"PATH":os.defpath})
     async with stdio_client(server) as (reader,writer):
         async with ClientSession(reader,writer) as client:
             await client.initialize()
