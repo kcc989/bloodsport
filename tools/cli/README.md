@@ -28,7 +28,7 @@ with its linker:
 | Command | In Blood | Still in Python 3.10+ |
 | --- | --- | --- |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `seek`, `audit` | All | None |
+| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `explore`, `seek`, `audit` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
@@ -39,7 +39,7 @@ Native builds of controlled projects run in a separate process of the Blood
 program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
 commands use it too, through [`native_host.py`](native_host.py).
 
-`audit --backend web` needs Python 3.10+ with Playwright, because Playwright has
+`explore` and `audit --backend web` need Python 3.10+ with Playwright, because Playwright has
 no Blood version. The small program [`browser_driver.py`](browser_driver.py) starts
 Chromium, sends the commands to the page and writes one line for each step. The
 Blood program checks each line, decides what a failure is and stops the driver

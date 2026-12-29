@@ -1,0 +1,271 @@
+/// `bloodsport explore`: seeded or given commands for the page of a controlled project. Each sequence
+/// runs twice in new pages. The registered counters and ranges must hold after each command, and both
+/// runs must agree. The first failure is reduced and saved.
+namespace bs_cli
+
+priv struct ExploreOptions {
+    /// One of these two selects the commands.
+    seed: Option<str>,
+    inputs: Option<str>,
+    cases: i64,
+    steps: i64,
+    /// Most deletions to try on a failure.
+    shrink: i64,
+    /// The number of commands to time.
+    profile_frames: i64,
+    /// Save the picture of the reduced failure.
+    capture_failure: bool,
+    on_failure: Option<str>,
+}
+
+/// One sequence. `index` is the command of the failure, or the last one, when the page got that far.
+priv struct Exploration { run: PageRun, index: Option<u64> }
+
+/// Deletions to try on a failed sequence: parts of `size` commands from `at` on, then smaller parts.
+priv struct Cuts { commands: Vec<std.json.Value>, size: u64, at: u64 = 0, attempts: u64 = 0, budget: u64 }
+
+/// The times of the first commands, for the report.
+priv struct Profile { limit: u64, samples: Vec<std.json.Value> = [] }
+
+/// Checks the registration that says what a page must observe.
+priv fn check_contract(contract: std.json.Value) fails { Problem } {
+    let ranges: std.json.Value = if contract.get_view("ranges") is .Some(found) { found.to_owned() } else { .Null }
+    if text(contract, "protocol") != PAGE_FORMAT || text(contract, "frame") == "" || text(contract, "tick") == "" || !ranges.is_object() || ranges.len() == 0 {
+        fail problem("expected a registered browser contract")
+    }
+    if ranges is .Object { keys: names, values } {
+        for i in 0..names.len() {
+            let pair = items_of(values[i])
+            let valid = names[i] != "" && pair.len() == 2
+            for bound in pair { valid = valid && bound.is_number() }
+            if valid { valid = float_at(values[i], 0)? <= float_at(values[i], 1)? }
+            if !valid { fail problem("invalid inclusive observation range") }
+        }
+    }
+}
+
+/// The sequences that the options select.
+priv fn explored_commands(contract: std.json.Value, options: ExploreOptions) -> Vec<Vec<std.json.Value>> needs { std.sys.Fs } fails { Problem } {
+    let limits = "expected 1..16 cases, 1..128 steps, u64 seed, 0..12 shrink attempts"
+    let bounded = options.cases >= 1 && options.cases <= 16 && options.steps >= 1 && options.steps <= 128 && options.shrink >= 0 && options.shrink <= 12
+    if !bounded { fail problem(limits) }
+    let seed: u64 = 0
+    if options.seed is .Some(given) {
+        seed = try { std.num.parse_u64(given)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail problem(limits) }
+    }
+    if options.profile_frames < 0 || options.profile_frames > 128 { fail problem("expected 0..128 profiled frames") }
+    if options.capture_failure && options.on_failure.is_none() { fail problem("capture requires --on-failure") }
+    if options.on_failure is .Some(folder) { if exists(folder)? { fail problem("failure output already exists") } }
+    let corpus = if options.inputs is .Some(path) { read_json(resolve(path)?)? } else { member(contract, "corpus")?.to_owned() }
+    check_commands(corpus)?
+    let commands = items_of(corpus)
+    if options.inputs.is_some() { return [commands] }
+    let out: Vec<Vec<std.json.Value>> = []
+    for case in 0..options.cases.to_u64() {
+        out.push([commands[choice(seed, case, step, commands.len())].clone() for step in 0..options.steps.to_u64()])
+    }
+    out
+}
+
+/// The command of a failure in `run`, or the last command. A page that did not open has none.
+priv fn stop_of(run: PageRun, size: u64) -> Option<u64> {
+    let kind = text(run.failure, "kind")
+    if kind == "host" || kind == "timeout" { return if run.renderer == "" { .None } else { .Some(std.num.min(run.rows.len(), size - 1)) } }
+    if run.rows.is_empty() { .None } else { .Some(run.rows.len() - 1) }
+}
+
+priv fn try_page(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> Exploration needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    // The limit is for one run.
+    state.stdout = 0
+    let run = run_page(mut child, mut state, contract, commands, move extras, watcher)?
+    Exploration { run, index: stop_of(run, commands.len()) }
+}
+
+/// Runs the commands twice. The second run must have the same observations.
+priv fn try_twice(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, commands: Vec<std.json.Value>, case: u64, mut profile: Profile, watcher: std.sys.SignalWatcher) -> Exploration needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let first = try_page(mut child, mut state, contract, commands, [], watcher)?
+    for i in 0..first.run.times.len() {
+        if profile.samples.len() >= profile.limit { break }
+        let time = first.run.times[i].clone()
+        profile.samples.push(facts([
+            ("index", count(i)), ("case", count(case)), ("input_ns", count(time.input_ns)), ("step_roundtrip_ns", count(time.step_ns)),
+            ("validate_ns", count(time.check_ns)),
+        ]))
+    }
+    if !first.run.failure.is_null() { return first }
+    let second = try_page(mut child, mut state, contract, commands, [], watcher)?
+    if second.run.failure.is_null() { mark_divergence(mut second, first.run.rows) }
+    second
+}
+
+/// Makes the first row that differs from `before` the failure of `found`.
+priv fn mark_divergence(mut found: Exploration, before: Vec<std.json.Value>) {
+    for i in 0..std.num.min(before.len(), found.run.rows.len()) {
+        if same(before[i], found.run.rows[i]) { continue }
+        found.index = .Some(i)
+        found.run.failure = facts([("kind", word("divergence")), ("expected", before[i].clone()), ("actual", found.run.rows[i].clone())])
+        return
+    }
+}
+
+priv fn cuts_of(commands: Vec<std.json.Value>, index: u64, budget: u64) -> Cuts {
+    let kept = commands[0..(index + 1)].to_vec()
+    Cuts { commands: kept, size: (index + 1) / 2, budget }
+}
+
+/// The next shorter sequence to try.
+priv fn next_cut(mut cuts: Cuts) -> Option<Vec<std.json.Value>> {
+    while cuts.size > 0 && cuts.attempts < cuts.budget {
+        if cuts.at >= cuts.commands.len() {
+            cuts.size /= 2
+            cuts.at = 0
+            continue
+        }
+        let end = cuts.at + cuts.size
+        let shorter = [cuts.commands[i].clone() for i in 0..cuts.commands.len() if i < cuts.at || i >= end]
+        cuts.at = end
+        cuts.attempts += 1
+        return .Some(shorter)
+    }
+    .None
+}
+
+/// Continues from a shorter sequence that failed in the same way at `index`.
+priv fn keep_cut(mut cuts: Cuts, shorter: Vec<std.json.Value>, index: u64) {
+    cuts.commands = shorter[0..(index + 1)].to_vec()
+    cuts.size = std.num.min(cuts.size, cuts.commands.len() / 2)
+    cuts.at = 0
+}
+
+/// Whether a deletion can keep this failure: only a broken rule names what failed.
+priv fn is_broken_rule(failure: std.json.Value) -> bool { text(failure, "kind") == "progress" || text(failure, "kind") == "range" }
+
+/// The result as `trace.json` has it.
+priv fn explored_trace(found: Exploration) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("rows", array(found.run.rows)), ("failure", found.run.failure.clone())]
+    if found.run.renderer != "" { rows.push(("renderer", word(found.run.renderer))) }
+    if found.index is .Some(index) { rows.push(("index", count(index))) }
+    facts(rows)
+}
+
+/// Repeats the reduced failure and saves its picture in `folder`. Returns the facts of the picture.
+priv fn shoot_failure(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, commands: Vec<std.json.Value>, proof: std.json.Value, folder: str, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let last = commands.len() - 1
+    let again = try_page(mut child, mut state, contract, commands, [("capture_at", count(last))], watcher)?
+    if !same(explored_trace(again), proof) || again.run.capture.is_null() { fail problem("assertion changed during readback") }
+    let row = again.run.rows[last].clone()
+    let shot = page_shot(again.run.capture, row)?
+    save_new_bytes(std.path.join(folder, "browser.png"), shot.file)?
+    let info = shot.info.clone()
+    info.append_move([("proof", word(digest_value(proof)?)), ("index", count(last)), ("tick", member(row, text(contract, "tick"))?.to_owned())])
+    facts(info)
+}
+
+/// Runs all sequences until the first failure. Prints a report, and fails when a sequence failed.
+priv fn explore(path: str, options: ExploreOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let registered = project.config.get_view("explorer")
+    let contract: std.json.Value = if registered is .Some(found) { found.to_owned() } else { .Null }
+    if !(project.protocol is .Browser) || contract.is_null() {
+        fail Problem {
+            message: "project requires a browser explorer registration", code: "unsupported_capability",
+            details: facts([("protocol", member(project.config, "protocol")?.to_owned())]),
+        }
+    }
+    check_contract(contract)?
+    let batches = explored_commands(contract, options)?
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let site = "${scratch.path()}/web"
+    build_browser(project, site, false, false, watcher)?
+    let files: Vec<(str, std.json.Value)> = []
+    for name in files_below(site, "unexpected link in the build")? { files.push((name.clone(), word(file_digest(std.path.join(site, name))?))) }
+    let seed: std.json.Value = if options.seed is .Some(given) { count(std.num.parse_u64(given) ?? 0) } else { .Null }
+    let report: Vec<(str, std.json.Value)> = [
+        ("project", word(project.name)), ("seed", seed), ("contract", contract.clone()), ("files", facts(files)), ("mode", word("SwiftShader requested")),
+    ]
+    let state = browser_progress(PAGE_MS)
+    let child = start_browser(site)?
+    let outcome = try explore_all(mut child, mut state, contract, batches, options, mut report, watcher)
+    let clean = stop_browser(move child)
+    let failed = outcome?
+    if !clean { fail no_browser() }
+    say(canonical(facts(report)))?
+    if failed { fail negative() }
+}
+
+/// Adds the results to `report`. True when a sequence failed.
+priv fn explore_all(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, batches: Vec<Vec<std.json.Value>>, options: ExploreOptions, mut report: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> bool needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    report.push(("browser", word(browser_version(mut child, mut state, watcher)?)))
+    let profile = Profile { limit: options.profile_frames.to_u64() }
+    let cases: Vec<std.json.Value> = []
+    let failed: Option<Exploration> = .None
+    let last: u64 = 0
+    for case in 0..batches.len() {
+        last = case
+        let found = try_twice(mut child, mut state, contract, batches[case], case, mut profile, watcher)?
+        cases.push(facts([
+            ("index", count(case)), ("steps", count(batches[case].len())), ("inputs", word(digest_value(array(batches[case]))?)),
+            ("observations", word(digest_value(array(found.run.rows))?)),
+            ("renderer", if found.run.renderer == "" { .Null } else { word(found.run.renderer) }),
+        ]))
+        if !found.run.failure.is_null() {
+            failed = .Some(found)
+            break
+        }
+    }
+    report.push(("cases", array(cases)))
+    if profile.limit > 0 {
+        report.push(("profile", facts([("limit", count(profile.limit)), ("case", count(last)), ("samples", array(profile.samples))])))
+    }
+    let .Some(found) = failed else { return false }
+    let commands = batches[last].clone()
+    let failure = found.run.failure.clone()
+    let (reduced, proof, attempts) = (commands.clone(), found.clone(), 0u64)
+    if is_broken_rule(failure) {
+        let cuts = cuts_of(commands, found.index ?? 0, options.shrink.to_u64())
+        // Reductions are not in the profile.
+        let untimed = Profile { limit: 0 }
+        while next_cut(mut cuts) is .Some(shorter) {
+            let candidate = try_twice(mut child, mut state, contract, shorter, last, mut untimed, watcher)?
+            let other = candidate.run.failure.clone()
+            if text(other, "kind") != text(failure, "kind") || text(other, "stream") != text(failure, "stream") { continue }
+            keep_cut(mut cuts, shorter, candidate.index ?? 0)
+            proof = candidate
+        }
+        reduced = cuts.commands.clone()
+        attempts = cuts.attempts
+    }
+    let shown = explored_trace(proof)
+    report.append_move([
+        ("failure", failure.clone()), ("index", if found.index is .Some(index) { count(index) } else { .Null }), ("attempts", count(attempts)),
+        ("reduced_length", count(reduced.len())), ("reduced_sha256", word(digest_value(array(reduced))?)), ("proof_sha256", word(digest_value(shown)?)),
+    ])
+    let .Some(folder) = options.on_failure else { return true }
+    make_folder(folder)?
+    if options.capture_failure && is_broken_rule(proof.run.failure) {
+        match try shoot_failure(mut child, mut state, contract, reduced, shown, folder, watcher) {
+            .Ok(info) => report.push(("capture", info)),
+            .Err(why) => {
+                if why.signal.is_some() { fail why }
+                report.push(("capture_error", word(why.message)))
+            },
+        }
+    }
+    for (name, value) in [
+        ("report", facts(report)), ("inputs", array(commands)), ("trace", explored_trace(found)), ("reduced", array(reduced)), ("reduced-trace", shown),
+    ] { save_new(std.path.join(folder, "$name.json"), "${canonical(value)}\n")? }
+    true
+}
