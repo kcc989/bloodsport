@@ -93,6 +93,10 @@ to try the browser SDK outside this checkout.
 
 [Topple](examples/topple/README.md) is a one-button stacking game in the browser. It uses bbox3d physics, input, lit graphics and sound, and lists what a new SDK user found.
 
+## Play Volley
+
+[Volley](examples/volley/README.md) is 3D pong against five rivals, in the browser and in a native window. It uses physics, input, graphics commands with bloom, and sound, and lists what was hard for a new SDK user.
+
 ## Compose a small application
 
 Use [the project CLI](tools/cli/README.md) to create a minimal, observable, graphics or physics workspace. For optional native libraries and browser testing see the [Debian setup](docs/VALIDATION.md#reproduce-the-manual-suite).

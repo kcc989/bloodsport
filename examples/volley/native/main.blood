@@ -1,0 +1,189 @@
+/// Volley in a window: `volley [--demo] [--seconds N]`.
+/// VOLLEY_FILES is the folder with the shaders. Without it, they come from target/volley/web.
+namespace volley_native
+
+bundle Windowed = { audio_sdl.Host, bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+const NAMES: [str; 5] = ["Pip", "Moss", "Rook", "Vesper", "Halo"]
+const BLOCK: u32 = 256
+
+struct Options { demo: bool = false, seconds: u64 = 0 }
+
+priv fn options() -> Options needs { std.sys.Env } fails { Failed } {
+    let o = Options {}
+    let i = 0u64
+    while std.sys.Env.arg(i) is .Some(word) {
+        i += 1
+        match word {
+            "--demo" => o.demo = true
+            "--seconds" => {
+                o.seconds = std.num.parse_u64(std.sys.Env.arg(i) ?? "") ?? 0
+                i += 1
+            }
+            _ => fail Failed { what: "unknown option $word" }
+        }
+    }
+    o
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { audio_sdl.Host, bgpu.Gpu, platform_native.Host, std.Log.Null } {
+        try {
+            run()?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Volley stopped: $what")
+            1
+        } }
+    } }
+}
+
+priv fn read_shaders() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    let folder = std.sys.Env.var("VOLLEY_FILES") ?? "target/volley/web"
+    let out: Vec<str> = []
+    for name in ["court", "sparks", "bloom_extract", "bloom_reduce", "bloom_expand", "bloom_grade"] {
+        let path = "$folder/$name.wgsl"
+        out.push(try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } })
+    }
+    out
+}
+
+/// The voices of the game and the queue of the sound device. The game also runs without a device.
+struct Sound { mixer: bloodsport.audio.Mixer, device: Option<audio_sdl.Device>, bus: audio.Buffer }
+
+priv fn Sound.open() -> Sound needs { audio_sdl.Host } fails { Failed } {
+    let clips: Vec<audio.Buffer> = []
+    for i in 0u32..volley.CLIPS {
+        let mono: Vec<f32> = Vec.filled(volley.clip_frames(i).to_u64(), 0.0)
+        expect(volley.write_clip(i, mut mono), "a sound is not correct")?
+        let clip = audio.Buffer.silent(volley.RATE, mono.len())
+        for k in 0u64..mono.len() {
+            clip.samples[2 * k] = mono[k]
+            clip.samples[2 * k + 1] = mono[k]
+        }
+        clips.push(move clip)
+    }
+    let .Some(mixer) = bloodsport.audio.mixer(1, 0, 24, move clips) else { fail Failed { what: "no sound mixer" } }
+    let device = audio_sdl.open()
+    if device is .Some(d) { let _ = d.resume() }
+    Sound { mixer: move mixer, device, bus: audio.Buffer.silent(volley.RATE, BLOCK.to_u64()) }
+}
+
+priv fn Sound.cue(mut s: Sound, seen: u32, app: volley.App) {
+    let place = bloodsport.audio.Position { x: 1.5 * app.game.at.x / volley.WIDE, z: -1.5 }
+    for flag in [volley.HIT, volley.RETURNED, volley.WALL, volley.SCORED, volley.CONCEDED, volley.SERVED, volley.WON, volley.LOST] {
+        if seen & flag == 0 { continue }
+        let .Some((clip, gain)) = volley.clip_for(flag, app.game.rally) else { continue }
+        if s.mixer.play(clip.to_u64(), s.mixer.frame(), gain) is .Some(voice) {
+            let _ = s.mixer.place(voice, .Some(bloodsport.audio.Emitter { position: place }))
+        }
+    }
+}
+
+/// Keep about 40 ms in the queue of the device.
+priv fn Sound.feed(mut s: Sound) needs { audio_sdl.Host } {
+    let .Some(device) = s.device else { return }
+    while true {
+        let ready = match device.refill(2048, BLOCK) { .Ready(n) => n > 0, _ => false }
+        if !ready { return }
+        for i in 0u64..s.bus.samples.len() { s.bus.samples[i] = 0.0 }
+        if !s.mixer.mix(s.mixer.frame(), mut s.bus) { return }
+        for i in 0u64..s.bus.samples.len() { s.bus.samples[i] = std.num.clamp(s.bus.samples[i], -1.0f32, 1.0f32) }
+        if !(device.submit(s.bus.samples) is .Queued) { return }
+    }
+}
+
+priv fn title(app: volley.App) -> str {
+    let g = app.game
+    let name = NAMES[g.level.to_u64()]
+    let text = match g.phase {
+        .Serve => if g.server == 0 { "click or Space to serve" } else { "$name serves" }
+        .Play => "rally ${g.rally}"
+        .Point => "next point"
+        .Won => "you beat $name - click for the next match"
+        .Lost => "$name wins - click for another match"
+    }
+    "Volley - You ${g.score[0]} : ${g.score[1]} $name - $text"
+}
+
+priv fn run() needs { Windowed } fails { Failed } {
+    let o = options()?
+    let shaders = read_shaders()?
+    let seed = std.perf.now_ns() & 0xffffffffu64
+    let .Some(app) = volley.App.open(if o.demo { 3 } else { seed.to_u32() }, 0, o.demo) else { fail Failed { what: "no physics world" } }
+    let .Some(window) = platform_native.open(platform.Window { width: 1200, height: 750 }) else { fail Failed { what: "no window" } }
+    let done = try { show(window, mut app, shaders, o)? }
+    platform_native.close(move window)
+    let _ = app.close()
+    done?
+}
+
+priv fn show(window: platform_native.Handle, mut app: volley.App, shaders: Vec<str>, o: Options) needs { Windowed } fails { Failed } {
+    let sound = Sound.open()?
+    let screen = match move try { gfx_window.Screen.open(window)? } {
+        .Ok(s) => move s
+        .Err(e) => fail Failed { what: e.text() }
+    }
+    let table = gfx_native.Commands.new(screen.format(), 1, 1)
+    let done = try { play(window, mut app, mut sound, mut screen, mut table, shaders, o)? }
+    table.close(screen.gpu.device)
+    screen.close()
+    if sound.device is .Some(d) { let _ = d.close() }
+    done?
+}
+
+priv fn play(window: platform_native.Handle, mut app: volley.App, mut sound: Sound, mut screen: gfx_window.Screen, mut table: gfx_native.Commands, shaders: Vec<str>, o: Options) needs { Windowed } fails { Failed } {
+    let ops = Vec.filled(volley.OPS, gfx.Command {})
+    let data: Vec<u32> = Vec.filled((volley.PAYLOAD / 4).to_u64(), 0)
+    let start = std.perf.now_ns()
+    let last = start
+    let frames = 0u64
+    let shown = ""
+    if platform_native.metrics(window) is .Some(m) { app.handle(input.Event { kind: .Resize, a: m.width, b: m.height, t_ns: 0 }) }
+    if !o.demo { let _ = platform_native.hide_cursor(window, true) }
+    while true {
+        while platform_native.poll(window) is .Some(e) {
+            if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) { return }
+            if e.kind is .Down && e.a == input.KEY_F { let _ = platform_native.fullscreen(window, !(platform_native.metrics(window) is .Some(m) && m.fullscreen)) }
+            app.handle(e)
+        }
+        let now = std.perf.now_ns()
+        let seen = app.advance((now - last).to_f32() / 1000000000.0)
+        last = now
+        expect(seen != volley.FAILED, "the physics step failed")?
+        if seen != 0 { sound.cue(seen, app) }
+        sound.feed()
+        let words = title(app)
+        if words != shown {
+            let _ = platform_native.set_title(window, words)
+            shown = words
+        }
+        if o.seconds > 0 && now - start > o.seconds * 1000000000 {
+            std.sys.Stdio.write_out("frames $frames in ${o.seconds} s, ticks ${app.game.ticks}, score ${app.game.score[0]}:${app.game.score[1]}\n") ?? ()
+            return
+        }
+        let .Some(size) = gfx_window.visible_size(window) else {
+            std.time.sleep(std.time.millis(10))
+            continue
+        }
+        let (width, height) = (size.pixel_width.to_u32(), size.pixel_height.to_u32())
+        match move try { screen.next(width, height)? } {
+            .Ok(frame) => {
+                table.width = width
+                table.height = height
+                let count = app.plan(width, height, mut ops, mut data)
+                let output = screen.gpu.device.create_view(frame.texture())
+                let drawn = count != 0 && table.issue(screen.gpu.device, ops[0..count.to_u64()], bgpu.bytes_of(data[..]), shaders, .Some(output))
+                screen.show(move frame)
+                expect(drawn, "the graphics commands were refused")?
+                frames += 1
+            }
+            .Err(.Timeout | .Occluded | .Outdated) => std.time.sleep(std.time.millis(4))
+            .Err(.Lost | .Validation) => fail Failed { what: "the window gave no frame" }
+        }
+    }
+}

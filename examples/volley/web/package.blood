@@ -1,0 +1,13 @@
+Package {
+    name: "volley_web"
+    deps: [
+        Dep { name: "volley", caps: [.Scheduler] }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+    ]
+    caps: [.Scheduler]
+    ffi: Ffi {
+        common: Link { ld_flags: ["--export-memory"] }
+        symbols: ["volley_*"]
+    }
+}

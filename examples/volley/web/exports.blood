@@ -1,0 +1,90 @@
+namespace volley_web
+
+// The browser calls these functions. std.hot keeps the App, and the browser gets a number for it. 0 is never valid.
+
+@export("volley_version")
+pub fn version() -> u32 { 65536 }
+
+@export("volley_open")
+pub fn open(seed: u32, level: u32, demo: u32) -> u64 {
+    match volley.App.open(seed, level, demo != 0) { .Some(app) => std.hot.box_new(move app), .None => 0 }
+}
+
+@export("volley_close")
+pub fn close(id: u64) -> i32 {
+    let .Some(app) = std.hot.try_box_take<volley.App>(id) else { return -2 }
+    if app.close() { 1 } else { -3 }
+}
+
+@export("volley_event")
+pub fn event(id: u64, tag: i32, a: i32, b: i32, device: u32, stamp: u64) -> i32 {
+    let .Some(e) = input.decode(tag, a, b, device.to_u64(), stamp) else { return 0 }
+    std.hot.try_with_box_mut<volley.App, i32>(id, { mut app =>
+        app.handle(e)
+        1
+    }) ?? -2
+}
+
+/// Let time pass. Returns the event flags. The top bit means failure.
+@export("volley_advance")
+pub fn advance(id: u64, seconds: f32) -> u32 {
+    std.hot.try_with_box_mut<volley.App, u32>(id, { mut app => app.advance(seconds) }) ?? volley.FAILED
+}
+
+/// 0 and 1 the score, 2 the rival, 3 the phase, 4 the rally, 5 the longest rally, 6 who serves, 7 ticks, 8 a digest of the exact state.
+@export("volley_status")
+pub fn status(id: u64, what: u32) -> u32 {
+    std.hot.try_with_box<volley.App, u32>(id, { app =>
+        let g = app.game
+        match what {
+            0 => g.score[0]
+            1 => g.score[1]
+            2 => g.level
+            3 => match g.phase { .Serve => 0u32, .Play => 1, .Point => 2, .Won => 3, .Lost => 4 }
+            4 => g.rally
+            5 => g.best
+            6 => g.server.to_u32()
+            7 => g.ticks
+            8 => app.digest()
+            _ => 0
+        }
+    }) ?? 0
+}
+
+/// Where the ball is from left to right, from -1 to 1. For sound.
+@export("volley_side")
+pub fn side(id: u64) -> f32 { std.hot.try_with_box<volley.App, f32>(id, { app => app.game.at.x / volley.WIDE }) ?? 0.0 }
+
+/// Write the graphics commands of one picture. Returns their number, or 0.
+@export("volley_plan")
+pub fn plan(id: u64, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
+    // The closure of try_with_box cannot write to the caller's slices, so take the App and put it back.
+    let .Some(app) = std.hot.try_box_take<volley.App>(id) else { return 0 }
+    let count = app.plan(width, height, mut ops, mut data)
+    let _ = std.hot.try_box_put(id, move app)
+    count
+}
+
+@export("volley_validate")
+pub fn validate(mut table: [gfx.Command], ops: [gfx.Command], bytes: u32, shaders: u32) -> bool {
+    gfx.validate_commands(mut table, ops, bytes, shaders)
+}
+
+/// 0 commands, 1 payload bytes, 2 clips.
+@export("volley_size")
+pub fn size(what: u32) -> u32 {
+    match what { 0 => volley.OPS.to_u32(), 1 => volley.PAYLOAD, 2 => volley.CLIPS, _ => 0 }
+}
+
+@export("volley_clip_frames")
+pub fn clip_frames(clip: u32) -> u32 { volley.clip_frames(clip) }
+
+@export("volley_clip")
+pub fn clip(clip: u32, mut out: [f32]) -> bool { volley.write_clip(clip, mut out) }
+
+/// The clip for an event flag, plus 1, or 0.
+@export("volley_cue")
+pub fn cue(flag: u32, rally: u32) -> u32 { match volley.clip_for(flag, rally) { .Some((clip, _)) => clip + 1, .None => 0 } }
+
+@export("volley_cue_gain")
+pub fn cue_gain(flag: u32, rally: u32) -> f32 { match volley.clip_for(flag, rally) { .Some((_, gain)) => gain, .None => 0.0 } }

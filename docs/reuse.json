@@ -93,9 +93,9 @@
       "limits": "Application supplies state semantics. Replay hashes are diagnostics."
     },
     {
-      "paths": ["examples/interactive-platform", "examples/courier", "examples/glider", "examples/relay", "examples/topple"],
+      "paths": ["examples/interactive-platform", "examples/courier", "examples/glider", "examples/relay", "examples/topple", "examples/volley"],
       "method": "Compose adapters above with original application rules and generated fixtures.",
-      "records": ["examples/interactive-platform/reuse.json", "examples/glider/README.md", "scripts/conformance/README.md", "examples/relay/README.md", "examples/topple/README.md"],
+      "records": ["examples/interactive-platform/reuse.json", "examples/glider/README.md", "scripts/conformance/README.md", "examples/relay/README.md", "examples/topple/README.md", "examples/volley/README.md"],
       "benchmark": "node examples/interactive-platform/test.mjs",
       "limits": "Combined step measurements exclude presentation."
     }

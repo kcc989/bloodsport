@@ -1,0 +1,216 @@
+namespace volley
+
+/// Rows of four floats that the shader reads. See court.wgsl.
+pub const ROWS: u64 = 20
+pub const SPARKS: u64 = 160
+/// Sparks from hits. The rest of the rows make the trail of the ball.
+const LOOSE: u64 = 120
+const TRAIL: u64 = 40
+/// The bytes of one frame: the rows, the sparks and the settings of the glow.
+pub const PAYLOAD: u32 = 320 + 5120 + 16
+pub const OPS: u64 = 96
+/// Shader indices: court, sparks, then the four bloom stages.
+pub const SHADERS: u32 = 6
+
+@derive(Copy)
+pub struct Spark {
+    pub at: physics.Vector = physics.Vector {}
+    pub speed: physics.Vector = physics.Vector {}
+    /// 1 when it starts and 0 when it is gone.
+    pub life: f32 = 0.0
+    pub warm: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Ripple {
+    pub at: physics.Vector = physics.Vector {}
+    pub age: f32 = 9.0
+}
+
+/// Everything that only the picture needs.
+pub struct View {
+    pub sparks: [Spark; 120] = [Spark {}; 120]
+    pub next: u64 = 0
+    pub trail: [physics.Vector; 40] = [physics.Vector {}; 40]
+    pub ripples: [Ripple; 4] = [Ripple {}; 4]
+    pub ripple: u64 = 0
+    pub shake: f32 = 0.0
+    pub cheer: f32 = 0.0
+    pub time: f32 = 0.0
+    pub dice: u64 = 1
+    /// The size of the textures on the GPU, and how many times they were made. 0 is never.
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub made: u32 = 0
+}
+
+priv fn View.roll(mut v: View) -> f32 {
+    v.dice += 1
+    (std.rand.splitmix_word(v.dice, 3) & 65535u64).to_f32() / 32767.5 - 1.0
+}
+
+priv fn View.burst(mut v: View, at: physics.Vector, z: f32, count: u64, force: f32, warm: f32) {
+    for _ in 0u64..count {
+        let speed = physics.Vector { x: force * v.roll(), y: force * v.roll(), z: z * force * (0.5 + 0.5 * v.roll()) }
+        v.sparks[v.next] = Spark { at, speed, life: 0.75 + 0.25 * v.roll(), warm }
+        v.next = (v.next + 1) % LOOSE
+    }
+}
+
+/// Follow the game by one tick.
+pub fn View.step(mut v: View, g: Game, events: u32) {
+    v.time += TICK
+    v.shake *= 0.95
+    v.cheer *= 0.985
+    for i in 0u64..4 { v.ripples[i].age += TICK }
+    for i in 0u64..LOOSE {
+        if v.sparks[i].life <= 0.0 { continue }
+        let s = v.sparks[i].speed
+        v.sparks[i].at.x += s.x * TICK
+        v.sparks[i].at.y += s.y * TICK
+        v.sparks[i].at.z += s.z * TICK
+        v.sparks[i].speed = physics.Vector { x: s.x * 0.98, y: s.y * 0.98 - 0.05, z: s.z * 0.98 }
+        v.sparks[i].life -= TICK * 1.7
+    }
+    if events & (HIT | SERVED) != 0 && g.at.z > 0.0 {
+        v.burst(g.at, -1.0, 16, 5.0, 0.0)
+        v.shake = 1.0
+    }
+    if events & (RETURNED | SERVED) != 0 && g.at.z < 0.0 { v.burst(g.at, 1.0, 16, 5.0, 1.0) }
+    if events & WALL != 0 {
+        v.burst(g.at, 0.0, 6, 2.5, 0.5)
+        v.ripples[v.ripple] = Ripple { at: g.at, age: 0.0 }
+        v.ripple = (v.ripple + 1) % 4
+    }
+    if events & SCORED != 0 {
+        v.burst(g.at, 1.0, 60, 9.0, 1.0)
+        v.cheer = 1.0
+    }
+    if events & CONCEDED != 0 {
+        v.burst(physics.Vector { x: g.at.x, y: g.at.y, z: LONG }, -1.0, 40, 7.0, 0.0)
+        v.cheer = -1.0
+    }
+    if g.phase == .Serve { for i in 0u64..TRAIL { v.trail[i] = g.at } }
+    else { v.trail[(g.ticks % 40).to_u64()] = g.at }
+}
+
+/// The camera stands behind the player's paddle and moves a little with it.
+pub const EYE_Z: f32 = LONG + 4.6
+const SWAY: f32 = 0.25
+
+/// Pixels of the picture for one unit of width at distance 1. The court always fits.
+pub fn focal(width: f32, height: f32) -> f32 {
+    std.num.min<f32>(width / (2.0 * (WIDE + 0.12)), height / (2.0 * (HIGH + 0.12))) * (EYE_Z - LONG)
+}
+
+/// Where the paddle must be to appear at a place in the window. The camera moves with the paddle.
+pub fn aim_at(px: f32, py: f32, width: f32, height: f32) -> (f32, f32) {
+    let scale = (EYE_Z - LONG) / (focal(width, height) * (1.0 - SWAY))
+    ((px - 0.5 * width) * scale, (0.5 * height - py) * scale)
+}
+
+priv fn put(mut data: [u32], row: u64, a: f32, b: f32, c: f32, d: f32) {
+    data[row * 4] = a.to_bits()
+    data[row * 4 + 1] = b.to_bits()
+    data[row * 4 + 2] = c.to_bits()
+    data[row * 4 + 3] = d.to_bits()
+}
+
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Fill the uniform rows and the sparks for one picture.
+priv fn View.fill(v: View, g: Game, alpha: f32, w: f32, h: f32, mut data: [u32]) {
+    let me = g.sides[0]
+    let it = g.sides[1]
+    let (mx, my) = (mix(me.old_x, me.x, alpha), mix(me.old_y, me.y, alpha))
+    let (ex, ey) = (SWAY * mx, SWAY * my)
+    let kick = v.shake * v.shake * 0.05 * std.f32.sin(v.time * 70.0)
+    put(mut data, 0, ex + kick, ey + 0.6 * kick, EYE_Z - 0.12 * v.shake, focal(w, h))
+    put(mut data, 1, w, h, v.time, v.cheer)
+    let ball = physics.Vector { x: mix(g.before.x, g.at.x, alpha), y: mix(g.before.y, g.at.y, alpha), z: mix(g.before.z, g.at.z, alpha) }
+    put(mut data, 2, ball.x, ball.y, ball.z, RADIUS)
+    let q = g.world.rotation(g.ball) ?? physics.Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    put(mut data, 3, q.x, q.y, q.z, q.w)
+    put(mut data, 4, mx, my, me.z, me.flash)
+    put(mut data, 5, half_x(me.size), half_y(me.size), g.score[0].to_f32(), g.score[1].to_f32())
+    put(mut data, 6, mix(it.old_x, it.x, alpha), mix(it.old_y, it.y, alpha), it.z, it.flash)
+    let phase = match g.phase { .Serve => 0.0f32, .Play => 1.0, .Point => 2.0, .Won => 3.0, .Lost => 4.0 }
+    put(mut data, 7, half_x(it.size), half_y(it.size), g.level.to_f32(), phase)
+    put(mut data, 8, WIDE, HIGH, LONG, g.rally.to_f32())
+    // How hot the ball is: its speed, from 0 to 1. And who serves.
+    put(mut data, 9, clamp((g.speed - FIRST_SPEED) / (LAST_SPEED - FIRST_SPEED), 0.0, 1.0), g.server.to_f32(), g.spin.x, g.spin.y)
+    for i in 0u64..4 { put(mut data, 10 + i, v.ripples[i].at.x, v.ripples[i].at.y, v.ripples[i].at.z, v.ripples[i].age) }
+    for i in 14u64..ROWS { put(mut data, i, 0.0, 0.0, 0.0, 0.0) }
+    // Two rows for each spark: place and size, then color.
+    for i in 0u64..LOOSE {
+        let s = v.sparks[i]
+        let on = std.num.max<f32>(0.0, s.life)
+        put(mut data, ROWS + 2 * i, s.at.x, s.at.y, s.at.z, if on > 0.0 { 0.035 + 0.03 * on } else { 0.0 })
+        put(mut data, ROWS + 2 * i + 1, mix(0.25, 3.0, s.warm) * on, mix(1.6, 1.0, s.warm) * on, mix(3.0, 0.35, s.warm) * on, 0.0)
+    }
+    let moves = g.phase == .Play || g.phase == .Point
+    for i in 0u64..TRAIL {
+        // Row 0 is the newest place.
+        let p = v.trail[(g.ticks.to_u64() + 40 - i) % 40]
+        let t = 1.0 - i.to_f32() / TRAIL.to_f32()
+        let k = ROWS + 2 * (LOOSE + i)
+        put(mut data, k, p.x, p.y, p.z, if moves { RADIUS * (0.25 + 0.65 * t) } else { 0.0 })
+        put(mut data, k + 1, 0.10 * t * t, 0.085 * t * t, 0.05 * t * t, 0.0)
+    }
+}
+
+priv fn glow(width: u32, height: u32, made: u32) -> gfx.Bloom {
+    gfx.Bloom { first: 8 + 64 * made, source: 1 + 64 * made, width, height, shader: 2 }
+}
+
+/// Write the graphics commands and the payload for one picture. On the first picture and after
+/// a new size it also makes the textures and pipelines again. Returns the number of commands, or 0.
+pub fn View.plan(mut v: View, g: Game, alpha: f32, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
+    if ops.len() < OPS || data.len() < (PAYLOAD / 4).to_u64() || width == 0 || height == 0 || width > 8192 || height > 8192 { return 0 }
+    let n = 0u64
+    if v.made == 0 || v.width != width || v.height != height {
+        if v.made > 0 {
+            let old = glow(v.width, v.height, v.made - 1)
+            let count = gfx.bloom_release(mut ops[n..], old)
+            if count == 0 { return 0 }
+            n += count.to_u64()
+            // Groups first, because a resource that a group uses cannot go.
+            for slot in [7u32, 6, 5, 4, 3, 2, 1] {
+                ops[n] = gfx.dispose(slot + 64 * (v.made - 1))
+                n += 1
+            }
+        }
+        let base = 64 * v.made
+        ops[n] = gfx.hdr_texture(base + 1, width, height)
+        ops[n + 1] = gfx.buffer(base + 2, gfx.BufferDesc { bytes: 320, uniform: true })
+        ops[n + 2] = gfx.buffer(base + 3, gfx.BufferDesc { bytes: 5120 })
+        ops[n + 3] = gfx.pass_pipeline(base + 4, gfx.PassPipeline { shader: 0, offscreen: true, hdr: true })
+        ops[n + 4] = gfx.pass_pipeline(base + 5, gfx.PassPipeline { shader: 1, offscreen: true, hdr: true, alpha: true, premultiplied: true })
+        ops[n + 5] = gfx.typed_group(base + 6, gfx.BindDesc { pipeline: base + 4, resources: [base + 2, 0, 0, 0] }, [.Uniform, .Empty, .Empty, .Empty])
+        ops[n + 6] = gfx.typed_group(base + 7, gfx.BindDesc { pipeline: base + 5, resources: [base + 2, base + 3, 0, 0] }, [.Uniform, .Storage, .Empty, .Empty])
+        n += 7
+        let count = gfx.bloom_setup(mut ops[n..], glow(width, height, v.made), 0xffffffff)
+        if count == 0 { return 0 }
+        n += count.to_u64()
+        v.width = width
+        v.height = height
+        v.made += 1
+    }
+    let base = 64 * (v.made - 1)
+    let bloom = glow(width, height, v.made - 1)
+    v.fill(g, alpha, width.to_f32(), height.to_f32(), mut data)
+    ops[n] = gfx.upload(base + 2, 0, 0, 320)
+    ops[n + 1] = gfx.upload(base + 3, 0, 320, 5120)
+    ops[n + 2] = gfx.bloom_grade(mut data, bloom, 5440, gfx.Grade { threshold: 0.9, knee: 0.5, intensity: 0.55, exposure: 1.25 })
+    ops[n + 3] = gfx.begin_pass(gfx.Attachments { color: gfx.ColorAttachment { target: base + 1 } })
+    ops[n + 4] = gfx.render(gfx.Render { group: base + 6, vertices: 3 })
+    ops[n + 5] = gfx.render(gfx.Render { group: base + 7, vertices: 6, instances: SPARKS.to_u32() })
+    ops[n + 6] = gfx.end_pass()
+    n += 7
+    let count = gfx.bloom_filter(mut ops[n..], bloom)
+    if count == 0 { return 0 }
+    n += count.to_u64()
+    ops[n] = gfx.bloom_present(bloom)
+    ops[n + 1] = gfx.finish_at(width, height)
+    (n + 2).to_u32()
+}
