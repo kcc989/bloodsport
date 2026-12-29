@@ -1,4 +1,4 @@
-"""Replay committed browser failures outside the checkout. Linux and Blood required."""
+"""Replay committed browser failures outside the checkout. Blood required."""
 import json
 from pathlib import Path
 import shutil

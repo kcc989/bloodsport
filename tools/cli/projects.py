@@ -74,8 +74,4 @@ def prepare(args, tmp):
         return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
 
     web = config["protocol"] == portable.PROTOCOL
-    if args.command == "reproduce":
-        if not web or "explorer" not in config:
-            raise unsupported("project requires a browser explorer registration")
-        import reproduce
-        raise SystemExit(reproduce.run(args, folder, config, tmp))
+    raise ValueError("start this command through tools/cli/bloodsport")

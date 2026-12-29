@@ -20,19 +20,19 @@ inspects it and verifies the repair against recorded inputs.
 
 ## Commands in Blood
 
-The commands are moving from Python to Blood. The Blood program is in
+The commands moved from Python to Blood. The Blood program is in
 [`app`](app). `tools/cli/bloodsport` builds it into `target/bloodsport-cli` on
 first use and after a source change. These commands need only Bash and Blood
 with its linker:
 
 - `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`,
   `fuzz`, `session`, `play`, `explore`, `seek`, `audit`, `diagnose`,
-  `rewind`, `live`
+  `rewind`, `live`, `reproduce`
 - `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`,
-  `manifolds`
+  `export-repro`, `manifolds`
 
-All other commands are in [`commands.py`](commands.py). Both programs use the
-same exit codes and `--diagnostics` report. The launcher starts the correct one.
+These are all the commands. [`commands.py`](commands.py) has none left: it only
+prints the error for an unknown command.
 
 Native builds of controlled projects run in a separate process of the Blood
 program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
@@ -837,9 +837,9 @@ may have further reductions. Other failures retain the original sequence.
 These reports belong to the browser explorer and are separate from
 v2 replay files and the read-only MCP interface.
 
-## Reproduce a browser assertion on Linux
+## Reproduce a browser assertion in a native build
 
-`reproduce` rebuilds a trusted local project as a Linux shared library,
+`reproduce` rebuilds a trusted local project as a native library,
 drives the reduced browser commands in an isolated process, then runs
 the same registered progress and range checks. It compares observations
 up to and including the failure. Exit zero means **the failure reproduced**.
@@ -890,7 +890,8 @@ in 1–16384. The driver receives a JSON object on stdin with `abi`
 (the application's `explorer.native` ID), `library` (absolute path to the
 fresh build), `commands` and `surfaces` (ordered width and height pairs).
 Write one JSON array of observation maps to stdout, one per command.
-Keep diagnostics on stderr. Build and run only trusted local code.
+Keep diagnostics on stderr, at most 1 MiB. The command shows them when the
+driver ends. Build and run only trusted local code.
 
 ## Local live inspection
 
@@ -979,8 +980,8 @@ The [recording MCP server](MCP.md) has no live command or tunable access.
 
 ## Capture the exact failing frame
 
-Use the graphics or physics starters, Pillow, Chromium/Playwright and
-Linux x86-64 with Clang 19. Build the pinned bgpu v0.1.4
+Use the graphics or physics starters and Clang. `explore` also needs Pillow and
+Chromium/Playwright, but `reproduce` does not. Build the pinned bgpu v0.1.4
 prefix using `scripts/bgpu.sh` or set `WGPU_HOME`.
 After preparing the pointer fixture from the preceding section, run
 
@@ -1001,8 +1002,8 @@ Capture repeats only the reduced range or progress failure. It reads one
 WebGPU canvas synchronously with the final step and verifies all observations
 against the reduction before accepting the PNG. Inspect `capture_error`
 if replay changes or the canvas is empty. Surfaces must be at most 2048×2048
-with width divisible by 64 for native row alignment. The built-in Linux
-driver preserves the exact 64-byte draw record from that command, including
+with width divisible by 64 for native row alignment. The built-in native
+host preserves the exact 64-byte draw record from that command, including
 content scale. The native runner uses the existing wgpu triangle pass and
 Bloodshot shader on an offscreen RGBA8 attachment. It does not capture a
 desktop compositor or use an external adapter.
@@ -1065,20 +1066,21 @@ tmp=$(mktemp -d)
 $cli export-repro --template graphics --bundle tools/cli/evidence/pixels/graphics \
   --output "$tmp/case.zip"
 unzip -q "$tmp/case.zip" -d "$tmp/extracted"
-(cd "$tmp/extracted" && python3 -I run.py result.json)
+(cd "$tmp/extracted" && bash run.sh result.json)
 ```
 
 The exporter takes a reduced assertion directory, never a project tree.
-It regenerates a clean graphics or physics application from public
-[revision 9888ac4](https://github.com/kcc989/bloodsport/commit/9888ac422b4dbda4ac0d40f7b9204e48ddc333d5)
+It regenerates a clean graphics or physics application from one public
+revision, `REPRO_REVISION` in [`repro_kit.blood`](app/repro_kit.blood),
 using Git objects already in the checkout. A shallow clone must contain
 that revision. A separate native build must reproduce the same observations
-and assertion before the CLI writes a ZIP. The extracted runner verifies
-SHA-256 digests and stages only its declared files for another fresh build.
-It requires no Bloodsport checkout, browser or GPU on the receiving machine.
-Use Linux x86-64, Python 3.10+, Blood 0.0.25 and Clang.
+and assertion before the CLI writes a ZIP. The extracted `run.sh` verifies
+SHA-256 digests and stages only its declared files. Then it builds the
+`reproduce` command and the application from these files and runs the case.
+It requires no Bloodsport checkout, Python, browser or GPU on the receiving
+machine. Use Linux or macOS with Bash, Blood 0.0.25 and Clang.
 
-The archive includes reference sources, a Python runner, notices, reduced
+The archive includes reference sources, the sources of the runner, notices, reduced
 pointer and keyboard commands, numeric scale edits, assertion bounds and
 numeric starter observations. It drops project names, raw app code, private
 snapshots, paths from the case, driver descriptions, screenshots, profile

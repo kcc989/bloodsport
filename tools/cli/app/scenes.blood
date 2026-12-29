@@ -13,7 +13,7 @@ priv struct SceneRun { ticks: Vec<std.json.Value>, save: Option<std.json.Value> 
 priv const MAX_BROWSER_COMMANDS: u64 = 128
 priv const WORKER_REPLY: u64 = 2 << 20
 
-/// Checks commands for a controlled host. `input` commands are private to an application.
+/// Checks commands for a controlled host of this checkout. `input` commands are private to an application.
 priv fn check_host_commands(commands: std.json.Value) fails { Problem } {
     check_commands(commands)?
     for command in items_of(commands) { if command.get_view("input").is_some() { fail problem("use registered launch inputs") } }

@@ -2,10 +2,8 @@
 from functools import cache
 import hashlib
 from io import BytesIO
-import json
 from pathlib import Path
 import subprocess
-import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -59,54 +57,6 @@ def render(tmp, folder, record, size, build=True):
     return raw, dict(renderer=output[0][8:], adapter_type=output[1][5:], wgpu=BGPU,
                      files={p.name:sha(p.read_bytes()) for p in files}, record_sha256=sha(record),
                      phases_ns=dict(encode=encode, submit_and_readback=read), rgba_sha256=sha(raw))
-
-
-def compare(args, folder, tmp, report, expected, result):
-    from PIL import Image
-    import visual
-    capture = report["capture"]
-    index = expected["index"]
-    row = result["browser"]["rows"][index]
-    size = extent(row)
-    raw = (args.bundle / "browser.png").read_bytes()
-    if (capture["format"] != FORMAT or sha(raw) != capture["png_sha256"]
-            or capture["index"] != index or capture["tick"] != row[report["contract"]["tick"]]
-            or capture["proof"] != report["proof_sha256"]):
-        raise ValueError("browser capture does not match failure")
-    before = decode(raw, size)
-    if sha(before) != capture["rgba_sha256"]:
-        raise ValueError("decoded browser hash mismatch")
-    record = (tmp / "failure.bin").read_bytes()
-    if len(record) != 64:
-        raise ValueError("missing native triangle")
-    after, native = render(tmp, folder, record, size)
-    native.update(build=result["native"]["build"], driver=result["native"]["driver"],
-                  tick=result["native"]["rows"][index][report["contract"]["tick"]])
-    args.pixels.mkdir(parents=True)
-    (args.pixels / "browser.png").write_bytes(raw)
-    Image.frombytes("RGBA", size, after).save(args.pixels / "native.png")
-    start = time.perf_counter_ns()
-    metrics = visual.analyze(before, after, visual.coverage(None, size), 0, 0, args.pixels / "diff.png")
-    browser = dict(capture, version=report["browser"], renderer=result["browser"]["renderer"],
-                   files=report["files"])
-    policy = raster_policy(args.raster_mode, metrics, capture.get("record_sha256"),
-                           native["record_sha256"], before, after)
-    summary = dict(format=FORMAT, size=size, browser=browser, native=native, **policy,
-                   index=index, tick=capture["tick"], inputs=report["reduced_sha256"],
-                   metrics=metrics,
-                   analyze_ns=time.perf_counter_ns()-start)
-    (args.pixels / "manifest.json").write_text(json.dumps(summary, indent=2)+"\n")
-    return summary
-
-
-def raster_policy(mode, metrics, browser_record, native_record, before, after):
-    exact = before == after
-    budget = metrics["included_pixels"] // 4000 if mode == "bounded" else 0
-    accepted = exact or (mode == "bounded" and browser_record is not None
-                         and browser_record == native_record and before[3::4] == after[3::4]
-                         and metrics["max_channel_delta"] <= 1
-                         and metrics["exact_changes"] <= budget)
-    return dict(mode=mode, exact=exact, accepted=accepted, pixel_budget=budget)
 
 
 if __name__ == "__main__":

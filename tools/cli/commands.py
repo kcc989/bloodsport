@@ -16,29 +16,12 @@ def main():
     parser = argparse.ArgumentParser(prog="bloodsport", description=__doc__)
     parser.add_argument("--diagnostics", type=Path, metavar="NEW.json", help="save command outcome and recovery argv")
     subs = parser.add_subparsers(dest="command", required=True)
-    kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
-    kit.add_argument("--bundle", type=Path, required=True)
-    kit.add_argument("--template", choices=["graphics", "physics"], required=True)
-    kit.add_argument("--output", type=Path, required=True)
-    repro = subs.add_parser("reproduce", help="replay a reduced browser assertion on Linux")
-    repro.add_argument("--project", type=Path, required=True)
-    repro.add_argument("--bundle", type=Path, required=True)
-    repro.add_argument("--output", type=Path, required=True)
-    repro.add_argument("--atol", type=float, default=0)
-    repro.add_argument("--raster-mode", choices=("exact", "bounded"), default="exact",
-                       help="strict bytes or capped one-level RGB variation with identical draw data")
-    repro.add_argument("--pixels", type=Path, help="new directory for strict failure readback")
-    repro.add_argument("--adapter", type=Path, help="explicit trusted native driver")
-    repro.add_argument("--isolated", action="store_true", help="stage declared project sources")
     args = parser.parse_args()
     with diagnostics.report(args):
         return dispatch(args)
 
 
 def dispatch(args):
-    if args.command == "export-repro":
-        import repro_kit
-        return repro_kit.export(args)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)

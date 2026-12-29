@@ -1,0 +1,56 @@
+/// Zip archives of regular files. Equal content always gives equal bytes.
+namespace bs_cli
+
+/// 1980-01-01, the first date of the format.
+priv const ZIP_DATE: u16 = 0x21
+/// The version that a reader needs for compressed files.
+priv const ZIP_VERSION: u16 = 20
+priv const ZIP_DEFLATE: u16 = 8
+
+/// The part of a file entry that is the same before the file and in the list at the end.
+priv fn push_zip_entry(mut out: std.bytes.Bytes, name: str, data: [u8], packed: [u8]) {
+    out.push_u16_le(ZIP_VERSION)
+    // Names without other flags are ASCII.
+    out.push_u16_le(0)
+    out.push_u16_le(ZIP_DEFLATE)
+    out.push_u16_le(0)
+    out.push_u16_le(ZIP_DATE)
+    out.push_u32_le(std.hash.crc32(data))
+    out.push_u32_le(packed.len().to_u32())
+    out.push_u32_le(data.len().to_u32())
+    out.push_u16_le(name.len().to_u16())
+    out.push_u16_le(0)
+}
+
+/// An archive of `files` in the order of their names.
+priv fn zip_of(files: Map<str, Vec<u8>>) -> std.bytes.Bytes fails { Problem } {
+    let out = std.bytes.Bytes.new()
+    let list = std.bytes.Bytes.new()
+    let names = distinct(files.keys())
+    for name in names {
+        for i in 0..name.len() { if name.byte(i) >= 128 { fail problem("expected ASCII names in a zip archive") } }
+        let data = kit_bytes(files, name)?
+        let packed = std.compress.deflate.deflate(data)
+        let start = out.len()
+        out.push_u32_le(0x04034b50)
+        push_zip_entry(mut out, name, data, packed)
+        out.push_str(name)
+        out.push_bytes(packed)
+        list.push_u32_le(0x02014b50)
+        list.push_u16_le(ZIP_VERSION)
+        push_zip_entry(mut list, name, data, packed)
+        // No comment, first disk, no attributes.
+        for _ in 0..5 { list.push_u16_le(0) }
+        list.push_u32_le(start.to_u32())
+        list.push_str(name)
+    }
+    if out.len() + list.len() > 1 << 31 || names.len() > 65534 { fail problem("the zip archive is too large") }
+    let start = out.len()
+    out.push_bytes(list.view_of())
+    out.push_u32_le(0x06054b50)
+    for number in [0u16, 0, names.len().to_u16(), names.len().to_u16()] { out.push_u16_le(number) }
+    out.push_u32_le(list.len().to_u32())
+    out.push_u32_le(start.to_u32())
+    out.push_u16_le(0)
+    out
+}

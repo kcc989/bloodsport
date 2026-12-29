@@ -1,0 +1,329 @@
+/// `bloodsport reproduce`: run the reduced failure of a page again in a native build of the project,
+/// and check that the same rule breaks at the same command.
+namespace bs_cli
+
+priv struct ReproduceOptions {
+    /// The folder that `explore --on-failure` saved.
+    bundle: str,
+    output: str,
+    /// The allowed difference of the registered coordinates.
+    tolerance: str,
+    /// Accept small differences of color when the drawn data is identical.
+    bounded: bool,
+    /// The new folder for the pictures of the failure.
+    pixels: Option<str>,
+    /// A trusted driver in place of the native host of this program.
+    adapter: Option<str>,
+}
+
+/// The saved failure of a page.
+priv struct PageCase {
+    report: std.json.Value,
+    commands: Vec<std.json.Value>,
+    rows: Vec<std.json.Value>,
+    renderer: std.json.Value,
+    /// The broken rule, with the `index` of its command.
+    failure: std.json.Value,
+    /// The width and height of the canvas at each command.
+    surfaces: Vec<std.json.Value>,
+}
+
+/// What the native build did: its rows, or the reason why there are none.
+priv struct NativeOutcome { rows: Vec<std.json.Value> = [], failure: std.json.Value = .Null, complete: bool = false }
+
+priv const MAX_SURFACE: u64 = 16384
+/// With `--raster-mode bounded`, at most one of this many pixels can be different.
+priv const RASTER_SHARE: u64 = 4000
+
+/// The first broken rule of a run with one row for each command, with its `index`. `.Null` without one.
+priv fn first_failure(contract: std.json.Value, commands: Vec<std.json.Value>, rows: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    if rows.len() != commands.len() { fail problem("expected one observation for every reduced command") }
+    let ticks: u64 = 0
+    for i in 0..rows.len() {
+        ticks += number(commands[i], "steps")
+        if !rows[i].is_object() { fail problem("expected observations as objects") }
+        let reason = broken_rule(contract, rows[i], i + 1, ticks)?
+        if !reason.is_null() { return with_member(reason, "index", count(i)) }
+    }
+    .Null
+}
+
+/// The first difference between the rows of the page and those of the native build. `fields` have a tolerance.
+priv fn first_mismatch(page: Vec<std.json.Value>, native: Vec<std.json.Value>, fields: Vec<str>, tolerance: f64) -> std.json.Value {
+    for i in 0..page.len() {
+        let names: Vec<str> = []
+        for row in [page[i].clone(), native[i].clone()] {
+            if row is .Object { keys, .. } { for j in 0..keys.len() { if !names.contains(keys[j]) { names.push(keys[j].clone()) } } }
+        }
+        names.sort()
+        for name in names {
+            let .Some(left) = page[i].get_view(name) else { return facts([("index", count(i)), ("field", word(name)), missing("browser")]) }
+            let .Some(right) = native[i].get_view(name) else { return facts([("index", count(i)), ("field", word(name)), missing("native")]) }
+            if fields.contains(name) && left.is_number() && right.is_number() {
+                let gap = (left.as_f64() ?? 0.0) - (right.as_f64() ?? 0.0)
+                if gap.abs() <= tolerance { continue }
+            }
+            if difference(left.to_owned(), right.to_owned(), 0.0, []) is .Some(found) {
+                return facts([("index", count(i)), ("field", word(name)), ("difference", found)])
+            }
+        }
+    }
+    .Null
+}
+
+/// Whether both failures break the same rule at the same command.
+priv fn is_same_failure(left: std.json.Value, right: std.json.Value) -> bool {
+    text(left, "kind") == text(right, "kind") && text(left, "stream") == text(right, "stream") && whole(left, "index") == whole(right, "index")
+}
+
+/// Reads a saved failure and checks that it belongs to the project and that its parts belong together.
+priv fn open_page_case(folder: str, config: std.json.Value) -> PageCase needs { std.sys.Fs } fails { Problem } {
+    let contract = member(config, "explorer")?
+    let files: Vec<std.json.Value> = []
+    for name in ["report.json", "reduced.json", "reduced-trace.json"] { files.push(read_json(std.path.join(folder, name))?) }
+    let (report, proof) = (files[0].clone(), files[2].clone())
+    if text(report, "project") != text(config, "name") || !same(contract, member(report, "contract")?)
+        || text(report, "reduced_sha256") != digest_value(files[1])? || text(report, "proof_sha256") != digest_value(proof)? {
+        fail problem("incompatible project, contract or reduction digest")
+    }
+    check_commands(files[1])?
+    let commands = items_of(files[1])
+    let rows = items(proof, "rows")
+    let failure = first_failure(contract.to_owned(), commands, rows)?
+    let saved = member(proof, "failure")?.to_owned()
+    let known = !failure.is_null() && saved.is_object()
+    if known { known = same(failure, with_member(saved, "index", member(proof, "index")?.to_owned())) }
+    if !known || whole(failure, "index") != Option.Some(commands.len() - 1) {
+        fail problem("expected a browser range or progress failure at the last command")
+    }
+    let surfaces: Vec<std.json.Value> = []
+    for row in rows {
+        let (width, height) = (number(row, "width"), number(row, "height"))
+        if width < 1 || height < 1 || width > MAX_SURFACE || height > MAX_SURFACE { fail problem("invalid drawing surface") }
+        surfaces.push(array([count(width), count(height)]))
+    }
+    PageCase { report, commands, rows, renderer: member(proof, "renderer")?.to_owned(), failure, surfaces }
+}
+
+/// The registered fields that can have a tolerance. The counters cannot.
+priv fn coordinates_of(contract: std.json.Value) -> Vec<str> fails { Problem } {
+    let .Some(listed) = contract.get_view("coordinates") else { return [] }
+    let ranges = member(contract, "ranges")?
+    let out: Vec<str> = []
+    let valid = listed.is_array()
+    for item in items_of(listed.to_owned()) {
+        let name = item.as_str() ?? ""
+        valid = valid && ranges.get_view(name).is_some() && name != text(contract, "frame") && name != text(contract, "tick")
+        out.push(name)
+    }
+    if !valid { fail problem("coordinate tolerance requires registered non-clock range fields") }
+    out
+}
+
+/// Sends the commands to the driver and reads all its rows. A fault of the driver is a result too. Shows the error
+/// output of the driver, which the person builds and trusts.
+priv fn drive_natively(program: str, args: Vec<str>, request: std.json.Value, folder: str, contract: std.json.Value, commands: Vec<std.json.Value>, watcher: std.sys.SignalWatcher) -> NativeOutcome needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let state = progress(canonical(request), HOST_MS)
+    state.keeps_errors = true
+    let child = start_trial(program, args, folder, trial_environment(.None))?
+    let outcome = try read_document(mut child, mut state, watcher)
+    child.abort()
+    try { std.sys.Stdio.write_err_bytes(state.errors.view_of().to_vec())? } catch { e => fail unusable(e) }
+    let protocol = ""
+    match outcome {
+        .Ok(answer) => {
+            if answer.is_array() {
+                let rows = items_of(answer)
+                match try first_failure(contract, commands, rows) {
+                    .Ok(failure) => return NativeOutcome { rows, failure, complete: true },
+                    .Err(why) => { protocol = why.message.clone() },
+                }
+            } else { protocol = "expected one observation for every reduced command" }
+        },
+        .Err(why) => {
+            if !is_trial_failure(why.code) && why.code != "invalid_json" { fail why }
+            let status: Option<std.json.Value> = match why.code {
+                "application_timeout" => return NativeOutcome { failure: facts([("kind", word("timeout"))]) },
+                "application_exit" => .Some(count(number(why.details, "exit_code"))),
+                "application_crash" => .Some(std.json.Value.from_i64(0 - number(why.details, "signal").to_i64())),
+                _ => .None,
+            }
+            if status is .Some(code) { return NativeOutcome { failure: facts([("kind", word("exit")), ("code", code.clone())]) } }
+            protocol = why.message.clone()
+        },
+    }
+    NativeOutcome { failure: facts([("kind", word("protocol")), ("message", word(protocol))]) }
+}
+
+/// All output of a program as one JSON document, which can have more than one line.
+priv fn read_document(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let lines: Vec<str> = []
+    while next_line(mut child, mut state, watcher)? is .Some(line) { lines.push(line.clone()) }
+    try { parse(std.text.join(lines, "\n"))? } catch { _ => fail malformed(state, "invalid JSON from the native driver") }
+}
+
+/// The verdict for two pictures. `bounded` accepts a difference of one level in few pixels when both hosts drew
+/// the same data with the same alpha.
+priv fn raster_verdict(bounded: bool, contrast: Contrast, area: u64, same_record: bool, before: Vec<u8>, after: Vec<u8>) -> Vec<(str, std.json.Value)> {
+    let exact = contrast.peak == 0
+    let budget: u64 = if bounded { area / RASTER_SHARE } else { 0 }
+    let accepted = exact
+    if !exact && bounded && same_record && contrast.peak <= 1 {
+        accepted = number(facts(contrast.metrics), "exact_changes") <= budget
+        for i in 0..area { accepted = accepted && before[i * 4 + 3] == after[i * 4 + 3] }
+    }
+    [
+        ("mode", word(if bounded { "bounded" } else { "exact" })), ("exact", .Bool { value: exact }), ("accepted", .Bool { value: accepted }),
+        ("pixel_budget", count(budget)),
+    ]
+}
+
+/// Draws the native triangle of the failure and compares it with the picture of the page. Saves the pictures and
+/// returns the facts.
+priv fn compare_failure(root: str, folder: str, found: PageCase, options: ReproduceOptions, target: str, triangle: str, native: std.json.Value, scratch: str, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let capture = member(found.report, "capture")?
+    let clock = text(member(found.report, "contract")?, "tick")
+    let index = number(found.failure, "index")
+    let row = found.rows[index].clone()
+    let (width, height) = surface_of(row)?
+    let shot = try { std.sys.Fs.read(std.path.join(options.bundle, "browser.png"))? } catch { e => fail unusable(e) }
+    let known = text(capture, "format") == PICTURE_FORMAT && digest_of(shot)? == text(capture, "png_sha256")
+        && whole(capture, "index") == Option.Some(index) && same(member(capture, "tick")?, member(row, clock)?)
+        && text(capture, "proof") == text(found.report, "proof_sha256")
+    if !known { fail problem("browser capture does not match failure") }
+    let picture = decode_png(shot)?
+    if picture.width != width || picture.height != height { fail problem("failure canvas dimensions differ") }
+    let before = picture.rgba
+    if digest_of(before)? != text(capture, "rgba_sha256") { fail problem("decoded browser hash mismatch") }
+    let record = try { std.sys.Fs.read(triangle)? } catch { e => fail unusable(e) }
+    if record.len() != TRIANGLE_RECORD { fail problem("missing native triangle") }
+    let (after, drawing) = draw_record(root, folder, record, (width, height), scratch, watcher)?
+    let info = drawing.clone()
+    for key in ["build", "driver"] { info = with_member(info, key, member(native, key)?.to_owned()) }
+    info = with_member(info, "tick", member(list_of(member(native, "rows")?)?[index], clock)?.to_owned())
+    let began = std.sys.Clock.now()
+    let contrast = contrast_of(before, after, Scope { width, height, mask: .None, tolerance: 0, edge: 0, draw: true })
+    let page = capture.to_owned()
+    for (key, value) in [
+        ("version", member(found.report, "browser")?.to_owned()), ("renderer", found.renderer.clone()), ("files", member(found.report, "files")?.to_owned()),
+    ] { page = with_member(page, key, value) }
+    let drawn = text(capture, "record_sha256")
+    let rows: Vec<(str, std.json.Value)> = [
+        ("format", word(PICTURE_FORMAT)), ("size", array([count(width), count(height)])), ("browser", page), ("native", info),
+    ]
+    rows.append_move(raster_verdict(options.bounded, contrast, width * height, drawn != "" && drawn == text(drawing, "record_sha256"), before, after))
+    rows.append_move([
+        ("index", count(index)), ("tick", member(capture, "tick")?.to_owned()), ("inputs", member(found.report, "reduced_sha256")?.to_owned()),
+        ("metrics", facts(contrast.metrics)), ("analyze_ns", count(std.sys.Clock.now() - began)),
+    ])
+    let summary = facts(rows)
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/pixels"
+    make_folder(staged)?
+    save_new_bytes("$staged/browser.png", shot)?
+    save_new_bytes("$staged/native.png", encode_png(width, height, true, after).view_of())?
+    save_new_bytes("$staged/diff.png", encode_png(width, height, false, contrast.heat).view_of())?
+    save_new("$staged/manifest.json", "${pretty(summary)?}\n")?
+    publish(staged, target)?
+    summary
+}
+
+/// Builds the project, runs the failure in it and saves the comparison. Fails without a message when the native
+/// build does not show the same failure.
+priv fn reproduce(root: str, path: str, options: ReproduceOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    if !(project.protocol is .Browser) || project.config.get_view("explorer").is_none() {
+        fail needs_explorer(project)
+    }
+    let wrong = "expected a pixel tolerance from 0 to 0.01"
+    let tolerance = try { std.num.parse_f64(options.tolerance)? } catch { std.Malformed { .. } => fail misuse(wrong) }
+    if !(tolerance >= 0.0 && tolerance <= MAX_ALLOWANCE) { fail problem(wrong) }
+    if options.bounded && options.pixels.is_none() { fail problem("--raster-mode requires --pixels") }
+    if exists(options.output)? { fail problem("output must be a new file") }
+    let contract = member(project.config, "explorer")?.to_owned()
+    let found = open_page_case(options.bundle, project.config)?
+    let fields = coordinates_of(contract)?
+    let abi: std.json.Value = if contract.get_view("native") is .Some(named) { named.to_owned() } else { .Null }
+    let builtin = options.adapter.is_none()
+    if builtin && text(contract, "native") != "launch.v1" && text(contract, "native") != "pointer.v1" {
+        fail problem("supply an explicit trusted native adapter")
+    }
+    let pictures: Option<str> = .None
+    if options.pixels is .Some(folder) {
+        if !builtin || exists(folder)? || found.report.get_view("capture").is_none() {
+            fail problem("pixels require a built-in driver, captured assertion and new directory")
+        }
+        pictures = .Some(settled(folder)?)
+    }
+    let program = if options.adapter is .Some(driver) { resolve(driver)? } else { own_program()? }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let build = "${scratch.path()}/native"
+    build_browser(project, build, true, false, watcher)?
+    let library = "$build/lib${text(project.config, "module")}.so"
+    let triangle = "${scratch.path()}/failure.bin"
+    let request: Vec<(str, std.json.Value)> = [
+        ("abi", abi), ("library", word(library)), ("commands", array(found.commands)), ("surfaces", array(found.surfaces)),
+    ]
+    if pictures.is_some() { request.push(("capture", word(triangle))) }
+    let args: Vec<str> = if builtin { ["--host"] } else { [] }
+    let ran = drive_natively(program, args, facts(request), project.folder, contract, found.commands, watcher)?
+    let native: Vec<(str, std.json.Value)> = [
+        ("platform", word(answer_of("uname", ["-srm"], ".")?)), ("build", word(file_digest(library)?)), ("driver", word(file_digest(program)?)),
+        ("failure", ran.failure.clone()),
+    ]
+    if ran.complete { native.push(("rows", array(ran.rows))) }
+    let row = facts(native)
+    let page = facts([
+        ("version", member(found.report, "browser")?.to_owned()), ("renderer", found.renderer.clone()), ("files", member(found.report, "files")?.to_owned()),
+        ("failure", found.failure.clone()), ("rows", array(found.rows)),
+    ])
+    let result: Vec<(str, std.json.Value)> = [
+        ("project", word(project.name)), ("contract", contract.clone()), ("inputs", array(found.commands)), ("browser", page), ("native", row.clone()),
+        ("absolute_tolerance", std.json.Value.from_f64(tolerance)),
+    ]
+    let gap: std.json.Value = .Null
+    let reproduced = false
+    if ran.complete {
+        gap = first_mismatch(found.rows, ran.rows, fields, tolerance)
+        result.push(("difference", gap.clone()))
+        // An allowed difference can still move a value over a limit.
+        reproduced = gap.is_null() && !ran.failure.is_null() && is_same_failure(found.failure, ran.failure)
+    }
+    let (exact, accepted): (std.json.Value, std.json.Value) = (.Null, .Null)
+    if ran.complete {
+        if pictures is .Some(target) {
+            let summary = compare_failure(root, project.folder, found, options, target, triangle, row, scratch.path(), watcher)?
+            exact = member(summary, "exact")?.to_owned()
+            accepted = member(summary, "accepted")?.to_owned()
+            reproduced = reproduced && is_true(summary, "accepted")
+            result.push(("pixels", summary))
+        }
+    }
+    result.push(("reproduced", .Bool { value: reproduced }))
+    save_new(options.output, "${canonical(facts(result))}\n")?
+    say(canonical(facts([
+        ("reproduced", .Bool { value: reproduced }), ("difference", gap), ("assertion", ran.failure), ("pixel_match", exact),
+        ("raster_accepted", accepted), ("output", word(options.output)),
+    ])))?
+    if !reproduced { fail negative() }
+}
+
+/// The refusal of a project that registers no controlled page.
+priv fn needs_explorer(project: Project) -> Problem {
+    Problem {
+        message: "project requires a browser explorer registration", code: "unsupported_capability",
+        details: facts([("protocol", word(text(project.config, "protocol")))]),
+    }
+}

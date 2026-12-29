@@ -26,6 +26,9 @@ priv struct Progress {
     taken: u64 = 0,
     searched: u64 = 0,
     ended: Option<std.sys.Exit> = .None,
+    /// Keep the error output in `errors`. It can hold private data, so most commands drop it.
+    keeps_errors: bool = false,
+    errors: std.bytes.Bytes = std.bytes.Bytes.new(),
 }
 
 priv fn progress(message: str, timeout_ms: u64) -> Progress needs { std.sys.Clock } {
@@ -178,6 +181,7 @@ priv fn read_errors(mut child: std.sys.IoChild, mut progress: Progress) -> bool 
     let size = read ?? 0
     progress.stderr += size
     if progress.stderr > ERROR_LIMIT { fail over(progress, "stderr", ERROR_LIMIT) }
+    if progress.keeps_errors { progress.errors.push_bytes(dropped.view_of()) }
     size > 0
 }
 
