@@ -1,0 +1,99 @@
+namespace bs_cli
+
+priv const PAGE_CONTRACT: str = r#"{"protocol":"bloodsport.browser.1","frame":"frame","tick":"tick","ranges":{"x":[0,5.5]},
+    "corpus":[{"steps":1},{"steps":2,"click":true},{"steps":3,"input":{"a":1}}]}"#
+
+priv fn refused_exploration(options: ExploreOptions) -> str needs { std.sys.Fs } {
+    try {
+        let contract = parse(PAGE_CONTRACT)?
+        check_contract(contract)?
+        let _ = explored_commands(contract, options)?
+        ""
+    } catch { Problem { message, .. } => message.clone() }
+}
+
+priv fn exploration(seed: str) -> ExploreOptions {
+    ExploreOptions {
+        seed: .Some(seed.clone()), inputs: .None, cases: 2, steps: 4, shrink: 4, profile_frames: 0, capture_failure: false, on_failure: .None,
+    }
+}
+
+priv fn numbered(numbers: Vec<u64>) -> Vec<std.json.Value> { [count(number) for number in numbers] }
+
+priv fn page_run(rows: str, failure: str, renderer: str) -> PageRun fails { Problem } {
+    PageRun { renderer: renderer.clone(), rows: items_of(parse(rows)?), failure: parse(failure)? }
+}
+
+test "a page contract needs counters and ordered finite ranges" {
+    check_contract(parse(PAGE_CONTRACT)?)?
+    for (from, to) in [
+        ("browser.1", "browser.2"), ("\"frame\":\"frame\"", "\"frame\":\"\""), ("\"tick\":\"tick\"", "\"tick\":1"), ("{\"x\":[0,5.5]}", "{}"),
+        ("[0,5.5]", "[6,5.5]"), ("[0,5.5]", "[0]"), ("[0,5.5]", "[0,true]"), ("[0,5.5]", "[0,1,2]"), ("\"x\":", "\"\":"),
+    ] {
+        let contract = parse(std.text.replace(PAGE_CONTRACT, from, to))?
+        let refused = try { check_contract(contract)?; false } catch { Problem { .. } => true }
+        assert refused
+    }
+}
+
+test "a seed selects the same page commands on all machines" {
+    provide { std.sys.Host } {
+        let found = explored_commands(parse(PAGE_CONTRACT)?, exploration("9"))?
+        let steps = [[number(command, "steps") for command in commands] for commands in found]
+        // The Python version gave these commands.
+        assert steps == [[1, 1, 3, 3], [2, 3, 3, 3]]
+    }
+}
+
+test "explore refuses limits before a build" {
+    provide { std.sys.Host } {
+        assert refused_exploration(exploration("18446744073709551615")) == ""
+        for seed in ["-1", "18446744073709551616", "x"] { assert refused_exploration(exploration(seed)).contains("u64 seed") }
+        let options = exploration("1")
+        options.shrink = 13
+        assert refused_exploration(options).contains("0..12 shrink")
+        options.shrink = 12
+        options.profile_frames = 129
+        assert refused_exploration(options).contains("0..128")
+        options.profile_frames = 128
+        options.capture_failure = true
+        assert refused_exploration(options).contains("--on-failure")
+    }
+}
+
+test "page deletions stay in the budget and start again after a shorter failure" {
+    // The failure needs 7, and the command before it can go.
+    let cuts = cuts_of(numbered([1, 2, 3, 7, 9]), 3, 12)
+    assert cuts.commands.len() == 4
+    let first = next_cut(mut cuts) ?? []
+    assert canonical(array(first)) == "[3,7]"
+    keep_cut(mut cuts, first, 1)
+    assert canonical(array(next_cut(mut cuts) ?? [])) == "[7]"
+    keep_cut(mut cuts, numbered([7]), 0)
+    assert next_cut(mut cuts).is_none()
+    assert cuts.attempts == 2
+
+    let fixed = cuts_of(numbered([1, 2, 3, 4]), 3, 12)
+    let tried: Vec<str> = []
+    while next_cut(mut fixed) is .Some(shorter) { tried.push(canonical(array(shorter))) }
+    assert tried == ["[3,4]", "[1,2]", "[2,3,4]", "[1,3,4]", "[1,2,4]", "[1,2,3]"]
+    let short = cuts_of(numbered([1, 2, 3, 4]), 3, 1)
+    assert next_cut(mut short).is_some()
+    assert next_cut(mut short).is_none()
+    assert cuts_of(numbered([1]), 0, 12).size == 0
+}
+
+test "a page failure names the command that it stopped at" {
+    for (rows, failure, renderer, place) in [
+        ("[1,2]", r#"{"kind":"range"}"#, "gpu", Option.Some(1u64)), ("[1,2]", r#"{"kind":"host"}"#, "gpu", .Some(2)),
+        ("[1,2,3]", r#"{"kind":"timeout"}"#, "gpu", .Some(2)), ("[]", r#"{"kind":"timeout"}"#, "", .None), ("[1,2,3]", "null", "gpu", .Some(2)),
+    ] { assert stop_of(page_run(rows, failure, renderer)?, 3) == place }
+}
+
+test "a second page run must have the same rows" {
+    let found = Exploration { run: page_run(r#"[{"x":1},{"x":3}]"#, "null", "gpu")?, index: .Some(1) }
+    mark_divergence(mut found, items_of(parse(r#"[{"x":1},{"x":3}]"#)?))
+    assert found.run.failure.is_null()
+    mark_divergence(mut found, items_of(parse(r#"[{"x":1.0},{"x":3}]"#)?))
+    assert canonical(explored_trace(found)) == r#"{"failure":{"actual":{"x":1},"expected":{"x":1.0},"kind":"divergence"},"index":0,"renderer":"gpu","rows":[{"x":1},{"x":3}]}"#
+}

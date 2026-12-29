@@ -26,7 +26,7 @@ first use and after a source change. These commands need only Bash and Blood
 with its linker:
 
 - `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`,
-  `fuzz`, `session`, `play`, `seek`, `audit`, `diagnose`, `reproduce`
+  `fuzz`, `session`, `play`, `explore`, `seek`, `audit`, `diagnose`, `reproduce`
 - `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`,
   `export-repro`, `manifolds`
 
@@ -37,7 +37,7 @@ Native builds of controlled projects run in a separate process of the Blood
 program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
 commands use it too, through [`native_host.py`](native_host.py).
 
-`audit --backend web` and `diagnose` with a browser host need Python 3.10+ with Playwright, because Playwright has
+`explore`, `audit --backend web` and `diagnose` with a browser host need Python 3.10+ with Playwright, because Playwright has
 no Blood version. The small program [`browser_driver.py`](browser_driver.py) starts
 Chromium, sends the commands to the page and writes one line for each step. The
 Blood program checks each line, decides what a failure is and stops the driver

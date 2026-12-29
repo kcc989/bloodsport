@@ -27,7 +27,8 @@ priv struct Attempt {
 }
 
 /// The time to send a command, the time of its step, and the marks that the application made in the step.
-priv struct StepTime { input_ns: u64, step_ns: u64, marks: std.json.Value }
+/// `check_ns` is the time to check the registered rules.
+priv struct StepTime { input_ns: u64, step_ns: u64, marks: std.json.Value, check_ns: u64 = 0 }
 
 priv const HOST_FORMAT: str = "bloodsport.host-diagnosis.1"
 priv const PAGE_FORMAT: str = "bloodsport.browser.1"
@@ -337,10 +338,13 @@ priv fn run_page(mut child: std.sys.IoChild, mut state: Progress, contract: std.
         if index >= commands.len() { fail no_browser() }
         ticks += number(commands[index], "steps")
         found.rows.push(row.to_owned())
-        found.times.push(StepTime { input_ns: number(answer, "input_ns"), step_ns: number(answer, "step_ns"), marks: .Null })
         if answer.get_view("saved") is .Some(value) { found.saves.push(value.to_owned()) }
         if answer.get_view("capture") is .Some(value) { found.capture = value.to_owned() }
+        let began = std.sys.Clock.now()
         found.failure = broken_rule(contract, row.to_owned(), index + 1, ticks)?
+        found.times.push(StepTime {
+            input_ns: number(answer, "input_ns"), step_ns: number(answer, "step_ns"), marks: .Null, check_ns: std.sys.Clock.now() - began,
+        })
         if !found.failure.is_null() && text(answer, "message") != "" {
             found.failure = facts([("kind", word("browser")), ("message", word(text(answer, "message")))])
         }
