@@ -621,6 +621,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
+        // Only an old build has a repair, which is a new build. See `recovery`.
+        .Seek { build: old, .. } => if old is .Some(folder) { out.append_move(["--target", "native", "--output", "${absolute(folder)?}.rebuilt"]) },
         // A build only names its target when the other target cannot work.
         .Build { output, target, .. } => out.append_move(["--target", target.clone() ?? "native", "--output", absolute(output)?]),
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
@@ -679,7 +681,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--assertions", assertions)?
         },
         .Api { .. } | .New { .. } | .Kit { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
-            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }

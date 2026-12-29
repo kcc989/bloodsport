@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,8 @@ class Diagnostics(unittest.TestCase):
                                   "--objective", "ascent", code="stale_artifact", status=1)
             self.assertIn("solver-build.json requires", report["message"])
             self.assertFalse((self.root / "invalid").exists())
+            self.recover(report)
+            shutil.rmtree(str(folder) + ".rebuilt")
             receipt.write_bytes(original)
         artifact = folder / ("libscene.so" if backend == "native" else "scene.wasm")
         with artifact.open("ab") as stream:
