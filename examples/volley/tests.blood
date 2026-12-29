@@ -1,0 +1,127 @@
+namespace volley
+
+test "fold follows a ball between two walls" {
+    assert (fold(0.5, 1.0) - 0.5).abs() < 0.0001
+    assert (fold(1.5, 1.0) - 0.5).abs() < 0.0001
+    assert (fold(-1.5, 1.0) + 0.5).abs() < 0.0001
+    assert (fold(4.25, 1.0) - 0.25).abs() < 0.0001
+}
+
+test "a match between two computer players ends, and the ball stays in the court" {
+    let .Some(g) = Game.open(1, 0) else { assert false; return }
+    let hits = 0u32
+    while g.phase != .Won && g.phase != .Lost && g.ticks < 120 * 300 {
+        let .Some(events) = g.step(0.0, 0.0, false, true) else { assert false; return }
+        if events & (HIT | RETURNED) != 0 { hits += 1 }
+        if g.phase == .Play {
+            // The physics engine must keep the speed at each wall.
+            assert (g.velocity.z.abs() - g.speed).abs() < 0.05
+            assert g.at.x.abs() < WIDE - RADIUS + 0.03 && g.at.y.abs() < HIGH - RADIUS + 0.03
+        }
+    }
+    assert g.score[0] == GOAL || g.score[1] == GOAL
+    assert hits > 10
+    assert g.close()
+}
+
+/// Serve, then keep the paddle at a place until the ball is back or out. Returns the events.
+priv fn serve_and_stay(mut g: Game, x: f32, y: f32) -> u32 {
+    let seen = 0u32
+    while seen & (HIT | CONCEDED | SCORED) == 0 && g.ticks < 2400 {
+        let .Some(events) = g.step(x, y, g.clock == 60, false) else { assert false; return 0 }
+        seen = seen | events
+    }
+    seen
+}
+
+test "a fast ball cannot go through a paddle" {
+    for i in 0u64..12 {
+        let .Some(g) = Game.open(3, 0) else { assert false; return }
+        g.phase = .Play
+        g.speed = LAST_SPEED
+        g.rally = 1
+        g.at = physics.Vector { x: -0.6 + 0.1 * i.to_f32(), z: 1.0 + 0.021 * i.to_f32() }
+        g.velocity = physics.Vector { z: LAST_SPEED }
+        assert g.push_ball()
+        assert serve_and_stay(mut g, 0.0, 0.0) & HIT != 0
+        assert g.close()
+    }
+}
+
+test "a moving paddle bends the ball back, and a hit on the edge aims it" {
+    let .Some(g) = Game.open(5, 0) else { assert false; return }
+    g.sides[0].vx = 6.0
+    g.at = physics.Vector { x: 0.5, z: LONG - 0.4 }
+    g.strike(0)
+    assert g.velocity.x > 1.0 && g.velocity.z < 0.0
+    g.phase = .Play
+    g.rally = 1
+    assert g.push_ball()
+    let first = g.velocity.x
+    for _ in 0..30 { assert g.step(0.5, 0.0, false, false) is .Some(_) }
+    assert g.velocity.x < first - 0.5
+    assert g.close()
+}
+
+test "the side that is behind gets a larger paddle and serves" {
+    let .Some(g) = Game.open(7, 0) else { assert false; return }
+    // Stay in a corner, away from the ball.
+    let seen = 0u32
+    while g.score[1] < 2 && g.ticks < 12000 {
+        let .Some(events) = g.step(WIDE, HIGH, g.clock > 60, false) else { assert false; return }
+        seen = seen | events
+    }
+    assert seen & CONCEDED != 0 && g.server == 0
+    for _ in 0..120 { assert g.step(0.0, 0.0, false, false) is .Some(_) }
+    assert g.phase == .Serve && g.sides[0].size == (g.score[1] - g.score[0]).to_u64() && g.sides[1].size == 0
+    assert g.close()
+}
+
+test "input moves the paddle, serves, and stops when the window loses focus" {
+    let .Some(a) = App.open(1, 0, false) else { assert false; return }
+    a.handle(input.Event { kind: .Resize, a: 1000, b: 600, t_ns: 0 })
+    a.handle(input.Event { kind: .Motion, a: 700, b: 200, t_ns: 1 })
+    let _ = a.advance(0.1)
+    assert a.x > 0.5 && a.y > 0.3 && (a.game.sides[0].x - a.x).abs() < 0.01
+    a.handle(input.Event { kind: .Down, a: input.KEY_LEFT, t_ns: 2 })
+    let before = a.x
+    let _ = a.advance(0.05)
+    assert a.x < before
+    a.handle(input.Event { kind: .MouseDown, a: 1, t_ns: 3 })
+    assert a.advance(0.05) & SERVED != 0
+    a.handle(input.Event { kind: .Blur, t_ns: 4 })
+    let ticks = a.game.ticks
+    assert a.advance(0.1) == 0 && a.game.ticks == ticks
+    assert a.close()
+}
+
+test "a picture has valid commands, also after a new size" {
+    let .Some(a) = App.open(1, 0, true) else { assert false; return }
+    let table = [gfx.Command {}; 64]
+    let ops = Vec.filled(OPS, gfx.Command {})
+    let data: Vec<u32> = Vec.filled((PAYLOAD / 4).to_u64(), 0)
+    for (width, height) in [(640u32, 400u32), (640, 400), (333, 777), (1, 1), (8192, 4096)] {
+        let n = a.plan(width, height, mut ops, mut data)
+        assert n > 0 && gfx.validate_commands(mut table, ops[0..n.to_u64()], PAYLOAD, SHADERS)
+    }
+    assert a.plan(0, 400, mut ops, mut data) == 0
+    assert a.close()
+}
+
+test "the sounds are not silent and not too loud" {
+    for clip in 0u32..CLIPS {
+        let out: Vec<f32> = Vec.filled(clip_frames(clip).to_u64(), 0.0)
+        assert write_clip(clip, mut out)
+        let peak = 0.0f32
+        for v in out { peak = std.num.max<f32>(peak, v.abs()) }
+        assert peak > 0.1 && peak <= 1.0
+    }
+}
+
+test "the browser gives the same match" {
+    // check_web.py expects the same number from the browser build.
+    let .Some(a) = App.open(3, 2, true) else { assert false; return }
+    while a.game.ticks < 6000 && a.game.phase != .Won && a.game.phase != .Lost { assert a.advance(0.05) != FAILED }
+    assert a.digest() == 386339338u32
+    assert a.close()
+}

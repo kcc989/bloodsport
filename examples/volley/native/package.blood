@@ -1,0 +1,21 @@
+/// Volley in a window.
+Package {
+    name: "volley_native"
+    entry: "volley_native.main"
+    deps: [
+        Dep { name: "volley", caps: [.Scheduler] }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "audio_sdl", allow_ffi: true }
+        Dep { name: "bloodsport.audio", caps: [.Fs] }
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Scheduler, .Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}

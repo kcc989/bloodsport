@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 members = ["packages/gfx", "packages/input", "packages/physics",
            "packages/assets", "packages/animation", "backends/bloodshot-core",
            "examples/physics", "examples/glider", "examples/interactive-platform", "examples/relay",
-           "packages/math", "packages/bbox3d", "examples/topple", "packages/nav", "packages/bnav"]
+           "packages/math", "packages/bbox3d", "examples/topple", "examples/volley", "examples/volley/web", "packages/nav", "packages/bnav"]
 with tempfile.TemporaryDirectory() as tmp:
     stage = Path(tmp)
     for member in members:
@@ -38,3 +38,5 @@ with tempfile.TemporaryDirectory() as tmp:
                     "--emit", "cdylib", "-o", "mission.wasm"], cwd=stage, check=True)
     subprocess.run(["blood", "build", "topple", "--target", "wasm32-unknown-unknown",
                     "--emit", "cdylib", "-o", "topple.wasm"], cwd=stage, check=True)
+    subprocess.run(["blood", "build", "volley_web", "--target", "wasm32-unknown-unknown",
+                    "--emit", "cdylib", "-o", "volley.wasm"], cwd=stage, check=True)

@@ -1,0 +1,170 @@
+namespace volley
+
+/// One player, the match that they play, and what the window tells about their input.
+pub struct App {
+    pub game: Game
+    pub view: View = View {}
+    /// The computer plays both sides.
+    pub demo: bool
+    pub active: bool = true
+    /// Where the player wants the paddle.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub width: f32 = 1.0
+    pub height: f32 = 1.0
+    /// Left, right, down, up and serve.
+    pub actions: [input.Action; 5]
+    pub keys: [input.Binding; 16]
+    pub stick_x: f32 = 0.0
+    pub stick_y: f32 = 0.0
+    pub finger: Option<u64> = .None
+    pub finger_x: f32 = 0.0
+    pub finger_y: f32 = 0.0
+    pub tap: bool = false
+    /// Time that is not simulated yet, in ticks.
+    pub debt: f32 = 0.0
+    /// Rivals that the player defeated in a row.
+    pub beaten: u32 = 0
+}
+
+/// A tick failed. The other bits are the flags of game.blood.
+pub const FAILED: u32 = 0x80000000
+
+priv fn pad(action: u32, button: i32) -> input.Binding { input.Binding { action, first: .Pad { device: 0, button } } }
+
+/// The direction from two buttons.
+priv fn push(low: input.Action, high: input.Action) -> f32 {
+    (if high.held { 1.0f32 } else { 0.0 }) - (if low.held { 1.0f32 } else { 0.0 })
+}
+
+pub fn App.open(seed: u32, level: u32, demo: bool) -> Option<App> {
+    let .Some(game) = Game.open(seed.to_u64(), level) else { return .None }
+    .Some(App {
+        game, demo
+        actions: [input.Action { id: 1 }, input.Action { id: 2 }, input.Action { id: 3 }, input.Action { id: 4 }, input.Action { id: 5 }]
+        keys: [
+            input.key_binding(1, input.KEY_LEFT), input.key_binding(1, input.KEY_A), pad(1, 14)
+            input.key_binding(2, input.KEY_RIGHT), input.key_binding(2, input.KEY_D), pad(2, 15)
+            input.key_binding(3, input.KEY_DOWN), input.key_binding(3, input.KEY_S), pad(3, 13)
+            input.key_binding(4, input.KEY_UP), input.key_binding(4, input.KEY_W), pad(4, 12)
+            input.key_binding(5, input.KEY_SPACE), input.key_binding(5, input.KEY_ENTER), pad(5, 0)
+            input.Binding { action: 5, first: .Mouse { button: 1 } }
+        ]
+    })
+}
+
+pub fn App.close(a: App) -> bool { a.game.close() }
+
+/// Send each event of the window in order.
+pub fn App.handle(mut a: App, e: input.Event) {
+    for i in 0u64..5 { let _ = input.map_action(mut a.actions[i], mut a.keys, 0, e) }
+    let (px, py) = (e.a.to_f32(), e.b.to_f32())
+    match e.kind {
+        .Resize => {
+            a.width = std.num.max<f32>(1.0, px)
+            a.height = std.num.max<f32>(1.0, py)
+        }
+        .Motion => {
+            let (x, y) = aim_at(px, py, a.width, a.height)
+            a.x = x
+            a.y = y
+        }
+        // A finger moves the paddle from where it is, so the hand does not hide the court.
+        .TouchDown => {
+            a.tap = true
+            if a.finger is .None {
+                a.finger = .Some(e.device)
+                a.finger_x = px
+                a.finger_y = py
+            }
+        }
+        .TouchMove => if a.finger == .Some(e.device) {
+            let (x, y) = aim_at(px, py, a.width, a.height)
+            let (from_x, from_y) = aim_at(a.finger_x, a.finger_y, a.width, a.height)
+            a.x += 1.5 * (x - from_x)
+            a.y += 1.5 * (y - from_y)
+            a.finger_x = px
+            a.finger_y = py
+        }
+        .TouchUp | .TouchCancel => if a.finger == .Some(e.device) { a.finger = .None }
+        .PadAxis => {
+            let v = py / 32767.0
+            let free = if v.abs() < 0.16 { 0.0 } else { v }
+            if e.a == 0 { a.stick_x = free }
+            if e.a == 1 { a.stick_y = -free }
+        }
+        .PadRemoved => {
+            a.stick_x = 0.0
+            a.stick_y = 0.0
+        }
+        .Focus => a.active = true
+        .Blur => {
+            a.active = false
+            a.finger = .None
+        }
+        _ => {}
+    }
+}
+
+priv fn App.tick(mut a: App) -> Option<u32> {
+    let dx = clamp(a.stick_x + push(a.actions[0], a.actions[1]), -1.0, 1.0)
+    let dy = clamp(a.stick_y + push(a.actions[2], a.actions[3]), -1.0, 1.0)
+    a.x = clamp(a.x + dx * 9.5 * TICK, 0.0 - WIDE, WIDE)
+    a.y = clamp(a.y + dy * 9.5 * TICK, 0.0 - HIGH, HIGH)
+    let press = a.tap || a.actions[4].presses > 0
+    a.tap = false
+    for i in 0u64..5 { input.reset_action(mut a.actions[i]) }
+    let done = a.game.phase == .Won || a.game.phase == .Lost
+    // Wait a moment at the end, so a late press does not skip the result.
+    if done && ((press && a.game.clock > 90) || (a.demo && a.game.clock > 360)) {
+        let level = a.game.level
+        if a.game.phase == .Won {
+            a.beaten += 1
+            level = (level + 1) % LEVELS
+            if level == 0 { a.beaten = 0 }
+        }
+        let best = a.game.best
+        let seed = std.rand.splitmix_word(a.game.seed, 99) & 0xffffffffu64
+        let .Some(next) = Game.open(seed, level) else { return .None }
+        let _ = a.game.close()
+        // Keep the paddle where it is, so it does not jump.
+        next.sides[0].x = a.game.sides[0].x
+        next.sides[0].y = a.game.sides[0].y
+        next.best = best
+        a.game = next
+        a.view.cheer = 0.0
+        return .Some(READY)
+    }
+    let .Some(events) = a.game.step(a.x, a.y, press && !done, a.demo) else { return .None }
+    a.view.step(a.game, events)
+    .Some(events)
+}
+
+/// Let time pass. Returns the flags of everything that happened.
+pub fn App.advance(mut a: App, seconds: f32) -> u32 {
+    if !a.active && !a.demo { return 0 }
+    // After a long stop, continue from here and do not catch up.
+    a.debt += clamp(seconds, 0.0, 0.1) / TICK
+    let seen = 0u32
+    while a.debt >= 1.0 {
+        a.debt -= 1.0
+        let .Some(events) = a.tick() else { return FAILED }
+        seen = seen | events
+    }
+    seen
+}
+
+pub fn App.plan(mut a: App, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
+    a.view.plan(a.game, a.debt, width, height, mut ops, mut data)
+}
+
+/// A number for the exact state of the match. Native and browser builds must give the same one.
+pub fn App.digest(a: App) -> u32 {
+    let g = a.game
+    let sum = 2166136261u32
+    for v in [g.at.x.to_bits(), g.at.y.to_bits(), g.at.z.to_bits(), g.velocity.x.to_bits(), g.velocity.y.to_bits(), g.spin.x.to_bits()
+              g.sides[0].x.to_bits(), g.sides[1].y.to_bits(), g.score[0], g.score[1], g.rally, g.ticks] {
+        sum = ((sum ^ v).to_u64() * 16777619u64 & 0xffffffffu64).to_u32()
+    }
+    sum
+}

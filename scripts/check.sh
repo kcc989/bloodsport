@@ -16,7 +16,7 @@ mkdir -p target
 python3 scripts/check-web-manifests.py
 # Keep display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
-    examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer,probe} extras \
+    examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer,probe,volley} extras \
     packages/{animation,assets,audio,bbox3d,bnav,gfx,input,math,nav,physics,physics/character,physics/rig,physics/sensing,platform,scene} tools/cli/{app,dispatch} tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
 "$blood" run courier.main

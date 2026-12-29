@@ -24,6 +24,7 @@ Workspace {
         "examples/probe",
         "examples/rig-view",
         "examples/skin",
+        "examples/volley",
         "extras/action",
         "extras/clock",
         "extras/replay",

@@ -1,0 +1,10 @@
+Package {
+    name: "volley"
+    deps: [
+        Dep { name: "physics", caps: [.Scheduler] }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+    ]
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
+}

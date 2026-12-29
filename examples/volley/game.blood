@@ -1,0 +1,334 @@
+namespace volley
+
+// Meters and seconds. The player is at +z and looks toward -z.
+pub const TICK: f32 = 1.0 / 120.0
+pub const WIDE: f32 = 3.2
+pub const HIGH: f32 = 2.0
+/// Distance from the middle of the court to each paddle.
+pub const LONG: f32 = 9.0
+pub const RADIUS: f32 = 0.24
+/// The ball is out when it is this far behind a paddle.
+const OUT: f32 = 2.2
+const THICK: f32 = 0.08
+const HALF_X: f32 = 0.78
+const HALF_Y: f32 = 0.56
+const FIRST_SPEED: f32 = 12.0
+const LAST_SPEED: f32 = 32.0
+/// Speed that each hit adds.
+const GAIN: f32 = 0.9
+/// Sideways speed for a hit on the edge of the paddle, as a part of the forward speed.
+const AIM: f32 = 0.42
+const SPIN: f32 = 2.6
+const MOST_SPIN: f32 = 26.0
+/// Sideways acceleration for each unit of spin times speed.
+const CURVE: f32 = 0.0165
+pub const GOAL: u32 = 5
+pub const LEVELS: u32 = 5
+
+@derive(Copy, Eq)
+pub enum Phase { Serve, Play, Point, Won, Lost }
+
+/// What happened during a tick. The host uses these flags for sound and text.
+pub const HIT: u32 = 1
+pub const RETURNED: u32 = 2
+pub const WALL: u32 = 4
+pub const SCORED: u32 = 8
+pub const CONCEDED: u32 = 16
+pub const SERVED: u32 = 32
+pub const WON: u32 = 64
+pub const LOST: u32 = 128
+pub const READY: u32 = 256
+
+@derive(Copy)
+pub struct Paddle {
+    pub body: physics.Body
+    pub collider: physics.Collider
+    pub z: f32
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub old_x: f32 = 0.0
+    pub old_y: f32 = 0.0
+    /// Smoothed speed. It makes the spin.
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    /// Points behind the other side, at most 3. Each one makes the paddle larger.
+    pub size: u64 = 0
+    pub flash: f32 = 0.0
+}
+
+pub struct Game {
+    pub world: physics.World
+    pub ball: physics.Body
+    pub sides: [Paddle; 2]
+    pub shapes: [physics.ShapeResource; 4]
+    pub mass: f32
+    pub seed: u64
+    pub draws: u64 = 0
+    pub level: u32 = 0
+    pub score: [u32; 2] = [0; 2]
+    pub phase: Phase = .Serve
+    /// Ticks since the phase started.
+    pub clock: u32 = 0
+    pub ticks: u32 = 0
+    /// Who serves. 0 is the player and 1 is the rival.
+    pub server: u64 = 0
+    pub speed: f32 = 12.0
+    pub rally: u32 = 0
+    pub best: u32 = 0
+    pub at: physics.Vector = physics.Vector {}
+    pub before: physics.Vector = physics.Vector {}
+    pub velocity: physics.Vector = physics.Vector {}
+    pub spin: physics.Vector = physics.Vector {}
+    /// For each computer player: where it thinks that the ball will arrive.
+    pub guess_x: [f32; 2] = [0.0; 2]
+    pub guess_y: [f32; 2] = [0.0; 2]
+    /// The error of the computer player for this shot.
+    pub miss_x: f32 = 0.0
+    pub miss_y: f32 = 0.0
+}
+
+pub fn half_x(size: u64) -> f32 { HALF_X * (1.0 + 0.14 * size.to_f32()) }
+pub fn half_y(size: u64) -> f32 { HALF_Y * (1.0 + 0.14 * size.to_f32()) }
+
+fn clamp(v: f32, low: f32, high: f32) -> f32 { std.num.max<f32>(low, std.num.min<f32>(high, v)) }
+
+/// A number from -1 to 1. The same seed gives the same numbers.
+fn Game.draw_random(mut g: Game) -> f32 {
+    g.draws += 1
+    (std.rand.splitmix_word(g.seed, g.draws) & 65535u64).to_f32() / 32767.5 - 1.0
+}
+
+/// A match against rival `level`. Returns none if the physics package refuses something.
+pub fn Game.open(seed: u64, level: u32) -> Option<Game> {
+    let .Some(world) = physics.World.create(physics.Vector {}) else { return .None }
+    let slick = physics.Material { friction: 0.0, restitution: 1.0 }
+    let deep = LONG + 6.0
+    let walls = [
+        (physics.Vector { x: WIDE + 1.0 }, physics.Vector { x: 1.0, y: HIGH + 2.0, z: deep }),
+        (physics.Vector { x: -WIDE - 1.0 }, physics.Vector { x: 1.0, y: HIGH + 2.0, z: deep }),
+        (physics.Vector { y: HIGH + 1.0 }, physics.Vector { x: WIDE + 2.0, y: 1.0, z: deep }),
+        (physics.Vector { y: -HIGH - 1.0 }, physics.Vector { x: WIDE + 2.0, y: 1.0, z: deep })
+    ]
+    for (position, half) in walls {
+        if world.add(physics.Description { motion: .Fixed, shape: .Box { half }, material: slick, position }) is .None { return .None }
+    }
+    let .Some(ball) = world.add(physics.Description {
+        motion: .Dynamic, shape: .Ball { radius: RADIUS }, ccd: true
+        material: physics.Material { friction: 0.0, restitution: 1.0, mass: .Kilograms { value: 1.0 } }
+    }) else { return .None }
+    if !world.set_auto_sleep(ball, false) { return .None }
+    let .Some(shape) = paddle_shape(world, 0) else { return .None }
+    let shapes = [shape; 4]
+    for i in 1u64..4 {
+        let .Some(next) = paddle_shape(world, i) else { return .None }
+        shapes[i] = next
+    }
+    let .Some(near) = make_paddle(world, shape, LONG) else { return .None }
+    let .Some(far) = make_paddle(world, shape, -LONG) else { return .None }
+    let g = Game { world, ball, sides: [near, far], shapes, mass: 1.0, seed, level: std.num.min(level, LEVELS - 1) }
+    g.place_ball()
+    .Some(g)
+}
+
+pub fn Game.close(g: Game) -> bool { g.world.close() }
+
+priv fn paddle_shape(w: physics.World, size: u64) -> Option<physics.ShapeResource> {
+    w.store_shape(.Box { half: physics.Vector { x: half_x(size), y: half_y(size), z: THICK } })
+}
+
+priv fn make_paddle(w: physics.World, resource: physics.ShapeResource, z: f32) -> Option<Paddle> {
+    let .Some(body) = w.add(physics.Description {
+        motion: .PositionKinematic, shape: .Shared { resource }
+        material: physics.Material { friction: 0.0, restitution: 1.0 }
+        position: physics.Vector { z }
+    }) else { return .None }
+    let .Some(collider) = w.collider_at(body, 0) else { return .None }
+    .Some(Paddle { body, collider, z })
+}
+
+priv fn Game.enter(mut g: Game, phase: Phase) {
+    g.phase = phase
+    g.clock = 0
+}
+
+/// Where the ball waits before a serve: in front of the server's paddle.
+priv fn Game.place_ball(mut g: Game) {
+    let p = g.sides[g.server]
+    let front = THICK + RADIUS + 0.12
+    g.at = physics.Vector { x: p.x, y: p.y, z: if g.server == 0 { LONG - front } else { front - LONG } }
+    g.velocity = physics.Vector {}
+    g.spin = physics.Vector {}
+}
+
+fn Game.push_ball(g: Game) -> bool {
+    g.world.set_state(g.ball, physics.BodyState {
+        position: g.at, rotation: g.world.rotation(g.ball) ?? physics.Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+        linear: g.velocity, angular: g.spin })
+}
+
+/// Move a paddle toward a point at a limited speed.
+priv fn Paddle.follow(mut p: Paddle, x: f32, y: f32, limit: f32) {
+    p.old_x = p.x
+    p.old_y = p.y
+    let dx = clamp(x, half_x(p.size) - WIDE, WIDE - half_x(p.size)) - p.x
+    let dy = clamp(y, half_y(p.size) - HIGH, HIGH - half_y(p.size)) - p.y
+    let far = std.f32.sqrt(dx * dx + dy * dy)
+    let part = if far > limit * TICK { limit * TICK / far } else { 1.0 }
+    p.x += dx * part
+    p.y += dy * part
+    p.vx += ((p.x - p.old_x) / TICK - p.vx) * 0.2
+    p.vy += ((p.y - p.old_y) / TICK - p.vy) * 0.2
+    p.flash *= 0.965
+}
+
+/// The place that a ball reaches if it bounces between walls at -limit and limit.
+pub fn fold(v: f32, limit: f32) -> f32 {
+    let span = 4.0 * limit
+    let t = v + limit
+    t -= span * std.f32.floor(t / span)
+    if t > 2.0 * limit { 3.0 * limit - t } else { t - limit }
+}
+
+/// A computer player. It does not see spin, so a curved ball can beat it.
+priv fn Game.think(mut g: Game, side: u64) {
+    let p = g.sides[side]
+    let rank = g.level.to_f32()
+    let comes = g.phase == .Play && (g.velocity.z > 0.0) == (p.z > 0.0)
+    if g.phase == .Serve && g.server == side {
+        // Move while serving, so the serve has some spin.
+        let t = g.clock.to_f32() * TICK
+        g.guess_x[side] = 1.1 * std.f32.sin(2.3 * t + g.miss_x * 3.0)
+        g.guess_y[side] = 0.7 * std.f32.sin(1.7 * t + g.miss_y * 3.0)
+    } else if comes {
+        // Look again a few times each second. Better rivals look more often.
+        if g.ticks % (34 - 5 * g.level) == 0 {
+            let time = (p.z.abs() - RADIUS - (g.at.z * (if p.z > 0.0 { 1.0 } else { -1.0 }))) / std.num.max<f32>(1.0, g.velocity.z.abs())
+            // Better rivals hit with the edge of the paddle, away from the other player.
+            let other = g.sides[1 - side]
+            let edge = 0.13 * rank
+            g.guess_x[side] = edge * half_x(p.size) * clamp(other.x, -1.0, 1.0) + fold(g.at.x + g.velocity.x * time, WIDE - RADIUS) + g.miss_x
+            g.guess_y[side] = edge * half_y(p.size) * clamp(other.y, -1.0, 1.0) + fold(g.at.y + g.velocity.y * time, HIGH - RADIUS) + g.miss_y
+        }
+    } else {
+        g.guess_x[side] *= 0.985
+        g.guess_y[side] *= 0.985
+    }
+    g.sides[side].follow(g.guess_x[side], g.guess_y[side], 3.3 + 0.95 * rank)
+}
+
+/// Turn the ball around at a paddle. The place of the hit aims it and the speed of the paddle spins it.
+fn Game.strike(mut g: Game, side: u64) {
+    let p = g.sides[side]
+    let away = if side == 0 { -1.0f32 } else { 1.0 }
+    g.speed = std.num.min<f32>(LAST_SPEED, g.speed + GAIN)
+    let ox = clamp((g.at.x - p.x) / half_x(p.size), -1.0, 1.0)
+    let oy = clamp((g.at.y - p.y) / half_y(p.size), -1.0, 1.0)
+    g.velocity = physics.Vector {
+        x: g.speed * AIM * ox + 0.25 * g.velocity.x + 0.12 * clamp(p.vx, -10.0, 10.0)
+        y: g.speed * AIM * 0.7 * oy + 0.25 * g.velocity.y + 0.12 * clamp(p.vy, -10.0, 10.0)
+        z: away * g.speed
+    }
+    // The paddle drags the near side of the ball along: spin = normal x drag.
+    let sx = clamp(SPIN * p.vx, -MOST_SPIN, MOST_SPIN)
+    let sy = clamp(SPIN * p.vy, -MOST_SPIN, MOST_SPIN)
+    g.spin = physics.Vector { x: away * sy, y: -away * sx }
+    g.sides[side].flash = 1.0
+    // Computer players get less exact in a long rally, so each rally ends.
+    let rank = g.level.to_f32()
+    // A ball with spin is also harder to read.
+    let tired = 1.0 + (0.12 - 0.013 * rank) * g.rally.to_f32() + 0.035 * std.f32.sqrt(sx * sx + sy * sy)
+    g.miss_x = g.draw_random() * (1.0 - 0.11 * rank) * tired
+    g.miss_y = g.draw_random() * (0.76 - 0.08 * rank) * tired
+}
+
+/// Give each paddle the size for the score.
+priv fn Game.resize(mut g: Game) -> bool {
+    for i in 0u64..2 {
+        let mine = g.score[i]
+        let other = g.score[1 - i]
+        let size = if other > mine { std.num.min(other - mine, 3u32).to_u64() } else { 0u64 }
+        if size == g.sides[i].size { continue }
+        g.sides[i].size = size
+        if !g.world.replace_shape(g.sides[i].collider, g.shapes[size]) { return false }
+    }
+    true
+}
+
+/// Advance one tick. `x` and `y` is where the player wants the paddle. `press` serves.
+/// Returns the event flags, or none when the physics package refuses something.
+pub fn Game.step(mut g: Game, x: f32, y: f32, press: bool, auto: bool) -> Option<u32> {
+    let events = 0u32
+    g.ticks += 1
+    g.clock += 1
+    g.before = g.at
+    if auto { g.think(0) } else { g.sides[0].follow(x, y, 26.0) }
+    g.think(1)
+    for p in g.sides {
+        if !g.world.set_target(p.body, physics.Vector { x: p.x, y: p.y, z: p.z }, physics.Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }) { return .None }
+    }
+    match g.phase {
+        .Serve => {
+            g.place_ball()
+            let go = if g.server == 0 && !auto { press } else { g.clock > 130 }
+            if go {
+                g.speed = FIRST_SPEED + 0.8 * g.level.to_f32() - GAIN
+                g.rally = 0
+                g.strike(g.server)
+                g.enter(.Play)
+                events = events | SERVED
+            }
+            if !g.push_ball() { return .None }
+        }
+        .Play => {
+            // Spin bends the path. Only the sideways part counts, so the ball never slows down.
+            let turn = physics.Vector { x: CURVE * g.spin.y * g.velocity.z, y: -CURVE * g.spin.x * g.velocity.z }
+            if !g.world.clear_forces(g.ball) || !g.world.add_force(g.ball, physics.Vector { x: turn.x * g.mass, y: turn.y * g.mass }) { return .None }
+        }
+        .Point => {
+            if g.clock > 110 {
+                g.place_ball()
+                g.enter(.Serve)
+                if !g.world.clear_forces(g.ball) || !g.push_ball() || !g.resize() { return .None }
+                events = events | READY
+            }
+        }
+        _ => {}
+    }
+    if !g.world.step(TICK, 1) { return .None }
+    if g.phase != .Play && g.phase != .Point { return .Some(events) }
+    let .Some(now) = g.world.capture(g.ball) else { return .None }
+    g.at = now.position
+    g.velocity = now.linear
+    g.spin = now.angular
+    if g.phase == .Point { return .Some(events) }
+    for e in g.world.events() {
+        if !e.began { continue }
+        let other = if e.first == g.ball { e.second } else if e.second == g.ball { e.first } else { continue }
+        if other == g.sides[0].body || other == g.sides[1].body {
+            let side = if other == g.sides[0].body { 0u64 } else { 1 }
+            // One hit for each visit: the last hit was on the other side.
+            if g.rally % 2 == (if side == g.server { 0u32 } else { 1 }) { continue }
+            g.rally += 1
+            g.best = std.num.max(g.best, g.rally)
+            g.strike(side)
+            events = events | (if side == 0 { HIT } else { RETURNED })
+        } else {
+            events = events | WALL
+            g.spin.x *= 0.55
+            g.spin.y *= 0.55
+        }
+    }
+    if events & (HIT | RETURNED | WALL) != 0 && !g.push_ball() { return .None }
+    if g.at.z.abs() > LONG + OUT {
+        let winner = if g.at.z < 0.0 { 0u64 } else { 1 }
+        g.score[winner] += 1
+        // The side that lost the point serves.
+        g.server = 1 - winner
+        events = events | (if winner == 0 { SCORED } else { CONCEDED })
+        if g.score[winner] == GOAL {
+            g.enter(if winner == 0 { .Won } else { .Lost })
+            events = events | (if winner == 0 { WON } else { LOST })
+        } else { g.enter(.Point) }
+    }
+    .Some(events)
+}
