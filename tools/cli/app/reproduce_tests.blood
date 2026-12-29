@@ -1,0 +1,64 @@
+/// Tests of `bloodsport reproduce` and `bloodsport export-repro` without builds.
+namespace bs_cli
+
+/// The verdict for two gray pictures of 80 x 50 pixels, after a change of `count` bytes.
+priv fn verdict_of(bounded: bool, same_record: bool, size: u8, changes: u64, alpha: bool) -> (bool, bool) {
+    let before: Vec<u8> = Vec.filled(16000, 0u8)
+    let after = before.clone()
+    for i in 0..changes { after[4 * i + if alpha { 3 } else { 0 }] = size }
+    let contrast = contrast_of(before, after, Scope { width: 80, height: 50, mask: .None, tolerance: 0, edge: 0, draw: false })
+    let found = facts(raster_verdict(bounded, contrast, 4000, same_record, before, after))
+    (is_true(found, "exact"), is_true(found, "accepted"))
+}
+
+test "bounded pictures permit one level in one of 4000 pixels with identical draw data" {
+    assert verdict_of(false, false, 0, 0, false) == (true, true)
+    assert verdict_of(true, true, 1, 1, false) == (false, true)
+    assert verdict_of(false, true, 1, 1, false) == (false, false)
+    assert verdict_of(true, false, 1, 1, false) == (false, false)
+    assert verdict_of(true, true, 2, 1, false) == (false, false)
+    assert verdict_of(true, true, 1, 2, false) == (false, false)
+    assert verdict_of(true, true, 1, 1, true) == (false, false)
+}
+
+test "only registered coordinates have a tolerance" {
+    let page = items_of(parse(r#"[{"x":1,"tick":1},{"x":2.5,"tick":2}]"#)?)
+    let native = items_of(parse(r#"[{"x":1.004,"tick":1},{"x":2.5,"tick":2}]"#)?)
+    assert first_mismatch(page, page, [], 0.0).is_null()
+    assert first_mismatch(page, native, ["x"], 0.005).is_null()
+    assert number(first_mismatch(page, native, ["x"], 0.001), "index") == 0
+    assert text(first_mismatch(page, native, [], 0.005), "field") == "x"
+    let short = items_of(parse(r#"[{"x":1,"tick":1},{"tick":2}]"#)?)
+    assert canonical(first_mismatch(page, short, ["x"], 1.0)) == r#"{"field":"x","index":1,"missing":"native"}"#
+}
+
+priv fn command_refusal(commands: str) -> str fails { Problem } {
+    let config = parse(r#"{"reload":{"schema":"content.1","snapshot":"save.1"}}"#)?
+    let outcome = try check_public_commands(parse(commands)?, config)
+    if outcome is .Err(why) { why.message.clone() } else { "" }
+}
+
+test "a kit has no data of an application in its commands" {
+    assert command_refusal(r#"[{"steps":1,"content":{"schema":"content.1","snapshot":"save.1","fields":{"scale":0.5}}}]"#)? == ""
+    assert command_refusal(r#"[{"steps":1,"input":"secret"}]"#)? == "opaque app inputs are private"
+    assert command_refusal(r#"[{"steps":1,"note":"secret"}]"#)? == "invalid browser command"
+    assert command_refusal(r#"[{"steps":1,"content":{"schema":"content.1","snapshot":"save.1","fields":{"scale":0.5},"note":1}}]"#)? == "unexpected content"
+    assert command_refusal(r#"[{"steps":1,"content":{"schema":"content.1","snapshot":"save.1","fields":{"scale":2}}}]"#)? == "unexpected content"
+    assert command_refusal(r#"[{"steps":1,"content":{"schema":"secret","snapshot":"save.1","fields":{"scale":1}}}]"#)? == "unexpected content"
+}
+
+test "a zip archive is repeatable and has its files in order" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("b.txt", text_bytes("two two two two"))
+    files.insert("a/one.txt", text_bytes("one"))
+    let archive = zip_of(files)?
+    assert archive.view_of() == zip_of(files)?.view_of()
+    let bytes = archive.view_of()
+    assert std.bytes.load_u32_le(bytes, 0) == 0x04034b50
+    assert std.bytes.to_str(bytes[30..39])? == "a/one.txt"
+    let end = bytes.len() - 22
+    assert std.bytes.load_u32_le(bytes, end) == 0x06054b50
+    let list = std.bytes.load_u32_le(bytes, end + 16).to_u64()
+    assert std.bytes.load_u32_le(bytes, list) == 0x02014b50
+    assert std.bytes.load_u32_le(bytes, list + 24) == 3
+}

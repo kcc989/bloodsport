@@ -1,0 +1,250 @@
+/// `bloodsport export-repro`: pack a reduced failure with a public starter and the sources of `reproduce`.
+/// Only checked numbers leave the failure folder, never files of the caller's project.
+namespace bs_cli
+
+priv struct ExportReproOptions { bundle: str, template: str, output: str }
+
+priv const REPRO_FORMAT: str = "bloodsport.repro-kit.2"
+/// The public commit that the sources of all kits come from. It must have each file that `create` reads and the
+/// Blood version of `reproduce`. After a change to these sources, name a newer public commit here.
+priv const REPRO_REVISION: str = "2d312766335eb31f88bea46cffbfe1919b334990"
+priv const MAX_CASE_FILE: u64 = 1 << 20
+priv const MAX_PUBLIC_NUMBER: f64 = 1000000000.0
+/// The observations of a starter that leave the failure folder.
+priv const PUBLIC_FIELDS: [str; 10] = ["frame", "tick", "width", "height", "x", "y", "radius", "error", "generation", "scale"]
+
+priv const REPRO_RUNNER: str = r#"#!/usr/bin/env bash
+# Run this trusted source kit with: bash run.sh OUTPUT.json
+set -euo pipefail
+if [[ $# != 1 ]]; then
+    echo "usage: bash run.sh OUTPUT.json" >&2
+    exit 2
+fi
+kit=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+output=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+refuse() { echo "$1" >&2; exit 1; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+# Only the listed files with their listed content take part.
+while read -r digest name; do
+    case "/$name/" in *//*|*/../*|*/./*) refuse "invalid source path: $name" ;; esac
+    [[ -f $kit/$name && ! -L $kit/$name ]] || refuse "missing or linked source: $name"
+    folder=$(dirname "$name")
+    [[ $folder == . || $(cd "$kit/$folder" && pwd -P) == "$kit/$folder" ]] || refuse "linked source folder: $folder"
+    mkdir -p "$stage/$folder"
+    cp "$kit/$name" "$stage/$name"
+    actual=$(sum < "$stage/$name")
+    [[ ${actual%% *} == "$digest" ]] || refuse "digest mismatch: $name"
+done < "$kit/SHA256SUMS"
+(cd "$stage/cli" && blood build bs_cli.main -o "$stage/bloodsport") >&2
+"$stage/bloodsport" reproduce --project "$stage/project" --bundle "$stage/case" --output "$output"
+"#
+
+priv const REPRO_GUIDE: str = """
+    Bloodsport reduced native repro, local evaluation only
+
+    Review this source kit before you run it. SHA256SUMS detects changes, but it
+    does not authenticate a third-party archive. Run the kit in an extracted folder
+    on Linux or macOS with Bash, Blood 0.0.25 and Clang.
+
+    bash run.sh result.json
+
+    Exit zero means that the same assertion failed at the same index and that every
+    recorded observation matched. Use a new result filename. A new temporary folder
+    holds the builds, and only the files in SHA256SUMS go there. This is build
+    isolation, not an OS security boundary. The kit needs no browser, GPU or Python.
+
+    The sources come from the pinned public starter and developer commands. The
+    archive contains the reduced numeric case and browser observations. It excludes
+    original app sources, device details, file paths, images, logs and raw snapshots.
+    The app's private code and visuals cannot be reconstructed with this kit.
+    No general redistribution license has been selected for Bloodsport.
+    See NOTICE/ for upstream terms.
+
+    """
+
+/// The committed files that a starter and the kit need, by name.
+priv fn pinned_sources(root: str, physics: bool) -> Map<str, Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let paths: Vec<str> = [
+        "tools/cli/app", "tools/cli/host.js", "backends/gfx-web/triangle.js", "vendor/bloodshot.lock", "vendor/bloodshot/LICENSE",
+        "vendor/bloodshot/THIRD-PARTY-NOTICES.md", "vendor/bloodshot/src/linux/geometry.wgsl.inc", "packages/gfx",
+    ]
+    if physics {
+        paths.append_move([
+            "tools/cli/starters/physics.json", "tools/cli/scene_hooks.txt", "packages/input", "packages/physics", "packages/bbox3d",
+            "examples/interactive-platform", "backends/platform-web/host.js",
+        ])
+    } else { paths.append_move(["tools/cli/starters/graphics.json", "examples/draw"]) }
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let place = "${scratch.path()}/sources.tar"
+    // Read named public objects only, never the files of the working tree.
+    let args: Vec<str> = ["--no-replace-objects", "archive", "--format=tar", "--output=$place", REPRO_REVISION.clone(), "--"]
+    args.append_move(paths)
+    let _ = try { git(root, args)? } catch {
+        Problem { .. } => fail problem("this checkout needs the public Git commit $REPRO_REVISION: run git fetch origin $REPRO_REVISION"),
+    }
+    let files: Map<str, Vec<u8>> = Map.new()
+    for entry in read_tar(try { std.sys.Fs.read(place)? } catch { e => fail unusable(e) })? {
+        if entry.regular { files.insert(entry.name.clone(), entry.data.clone()) }
+    }
+    files
+}
+
+/// The public files of a kit in `stage`, and the registration of its starter.
+priv fn public_files(root: str, stage: str, physics: bool) -> (Map<str, Vec<u8>>, std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let sources = pinned_sources(root, physics)?
+    let sdk = "$stage/sdk"
+    let files: Map<str, Vec<u8>> = Map.new()
+    for path in sources.keys() {
+        let content = kit_bytes(sources, path)?
+        save_bytes("$sdk/$path", content)?
+        if path.starts_with("tools/cli/app/") && !path.ends_with("_tests.blood") { files.insert("cli/${path["tools/cli/".len()..]}", content.to_vec()) }
+    }
+    let project = "$stage/starter"
+    let _ = create(sdk, project, if physics { .Physics } else { .Graphics })?
+    for name in files_below(project, "unexpected link in the starter")? {
+        // A native build does not read the page.
+        if name.starts_with("app/") || name.starts_with("packages/") || name == "workspace.blood" {
+            files.insert("project/$name", try { std.sys.Fs.read("$project/$name")? } catch { e => fail unusable(e) })
+        }
+    }
+    let owners: Vec<str> = if physics { ["vendor/bloodshot", "packages/bbox3d"] } else { ["vendor/bloodshot"] }
+    for owner in owners {
+        for name in ["LICENSE", "THIRD-PARTY-NOTICES.md"] {
+            files.insert("NOTICE/${std.path.file_name(owner) ?? owner}/$name", kit_bytes(sources, "$owner/$name")?.to_vec())
+        }
+    }
+    files.insert("cli/workspace.blood", text_bytes(workspace_manifest(["app"])))
+    files.insert("run.sh", text_bytes(REPRO_RUNNER))
+    files.insert("README.txt", text_bytes(REPRO_GUIDE))
+    (files, read_json("$project/bloodsport.json")?)
+}
+
+priv fn text_bytes(content: str) -> Vec<u8> { std.bytes.of_str(content) }
+
+/// A number that is safe to publish.
+priv fn public_number(value: std.json.Value, key: str) -> std.json.Value fails { Problem } {
+    let found = member(value, key)?.to_owned()
+    check_public(found)?
+    found
+}
+
+priv fn check_public(value: std.json.Value) fails { Problem } {
+    let size = if value.is_number() { value.as_f64() ?? MAX_PUBLIC_NUMBER * 2.0 } else { MAX_PUBLIC_NUMBER * 2.0 }
+    if !(size.abs() <= MAX_PUBLIC_NUMBER) { fail problem("expected bounded public numeric data") }
+}
+
+priv fn read_case(folder: str, name: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let path = std.path.join(folder, name)
+    if !is_regular(path) || size_of(path)? > MAX_CASE_FILE { fail problem("expected regular case files up to 1 MiB") }
+    let value = read_json(path)?
+    // Another reader could take the other value.
+    if repeats_key(value) { fail problem("$name has the same key two times") }
+    value
+}
+
+/// Checks the edits of content in the commands. Nothing else in a command can hold data of an application.
+priv fn check_public_commands(commands: std.json.Value, config: std.json.Value) fails { Problem } {
+    check_commands(commands)?
+    for command in items_of(commands) {
+        if command.get_view("input").is_some() { fail problem("opaque app inputs are private") }
+        let .Some(content) = command.get_view("content") else { continue }
+        let rule = member(config, "reload")?
+        let valid = has_shape(content.to_owned(), ["schema", "snapshot", "fields"], [])
+        for key in ["schema", "snapshot"] { valid = valid && text(content, key) != "" && text(content, key) == text(rule, key) }
+        if valid {
+            let fields = member(content, "fields")?.to_owned()
+            valid = has_shape(fields, ["scale"], [])
+            if valid {
+                let scale = public_number(fields, "scale")?.as_f64() ?? 0.0
+                valid = scale >= 0.25 && scale <= 1.25
+            }
+        }
+        if !valid { fail problem("unexpected content") }
+    }
+}
+
+/// Builds the case of a kit from the checked numbers of a failure folder. Names, versions and all other text
+/// stay behind.
+priv fn public_case(folder: str, config: std.json.Value) -> Vec<(str, std.json.Value)> needs { std.sys.Fs } fails { Problem } {
+    let report = read_case(folder, "report.json")?
+    let commands = read_case(folder, "reduced.json")?
+    let proof = read_case(folder, "reduced-trace.json")?
+    if text(report, "reduced_sha256") != digest_value(commands)? || text(report, "proof_sha256") != digest_value(proof)? { fail problem("case digest mismatch") }
+    let contract = member(config, "explorer")?.to_owned()
+    let given = member(report, "contract")?
+    for key in ["protocol", "native", "frame", "tick"] {
+        if !same(member(contract, key)?, member(given, key)?) { fail problem("incompatible public starter") }
+    }
+    let ranges: Vec<(str, std.json.Value)> = []
+    let limits = member(given, "ranges")?
+    let .Object { keys: names, .. } = member(contract, "ranges")? else { fail invalid_schema("expected a registered browser contract") }
+    if !limits.is_object() || limits.len() != names.len() { fail problem("expected only starter range fields") }
+    for i in 0..names.len() {
+        let .Some(bounds) = limits.get_view(names[i]) else { fail problem("expected only starter range fields") }
+        let pair = items_of(bounds.to_owned())
+        if pair.len() != 2 { fail problem("invalid range") }
+        for bound in pair { check_public(bound)? }
+        if (pair[0].as_f64() ?? 0.0) > (pair[1].as_f64() ?? 0.0) { fail problem("invalid range") }
+        ranges.push((names[i].clone(), array(pair)))
+    }
+    contract = with_member(contract, "ranges", facts(ranges))
+    check_public_commands(commands, config)?
+    let rows: Vec<std.json.Value> = []
+    for row in items(proof, "rows") {
+        let fields: Vec<(str, std.json.Value)> = []
+        for name in PUBLIC_FIELDS { fields.push((name.clone(), public_number(row, name)?)) }
+        rows.push(facts(fields))
+    }
+    let found = first_failure(contract, items_of(commands), rows)?
+    if whole(found, "index") != Option.Some(commands.len() - 1) { fail problem("expected a starter assertion at the last command") }
+    let index = member(found, "index")?.to_owned()
+    let reason = without(found, "index")
+    if !same(member(proof, "failure")?, reason) || !same(member(proof, "index")?, index) { fail problem("inconsistent assertion") }
+    let safe = facts([("index", index), ("failure", reason), ("rows", array(rows)), ("renderer", word("redacted"))])
+    let summary = facts([
+        ("browser", word("redacted")), ("files", facts([])), ("project", member(config, "name")?.to_owned()), ("contract", contract.clone()),
+        ("reduced_sha256", word(digest_value(commands)?)), ("proof_sha256", word(digest_value(safe)?)),
+    ])
+    [
+        ("project/bloodsport.json", with_member(config, "explorer", contract)), ("case/report.json", summary), ("case/reduced.json", commands),
+        ("case/reduced-trace.json", safe),
+    ]
+}
+
+/// Packs a kit, after its own runner reproduced the failure.
+priv fn export_repro(root: str, options: ExportReproOptions) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    if options.template != "graphics" && options.template != "physics" { fail misuse("use --template graphics or --template physics") }
+    if exists(options.output)? { fail problem("expected a new output file") }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let stage = scratch.path().clone()
+    let (files, config) = public_files(root, stage, options.template == "physics")?
+    for (name, value) in public_case(options.bundle, config)? { files.insert(name.clone(), text_bytes("${canonical(value)}\n")) }
+    files.insert("kit.json", text_bytes("${canonical(facts([
+        ("format", word(REPRO_FORMAT)), ("revision", word(REPRO_REVISION)), ("template", word(options.template)),
+    ]))}\n"))
+    files.insert("SHA256SUMS", text_bytes(checksums(files)?))
+    let kit = "$stage/kit"
+    for name in files.keys() { save_bytes("$kit/$name", kit_bytes(files, name)?)? }
+    // A case that needs unpublished code of an application stops here.
+    let refusal = "isolated starter replay failed, no archive written"
+    let child = start("bash", ["run.sh", "$stage/validation.json"], kit, .Capture, .None)?
+    let output = std.bytes.Bytes.new()
+    let outcome = try gather(mut child, mut output, watcher)
+    let status = finish(move child)?
+    if outcome? is .Some(signal) { fail interrupted(signal) }
+    if status != 0 { fail problem(refusal) }
+    let archive = zip_of(files)?
+    save_new_bytes(options.output, archive.view_of())?
+    canonical(facts([
+        ("format", word(REPRO_FORMAT)), ("revision", word(REPRO_REVISION)), ("template", word(options.template)),
+        ("sha256", word(digest_of(archive.view_of())?)), ("files", count(files.len())), ("verified", .Bool { value: true }),
+    ]))
+}

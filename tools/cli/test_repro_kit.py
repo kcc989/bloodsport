@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
@@ -68,14 +67,18 @@ class Kit(unittest.TestCase):
                 self.assertNotIn(str(self.root).encode(), z.read(item))
             z.extractall(out)
         def execute():
-            return subprocess.run([sys.executable, "-I", "run.py", "result.json"], cwd=out,
+            return subprocess.run(["bash", "run.sh", "result.json"], cwd=out,
                                   text=True, capture_output=True)
-        (out / "cli/unused.py").write_text("raise SystemExit(2)")
+        (out / "cli/app/unused.blood").write_text("invalid syntax")
         run = execute()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(json.loads(run.stdout)["reproduced"])
-        (out / "cli/parity.py").write_text(token)
-        self.assertIn("digest mismatch", execute().stderr)
+        source = out / "cli/app/compare.blood"
+        source.write_text(token)
+        self.assertIn("digest mismatch: cli/app/compare.blood", execute().stderr)
+        source.unlink()
+        source.symlink_to(self.root / "case/key.txt")
+        self.assertIn("linked source", execute().stderr)
         data["reduced_sha256"] = write("reduced.json", [dict(steps=1,input=token)])
         write("report.json", data)
         self.assertIn("private", self.call(*args, "unsafe.zip", ok=False))

@@ -382,6 +382,34 @@ priv enum Verb {
         @cli.Command(help: "New folder for the report and the checkpoints", value_name: "NEW")
         output: str,
     },
+    /// Run the reduced failure of a page again in a native build of the project
+    Reproduce {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Failure folder of explore --on-failure", value_name: "DIR")
+        bundle: str,
+        @cli.Command(help: "New file for the comparison", value_name: "NEW.json")
+        output: str,
+        @cli.Command(help: "Absolute tolerance for the registered coordinates, at most 0.01", default: "0", allow_hyphen_values: true)
+        atol: str,
+        @cli.Command(help: "exact, or bounded to accept few color differences of one level with identical draw data", default: "exact")
+        raster_mode: str,
+        @cli.Command(help: "New folder for the pictures of the failure", value_name: "NEW")
+        pixels: Option<str>,
+        @cli.Command(help: "Trusted native driver of a custom host")
+        adapter: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Verify and pack a failure of a starter as a source kit that anyone with Blood can run
+    ExportRepro {
+        @cli.Command(help: "Failure folder of explore --on-failure", value_name: "DIR")
+        bundle: str,
+        @cli.Command(help: "graphics or physics")
+        template: str,
+        @cli.Command(help: "New archive", value_name: "NEW.zip")
+        output: str,
+    },
     /// Delete commands that the first failure of a saved scenario, or the difference of two sweeps, does not need
     Reduce {
         @cli.Command(help: "Failure folder from --on-failure", value_name: "DIR")
@@ -537,6 +565,8 @@ priv fn name(verb: Verb) -> str {
         .Diagnose { .. } => "diagnose",
         .Seek { .. } => "seek",
         .Audit { .. } => "audit",
+        .Reproduce { .. } => "reproduce",
+        .ExportRepro { .. } => "export-repro",
         .Reduce { .. } => "reduce",
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
@@ -567,9 +597,10 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Session { project, .. } => .Some(project.clone()),
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
+        .Reproduce { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Kit { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
-            | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => .None,
+            | .Record { .. } | .ExportSession { .. } | .ExportRepro { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -584,9 +615,10 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Bench { isolated, .. } => isolated,
         .Fuzz { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
+        .Reproduce { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Kit { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .ExportRepro { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -673,8 +705,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--assertions", assertions)?
         },
         .Api { .. } | .New { .. } | .Kit { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
-            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Reproduce { .. }
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .ExportRepro { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -906,6 +938,17 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             })?
             .None
         },
+        .Reproduce { bundle, output, atol, raster_mode, pixels, adapter, .. } => {
+            if raster_mode != "exact" && raster_mode != "bounded" { fail misuse("use --raster-mode exact or --raster-mode bounded") }
+            reproduce(root, project ?? "", ReproduceOptions {
+                bundle: bundle.clone(), output: output.clone(), tolerance: atol.clone(), bounded: raster_mode == "bounded", pixels: pixels.clone(),
+                adapter: adapter.clone(),
+            })?
+            .None
+        },
+        .ExportRepro { bundle, template, output } => .Some(export_repro(root, ExportReproOptions {
+            bundle: bundle.clone(), template: template.clone(), output: output.clone(),
+        })?),
         .Scenario { trace, name: label, stream, through, output } => {
             if stream.is_empty() { fail misuse("select one or more streams with --stream") }
             .Some(draft(trace, DraftOptions { name: label.clone(), streams: stream.clone(), through, output: output.clone() })?)

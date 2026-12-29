@@ -79,11 +79,6 @@ def prepare(args, tmp):
             raise unsupported("expected inspector and reload registrations")
         import live
         return live.run(args, folder, config, tmp)
-    if args.command == "reproduce":
-        if not web or "explorer" not in config:
-            raise unsupported("project requires a browser explorer registration")
-        import reproduce
-        raise SystemExit(reproduce.run(args, folder, config, tmp))
     if args.command == "explore":
         if not web or "explorer" not in config:
             raise unsupported("project requires a browser explorer registration")

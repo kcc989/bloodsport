@@ -16,23 +16,10 @@ def main():
     parser = argparse.ArgumentParser(prog="bloodsport", description=__doc__)
     parser.add_argument("--diagnostics", type=Path, metavar="NEW.json", help="save command outcome and recovery argv")
     subs = parser.add_subparsers(dest="command", required=True)
-    kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
-    kit.add_argument("--bundle", type=Path, required=True)
-    kit.add_argument("--template", choices=["graphics", "physics"], required=True)
-    kit.add_argument("--output", type=Path, required=True)
     live = subs.add_parser("live", help="inspect a local browser app over standard input")
     live.add_argument("--project", type=Path, required=True)
     live.add_argument("--allow-tuning", action="store_true")
     live.add_argument("--allow-reload", action="store_true")
-    repro = subs.add_parser("reproduce", help="replay a reduced browser assertion on Linux")
-    repro.add_argument("--project", type=Path, required=True)
-    repro.add_argument("--bundle", type=Path, required=True)
-    repro.add_argument("--output", type=Path, required=True)
-    repro.add_argument("--atol", type=float, default=0)
-    repro.add_argument("--raster-mode", choices=("exact", "bounded"), default="exact",
-                       help="strict bytes or capped one-level RGB variation with identical draw data")
-    repro.add_argument("--pixels", type=Path, help="new directory for strict failure readback")
-    repro.add_argument("--adapter", type=Path, help="explicit trusted native driver")
     explore = subs.add_parser("explore", help="exercise a controlled browser host twice per case")
     explore.add_argument("--project", type=Path, required=True)
     choices = explore.add_mutually_exclusive_group(required=True)
@@ -44,8 +31,7 @@ def main():
     explore.add_argument("--profile-frames", type=int, default=0, help="time the first 1..128 input frames")
     explore.add_argument("--capture-failure", action="store_true", help="read back the reduced assertion frame")
     explore.add_argument("--on-failure", type=Path)
-    for command in (explore, repro):
-        command.add_argument("--isolated", action="store_true", help="stage declared project sources")
+    explore.add_argument("--isolated", action="store_true", help="stage declared project sources")
     rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
     rewind.add_argument("--project", type=Path, required=True)
     rewind.add_argument("--build", type=Path, required=True, help="trusted build output folder")
@@ -62,9 +48,6 @@ def main():
 
 
 def dispatch(args):
-    if args.command == "export-repro":
-        import repro_kit
-        return repro_kit.export(args)
     if args.command == "rewind":
         import rewind
         return rewind.run(args)
