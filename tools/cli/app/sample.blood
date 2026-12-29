@@ -8,12 +8,19 @@ priv struct SampleOptions { adapter: str, backend: str, inputs: str, output: str
 priv fn consult(program: str, args: Vec<str>, message: str, folder: Option<str>, watcher: std.sys.SignalWatcher) -> str needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
+    consult_bytes(program, args, std.bytes.of_str(message), folder, watcher)?
+}
+
+priv fn consult_bytes(program: str, args: Vec<str>, message: [u8], folder: Option<str>, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
     let command = std.sys.command(program)
     for arg in args { std.sys.arg(mut command, arg) }
     if folder is .Some(place) { std.sys.in_dir(mut command, place) }
     let child = try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
-    let state = progress(message, 0)
+    let state = progress("", 0)
+    state.request.push_bytes(message)
     let outcome = try exchange_all(mut child, mut state, watcher)
     if outcome is .Err(_) {
         child.abort()

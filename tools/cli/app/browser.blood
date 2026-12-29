@@ -118,10 +118,10 @@ priv fn build_browser(project: Project, out: str, native: bool, tests: bool, wat
         let folder = std.path.join(work, "app")
         make_folder(std.path.join(folder, "native"))?
         let compiler = std.sys.Env.var("BLOOD_CC") ?? "clang"
-        run_tool(compiler, ["-O2", "-fPIC", "-c", "markers.c", "-o", "native/markers.o"], folder, watcher)?
+        run_tool(compiler, ["-O2", "-fPIC", "-c", "markers.c", "-o", "native/markers.o"], folder, .None, watcher)?
         // Only GNU ar has the option for repeatable archives.
         let flags = if std.os.linux() { "rcsD" } else { "rcs" }
-        run_tool("ar", [flags, "libbs_markers.a", "markers.o"], std.path.join(folder, "native"), watcher)?
+        run_tool("ar", [flags, "libbs_markers.a", "markers.o"], std.path.join(folder, "native"), .None, watcher)?
     }
     if tests {
         let ending = supervise(spawn("blood", ["test"], work)?, watcher)?
@@ -150,10 +150,10 @@ priv fn native_target(folder: str) -> str needs { std.sys.Process } fails { Prob
 }
 
 /// Runs a tool in `folder` with its output on standard error.
-priv fn run_tool(tool: str, args: Vec<str>, folder: str, watcher: std.sys.SignalWatcher) needs {
+priv fn run_tool(tool: str, args: Vec<str>, folder: str, environment: Option<Vec<str>>, watcher: std.sys.SignalWatcher) needs {
     std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let child = start(tool, args, folder, .Capture, .None)?
+    let child = start(tool, args, folder, .Capture, environment)?
     let output = std.bytes.Bytes.new()
     let outcome = try gather(mut child, mut output, watcher)
     let status = finish(move child)?

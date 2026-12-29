@@ -1,6 +1,7 @@
 """Trusted local checkpoint replay for the generated launch scene, within one exact build."""
 import asyncio
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,6 @@ import tempfile
 from threading import Thread
 
 from adapters import canonical
-from diagnose import digest, write
 import explorer
 import diagnostics
 import native_host
@@ -23,6 +23,14 @@ FORMAT = "bloodsport.rewind.1"
 LIMIT = 1048576
 WEB_FILES = ("index.html", "controls.js", "host.js", "scene.wasm", "triangle.js", "geometry.wgsl.inc")
 FILES = ("solver.bin", "state.json", "inputs.json", "observations.json")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write(path, data):
+    path.write_text(canonical(data) + "\n")
 
 
 def verify_receipt(build, backend, config):

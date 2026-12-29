@@ -109,38 +109,6 @@ test "a failed command suggests the next ones for its project" {
     assert failure_report("new", .None, why, "cli", []).recovery.is_empty()
 }
 
-test "Python keeps the forms that did not move" {
-    provide { std.sys.MemFs } {
-        write_text("/web/bloodsport.json", r#"{"protocol":"webgpu.v1"}"#)?
-        write_text("/native/bloodsport.json", r#"{"protocol":"native"}"#)?
-        write_text("/traced/bloodsport.json", r#"{"protocol":"bloodsport.headless.v2"}"#)?
-        write_text("/hosts/bloodsport.json", r#"{"protocol":"webgpu.v1","diagnosis":{}}"#)?
-        write_text("/old.json", r#"{"format":"bloodsport.headless.v1"}"#)?
-        write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
-        write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
-        for line in [
-            "api", "api --guide", "api --graph", "new app --kit k", "new app --kit k --recorder", "describe", "kit k --recorder d --example rail", "kit k", "kit k --install d --package a --package b", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
-            "test --project /traced --scenario s --record r", "run --project /native", "run --project /native --timeout-ms 500", "run --project /missing", "new",
-            "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
-            "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
-            "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
-            "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "new app --template physics", "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "run --project /web", "bench --project /missing",
-            "build --project /traced --output o", "fuzz --project /traced --seed 1", "diff a b", "summarize a b",
-            "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
-            "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
-            "diagnose /traced /hosts --select s --inputs i --output o",
-            "audit --project /web --output o", "audit --project /traced --output o --runtime", "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
-            "seek --project /web --objective o --output r --build b", "reduce --bundle f --adapter a --output o", "reduce --sweeps a b --roots a b --adapter x --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
-            "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
-            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
-        ] { assert route(line.split(" ")) == 0 }
-        for line in [
-            "diagnose /hosts /hosts --select s --inputs i --output o",
-        ] { assert route(line.split(" ")) == PYTHON }
-    }
-}
-
 test "a native host accepts registered commands only" {
     check_host_commands(parse("[{\"steps\":8,\"key\":\"Space\"},{\"steps\":1,\"click\":true,\"move\":[0,399],\"content\":{}},{\"steps\":1,\"key\":null}]")?)?
     for (source, message) in [
@@ -520,12 +488,12 @@ priv fn tick_of(hash: u64, values: str) -> std.json.Value {
 }
 
 test "a comparison of builds keeps the order of repeated values" {
-    let first = compare_ticks([tick_of(1, "[1,2]")], [tick_of(1, "[2,1]")], ["x"])?.first
+    let first = compare_ticks([tick_of(1, "[1,2]")], [tick_of(1, "[2,1]")], ["x"], .Null)?.first
     let .Some(found) = first else { assert false; return }
     assert canonical(found.difference) == r#"{"baseline":1,"candidate":2,"path":[0]}"#
-    assert compare_ticks([tick_of(1, "[3]")], [tick_of(1, "[3]")], ["x"])?.first is .None
+    assert compare_ticks([tick_of(1, "[3]")], [tick_of(1, "[3]")], ["x"], .Null)?.first is .None
     for (hash, values) in [(1u64, "[]"), (2, "[1]")] {
-        let refused = try { let _ = compare_ticks([tick_of(1, "[]")], [tick_of(hash, values)], ["x"])?; false } catch { Problem { .. } => true }
+        let refused = try { let _ = compare_ticks([tick_of(1, "[]")], [tick_of(hash, values)], ["x"], .Null)?; false } catch { Problem { .. } => true }
         assert refused
     }
 }

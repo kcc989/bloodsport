@@ -158,63 +158,94 @@ priv fn read_native(mut child: std.sys.IoChild, mut state: Progress, host: Contr
 /// The program that controls a page.
 priv fn browser_driver() -> str needs { std.sys.Env } { "${std.sys.Env.var("BLOODSPORT_ROOT") ?? "."}/tools/cli/browser_driver.py" }
 
+/// Starts the program that controls the pages of the web build in `build`, with its browser.
+priv fn start_browser(build: str) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Problem } {
+    start_trial("python3", [browser_driver(), build.clone()], build, trial_environment(.None))?
+}
+
+/// The state of a browser that starts now. Its input stays open, because the browser stops when that ends.
+priv fn browser_progress(timeout_ms: u64) -> Progress needs { std.sys.Clock } {
+    let state = progress("", timeout_ms)
+    state.deadline = std.sys.Clock.now() + BROWSER_MS * 1_000_000
+    state.backend = "web"
+    state.writes = false
+    state
+}
+
+/// Stops the browser. False when it does not end well.
+priv fn stop_browser(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    child.close_stdin()
+    let ended = try child.wait_within(CLOSE_MS * 1_000_000)
+    child.abort()
+    ended is .Ok(.Some(.Code(0)))
+}
+
 /// Runs the commands in a page of a web build, in a new browser.
 priv fn play_page(host: Controlled, build: str, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, markers: Option<u64>, timeout_ms: u64, watcher: std.sys.SignalWatcher) -> Attempt needs {
     std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
 } fails { Problem } {
     let request = facts([
-        ("site", word(build)), ("commands", array(commands)), ("markers", count(markers ?? 0)), ("timeout_ms", count(timeout_ms)),
+        ("commands", array(commands)), ("markers", count(markers ?? 0)), ("timeout_ms", count(timeout_ms)),
         ("observe", array([word(name) for name in observed_names(host, selected)])),
     ])
-    let state = progress("", timeout_ms)
-    state.deadline = std.sys.Clock.now() + BROWSER_MS * 1_000_000
+    let state = browser_progress(timeout_ms)
     state.output_limit = HOST_OUTPUT
-    state.backend = "web"
-    // The driver stops when its input ends, so that input stays open during the run.
-    state.writes = false
-    let child = start_trial("python3", [browser_driver()], build, trial_environment(.None))?
+    let child = start_browser(build)?
     let found = Attempt {}
     let outcome = try read_page(mut child, mut state, canonical(request), host, schema, selected, commands, markers.is_some(), mut found, watcher)
-    child.close_stdin()
-    let ended = try child.wait_within(CLOSE_MS * 1_000_000)
-    child.abort()
+    let clean = stop_browser(move child)
     if outcome is .Err(why) {
         if !is_trial_failure(why.code) { fail why }
         found.fault = .Some(why)
-    } else if !(ended is .Ok(.Some(.Code(0)))) { fail no_browser() }
+    } else if !clean { fail no_browser() }
     found
 }
 
 priv fn no_browser() -> Problem { problem("controlled browser unavailable, see `bloodsport doctor`") }
 
+/// Waits until the browser is ready, and returns its version.
+priv fn browser_version(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let answer = try { browser_answer(mut child, mut state, watcher)? } catch {
+        why => fail if why.code == "application_timeout" { no_browser() } else { why },
+    }
+    let version = text(answer, "browser")
+    if version == "" { fail no_browser() }
+    version
+}
+
+/// Sends the request for one run. The browser stops the run at its own limit, before the limit here.
+priv fn ask_browser(mut child: std.sys.IoChild, mut state: Progress, request: str) needs { std.sys.Clock } fails { Problem } {
+    try { child.write_all(std.bytes.of_str("$request\n"))? } catch { _ => fail no_browser() }
+    state.deadline = std.sys.Clock.now() + (state.timeout_ms + CLOSE_MS) * 1_000_000
+}
+
+/// The next line of the browser program.
+priv fn browser_answer(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let line = match try next_line(mut child, mut state, watcher) {
+        .Ok(.Some(line)) => line.clone(),
+        // The program itself ended.
+        .Ok(.None) => fail no_browser(),
+        .Err(why) => fail if why.code == "application_exit" || why.code == "application_crash" { no_browser() } else { why },
+    }
+    let answer = try { parse(line)? } catch { _ => fail no_browser() }
+    let reason = text(answer, "failure")
+    if reason != "" && !is_trial_failure(reason) { fail no_browser() }
+    answer
+}
+
 priv fn read_page(mut child: std.sys.IoChild, mut state: Progress, request: str, host: Controlled, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, timed: bool, mut found: Attempt, watcher: std.sys.SignalWatcher) needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
-    try { child.write_all(std.bytes.of_str("$request\n"))? } catch { _ => fail no_browser() }
+    let version = browser_version(mut child, mut state, watcher)?
+    ask_browser(mut child, mut state, request)?
     let steps: u64 = 0
-    let version = ""
     while true {
-        let next = try next_line(mut child, mut state, watcher)
-        let line = match next {
-            .Ok(.Some(line)) => line.clone(),
-            // The driver itself ended.
-            .Ok(.None) => fail no_browser(),
-            .Err(why) => {
-                if why.code == "application_exit" || why.code == "application_crash" || version == "" && why.code == "application_timeout" { fail no_browser() }
-                fail why
-            },
-        }
-        let answer = try { parse(line)? } catch { _ => fail no_browser() }
-        if text(answer, "failure") != "" {
-            let reason = text(answer, "failure")
-            if !is_trial_failure(reason) { fail no_browser() }
-            fail fault(state, reason, [])
-        }
-        if text(answer, "browser") != "" {
-            version = text(answer, "browser")
-            state.deadline = std.sys.Clock.now() + (state.timeout_ms + CLOSE_MS) * 1_000_000
-            continue
-        }
+        let answer = browser_answer(mut child, mut state, watcher)?
+        if text(answer, "failure") != "" { fail fault(state, text(answer, "failure"), []) }
         if answer.get_view("renderer").is_some() {
             found.browser = .Some(facts([("browser", word(version)), ("renderer", word(text(answer, "renderer")))]))
             continue
@@ -235,4 +266,84 @@ priv fn read_page(mut child: std.sys.IoChild, mut state: Progress, request: str,
         found.ticks.push(sample)
         state.last = .Some(index)
     }
+}
+
+/// A run in a page with the complete public values of each step, for reports that show them.
+priv struct PageRun {
+    renderer: str = "",
+    rows: Vec<std.json.Value> = [],
+    /// The times of each step, without marks.
+    times: Vec<StepTime> = [],
+    /// The state of a pointer host after each step, when the request asks for it.
+    saves: Vec<std.json.Value> = [],
+    /// What the page restored at `restore_at`.
+    restored: std.json.Value = .Null,
+    /// The picture of the step `capture_at`, with its record and its times.
+    capture: std.json.Value = .Null,
+    /// The first failure with its `kind`, or null: `range`, `progress`, `browser`, `host` or `timeout`.
+    failure: std.json.Value = .Null,
+}
+
+/// The first registered rule that the observations of a step break.
+priv fn broken_rule(contract: std.json.Value, row: std.json.Value, frames: u64, ticks: u64) -> std.json.Value fails { Problem } {
+    for (key, expected) in [("frame", frames), ("tick", ticks)] {
+        let name = text(contract, key)
+        if whole(row, name) == Option.Some(expected) { continue }
+        let actual: std.json.Value = if row.get_view(name) is .Some(found) { found.to_owned() } else { .Null }
+        return facts([("kind", word("progress")), ("stream", word(name)), ("expected", count(expected)), ("actual", actual)])
+    }
+    let .Object { keys: names, values: ranges } = member(contract, "ranges")? else { fail invalid_schema("expected a registered browser contract") }
+    for i in 0..names.len() {
+        let actual: std.json.Value = if row.get_view(names[i]) is .Some(found) { found.to_owned() } else { .Null }
+        let number = if actual.is_number() { actual.as_f64() } else { Option<f64>.None }
+        let inside = if number is .Some(value) { value >= float_at(ranges[i], 0)? && value <= float_at(ranges[i], 1)? } else { false }
+        if !inside {
+            return facts([("kind", word("range")), ("stream", word(names[i])), ("expected", ranges[i].clone()), ("actual", actual)])
+        }
+    }
+    .Null
+}
+
+/// Runs `commands` in a new page of an open browser. `extras` has more members of the request: `save_pointer`,
+/// `capture_at`, and `restore_at` with `saved`. A run from a saved state has only the rows after it.
+priv fn run_page(mut child: std.sys.IoChild, mut state: Progress, contract: std.json.Value, commands: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> PageRun needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = [("commands", array(commands)), ("timeout_ms", count(state.timeout_ms))]
+    rows.append_move(move extras)
+    let request = facts(rows)
+    let resumes = if request.get_view("saved") is .Some(saved) { !saved.is_null() } else { false }
+    let first = if resumes { number(request, "restore_at") } else { 0 }
+    let ticks: u64 = 0
+    for i in 0..first { ticks += number(commands[i], "steps") }
+    ask_browser(mut child, mut state, canonical(request))?
+    let found = PageRun {}
+    while true {
+        let answer = browser_answer(mut child, mut state, watcher)?
+        if text(answer, "failure") != "" {
+            let known: Vec<(str, std.json.Value)> = [("kind", word(text(answer, "kind")))]
+            if answer.get_view("message") is .Some(message) { known.push(("message", message.to_owned())) }
+            // A broken rule comes before a later failure.
+            if found.failure.is_null() { found.failure = facts(known) }
+            break
+        }
+        if whole(answer, "actions_ns").is_some() { break }
+        if answer.get_view("renderer").is_some() { found.renderer = text(answer, "renderer") }
+        if answer.get_view("restored") is .Some(value) { found.restored = value.to_owned() }
+        let .Some(row) = answer.get_view("row") else { continue }
+        // The page continues after a broken rule, but this run ends there.
+        if !found.failure.is_null() { continue }
+        let index = first + found.rows.len()
+        if index >= commands.len() { fail no_browser() }
+        ticks += number(commands[index], "steps")
+        found.rows.push(row.to_owned())
+        found.times.push(StepTime { input_ns: number(answer, "input_ns"), step_ns: number(answer, "step_ns"), marks: .Null })
+        if answer.get_view("saved") is .Some(value) { found.saves.push(value.to_owned()) }
+        if answer.get_view("capture") is .Some(value) { found.capture = value.to_owned() }
+        found.failure = broken_rule(contract, row.to_owned(), index + 1, ticks)?
+        if !found.failure.is_null() && text(answer, "message") != "" {
+            found.failure = facts([("kind", word("browser")), ("message", word(text(answer, "message")))])
+        }
+    }
+    found
 }

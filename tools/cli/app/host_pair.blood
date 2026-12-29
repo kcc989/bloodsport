@@ -1,0 +1,228 @@
+/// `bloodsport diagnose` for two controlled projects: the first as a web page, the second as a native
+/// build. Both get the same input. Then each host repeats its run from the first difference.
+namespace bs_cli
+
+priv const MAX_ALLOWANCE: f64 = 0.01
+priv const HOST_MS: u64 = 20_000
+
+/// The allowed differences from `STREAM=ABS` options. Counters and unregistered values get none.
+priv fn allowances(given: Vec<str>, selected: Vec<(str, std.json.Value)>, configs: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    let out: Vec<(str, std.json.Value)> = []
+    let seen: Vec<str> = []
+    for item in given {
+        let at = try { std.text.find(item, "=")? } catch { NotFound => item.len() }
+        let name = item[0..at].clone()
+        let known = at < item.len() && !seen.contains(name)
+        let numeric = false
+        for (stream, rule) in selected { if stream == name { numeric = text(rule, "type") == "number" } }
+        for config in configs {
+            let contract = member(config, "explorer")?
+            let listed = false
+            for place in items(contract, "coordinates") { if place.as_str() == Option.Some(name.clone()) { listed = true } }
+            known = known && listed && name != text(contract, "frame") && name != text(contract, "tick")
+        }
+        if !known || !numeric { fail problem("select each registered numeric coordinate once for tolerance") }
+        let wrong = "coordinate tolerance must be finite in 0..0.01"
+        let bound = try { std.num.parse_f64(item[(at + 1)..item.len()])? } catch { std.Malformed { .. } => fail problem(wrong) }
+        if !(bound >= 0.0 && bound <= MAX_ALLOWANCE) { fail problem(wrong) }
+        seen.push(name.clone())
+        out.push((name, std.json.Value.from_f64(bound)))
+    }
+    facts(out)
+}
+
+/// One staged project of the pair with its build.
+priv struct Hosted { label: str, folder: str, config: std.json.Value, build: str, info: Vec<(str, std.json.Value)> }
+
+/// What the page did: a complete run, and its second part again from `start`.
+priv struct PagePair {
+    version: str,
+    run: PageRun,
+    again: PageRun,
+    trace: std.json.Value,
+    native: NativeRun,
+    compared: Comparison,
+    start: u64,
+}
+
+priv struct NativeRun { trace: std.json.Value, rows: Vec<std.json.Value>, saves: Vec<std.json.Value>, surfaces: Vec<std.json.Value> }
+
+priv fn compare_hosts(options: DiagnoseOptions, inputs: std.json.Value) -> Diagnosis needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let sides: Vec<Hosted> = []
+    let configs: Vec<std.json.Value> = []
+    let schemas: Vec<std.json.Value> = []
+    for (label, path, build) in [("baseline", options.baseline.clone(), "web"), ("candidate", options.candidate.clone(), "native")] {
+        let folder = "${scratch.path()}/$label"
+        isolate(path, folder)?
+        let config = open_project(folder)?.config
+        configs.push(config.clone())
+        sides.push(Hosted { label: label.clone(), folder, config, build: "${scratch.path()}/$build", info: [] })
+    }
+    check_host_commands(inputs)?
+    let pointer = !is_true(configs[0], "solver")
+    let commands = items_of(inputs)
+    for command in commands {
+        let single = !pointer || (number(command, "steps") == 1 && command.get_view("key").is_none())
+        if command.get_view("input").is_some() || !single { fail problem("expected registered host commands, one step per pointer input") }
+    }
+    for config in configs { schemas.push(host_schema(config)?) }
+    let selected = shared_streams(schemas[0], schemas[1], options.select)?
+    let abi = text(member(configs[0], "explorer")?, "native")
+    if abi != text(member(configs[1], "explorer")?, "native") { fail problem("expected matching registered host ABIs") }
+    let tolerances = allowances(options.tolerances, selected, configs)?
+    let tools: Vec<(str, std.json.Value)> = []
+    for (role, program) in [("blood", "blood"), ("cc", std.sys.Env.var("BLOOD_CC") ?? "clang"), ("linker", "wasm-ld")] {
+        let (_, info) = tool(program)?
+        tools.push((role.clone(), info))
+    }
+    for i in 0..sides.len() {
+        let sources: Vec<(str, std.json.Value)> = [("bloodsport.json", word(file_digest("${sides[i].folder}/bloodsport.json")?))]
+        for name in items(sides[i].config, "isolated_sources") {
+            let source = name.as_str() ?? ""
+            sources.push((source.clone(), word(file_digest(std.path.join(sides[i].folder, source))?)))
+        }
+        build_browser(open_project(sides[i].folder)?, sides[i].build, i == 1, false, watcher)?
+        let files: Vec<(str, std.json.Value)> = []
+        for name in files_below(sides[i].build, "unexpected link in the build")? {
+            files.push((name.clone(), word(file_digest(std.path.join(sides[i].build, name))?)))
+        }
+        sides[i].info = [("sources_sha256", facts(sources)), ("files_sha256", facts(files))]
+    }
+    let found = play_hosts(sides, schemas, inputs, options, tolerances, watcher)?
+    let start = found.start
+    let resumed = pointer && start > 0
+    let record = "${scratch.path()}/triangle.bin"
+    let request: Vec<(str, std.json.Value)> = [("restore_at", count(start))]
+    if resumed { request.push(("saved", found.native.saves[start - 1].clone())) }
+    if options.pixels { request.append_move([("capture", word(record)), ("capture_at", count(start))]) }
+    let again = items_of(ask_native(sides[1], commands, found.native.surfaces, move request, watcher)?)
+    if !is_suffix(again, found.native.rows, if resumed { start } else { 0 }) { fail problem("native checkpoint replay failed at $start") }
+
+    let (web, native) = (sides[0].info.clone(), sides[1].info.clone())
+    web.append_move([
+        ("backend", word("browser-wasm")), ("version", word(found.version)), ("renderer", word(found.run.renderer)),
+        ("driver_request", word("SwiftShader")),
+    ])
+    native.append_move([
+        ("backend", word(if std.os.linux() { "linux-cdylib" } else { "macos-cdylib" })), ("driver_sha256", word(file_digest(own_program()?)?)),
+    ])
+    let products: Vec<Product> = [
+        json_file("baseline.json", found.trace), json_file("candidate.json", found.native.trace), text_file("inputs.json", canonical(inputs)),
+    ]
+    let method = if start == 0 { "fresh run" } else if pointer { "restore saved pointer state in fresh hosts" }
+        else { "rebuild prefix and restore in memory" }
+    if resumed {
+        products.push(json_file("checkpoint.json", facts([
+            ("baseline", found.run.saves[start - 1].clone()), ("candidate", found.native.saves[start - 1].clone()),
+        ])))
+    }
+    let report: Vec<(str, std.json.Value)> = [
+        ("format", word(HOST_FORMAT)), ("match", .Bool { value: found.compared.first.is_none() }), ("ticks", count(commands.len())),
+        ("first_divergence", divergence_of(found.compared.first)), ("inputs_sha256", word(digest_value(inputs)?)),
+        ("streams", facts(selected)), ("tolerances", tolerances.clone()), ("resume_from", count(start)),
+        ("checkpoint", facts([
+            ("method", word(method)), ("snapshot", word(text(member(configs[0], "diagnosis")?, "snapshot"))),
+            ("verified_suffix", count(commands.len() - start)),
+        ])),
+        ("surfaces", array(found.native.surfaces)), ("tools", facts(tools)), ("builds", facts([("baseline", facts(web)), ("candidate", facts(native))])),
+        ("arch", word(answer_of("uname", ["-m"], ".")?)), ("os", word(answer_of("uname", ["-s"], ".")?)),
+    ]
+    if options.pixels {
+        let row = found.run.rows[start].clone()
+        let shot = page_shot(found.again.capture, row)?
+        let info = shot.info.clone()
+        info.append_move([("index", count(start)), ("tick", member(row, text(member(configs[0], "explorer")?, "tick"))?.to_owned())])
+        let triangle = try { std.sys.Fs.read(record)? } catch { e => fail unusable(e) }
+        let root = std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
+        let (width, height) = surface_of(row)?
+        let (drawn, facts_of_drawing) = draw_record(root, sides[1].folder, triangle, (width, height), scratch.path(), watcher)?
+        let scope = Scope { width, height, mask: .None, tolerance: 0, edge: 0, draw: true }
+        let contrast = contrast_of(shot.pixels, drawn, scope)
+        products.append_move([
+            Product { name: "browser.png", content: shot.file },
+            Product { name: "native.png", content: encode_png(width, height, true, drawn).view_of().to_vec() },
+            Product { name: "diff.png", content: encode_png(width, height, false, contrast.heat).view_of().to_vec() },
+        ])
+        report.push(("pixels", facts([
+            ("browser", facts(info)), ("native", facts_of_drawing), ("exact", .Bool { value: contrast.peak == 0 }), ("metrics", facts(contrast.metrics)),
+        ])))
+    }
+    Diagnosis { report: facts(report), rows: found.compared.rows, products }
+}
+
+/// Whether `again` has the same rows as `rows` from `start` on.
+priv fn is_suffix(again: Vec<std.json.Value>, rows: Vec<std.json.Value>, start: u64) -> bool {
+    if again.len() + start != rows.len() { return false }
+    for i in 0..again.len() { if !same(again[i], rows[start + i]) { return false } }
+    true
+}
+
+/// Runs both hosts and compares them. The page stays open between its two runs, and gives the size of its surface
+/// at each step to the native host.
+priv fn play_hosts(sides: Vec<Hosted>, schemas: Vec<std.json.Value>, inputs: std.json.Value, options: DiagnoseOptions, tolerances: std.json.Value, watcher: std.sys.SignalWatcher) -> PagePair needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let state = browser_progress(HOST_MS)
+    let child = start_browser(sides[0].build)?
+    let outcome = try play_pair(mut child, mut state, sides, schemas, inputs, options, tolerances, watcher)
+    let clean = stop_browser(move child)
+    let found = outcome?
+    if !clean { fail no_browser() }
+    found
+}
+
+priv fn play_pair(mut child: std.sys.IoChild, mut state: Progress, sides: Vec<Hosted>, schemas: Vec<std.json.Value>, inputs: std.json.Value, options: DiagnoseOptions, tolerances: std.json.Value, watcher: std.sys.SignalWatcher) -> PagePair needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let version = browser_version(mut child, mut state, watcher)?
+    let commands = items_of(inputs)
+    let contract = member(sides[0].config, "explorer")?.to_owned()
+    let pointer = !is_true(sides[0].config, "solver")
+    let run = run_page(mut child, mut state, contract, commands, [("save_pointer", .Bool { value: pointer })], watcher)?
+    if !run.failure.is_null() { fail problem("browser trial failed: ${canonical(run.failure)}") }
+    let trace = shown_trace(host_shown(sides[0].config), schemas[0], inputs, run.rows)?
+    let surfaces: Vec<std.json.Value> = []
+    for row in run.rows {
+        let (width, height) = (number(row, "width"), number(row, "height"))
+        if width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE { fail problem("invalid controlled drawing surface") }
+        surfaces.push(array([count(width), count(height)]))
+    }
+    let answer = ask_native(sides[1], commands, surfaces, [("save_pointer", .Bool { value: pointer })], watcher)?
+    let rows = if pointer { items(answer, "rows") } else { items_of(answer) }
+    let native = NativeRun { trace: shown_trace(host_shown(sides[1].config), schemas[1], inputs, rows)?, rows, saves: items(answer, "checkpoints"), surfaces }
+    let compared = compare_ticks(items(trace, "ticks"), items(native.trace, "ticks"), options.select, tolerances)?
+    let start = if compared.first is .Some(found) { found.tick } else { commands.len() / 2 }
+    let resumed = pointer && start > 0
+    let extras: Vec<(str, std.json.Value)> = [("restore_at", count(start))]
+    if resumed { extras.push(("saved", run.saves[start - 1].clone())) }
+    if options.pixels { extras.push(("capture_at", count(start))) }
+    let again = run_page(mut child, mut state, contract, commands, move extras, watcher)?
+    let expected = facts([("frames", count(start)), ("snapshot", word(text(member(sides[0].config, "diagnosis")?, "snapshot")))])
+    let repeated = again.failure.is_null() && same(again.restored, expected) && again.renderer == run.renderer
+    if !repeated || !is_suffix(again.rows, run.rows, if resumed { start } else { 0 }) {
+        fail problem("browser checkpoint replay failed at $start: ${canonical(again.failure)}")
+    }
+    PagePair { version, run, again, trace, native, compared, start }
+}
+
+priv fn host_shown(config: std.json.Value) -> Shown {
+    Shown { example: text(config, "name"), origin: HOST_FORMAT.clone(), snapshot: "host.observations.1", replay: "diagnose-prefix" }
+}
+
+/// Runs the commands in a new process with the native build.
+priv fn ask_native(side: Hosted, commands: Vec<std.json.Value>, surfaces: Vec<std.json.Value>, move extras: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = [
+        ("library", word("${side.build}/lib${text(side.config, "module")}.so")), ("abi", word(text(member(side.config, "explorer")?, "native"))),
+        ("commands", array(commands)), ("surfaces", array(surfaces)),
+    ]
+    rows.append_move(move extras)
+    ask_host(facts(rows), side.folder, DEFAULT_MS, watcher)?
+}

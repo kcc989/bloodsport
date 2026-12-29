@@ -508,7 +508,7 @@ priv fn peek(project: Option<str>) -> Option<Protocol> needs { std.sys.Fs } {
     protocol_of(config)
 }
 
-/// Whether the project has a browser host and a native host to compare. Python compares those.
+/// Whether the project has a browser host and a native host to compare.
 priv fn has_hosts(folder: str) -> bool needs { std.sys.Fs } {
     let config = try { read_json(std.path.join(folder, "bloodsport.json"))? } catch { Problem { .. } => return false }
     config.get_view("diagnosis").is_some()
@@ -516,20 +516,6 @@ priv fn has_hosts(folder: str) -> bool needs { std.sys.Fs } {
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir } catch { std.sys.IoError { .. } => false }
-}
-
-/// Whether this program answers `verb`. Python still has the other forms.
-priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
-    match verb {
-        .Api { .. } | .New { .. } | .Describe { .. } | .Kit { .. } | .Check { .. } => true,
-        .Test { .. } | .Run { .. } | .Doctor { .. } | .Build { .. } | .Bench { .. } => true,
-        .Replay { .. } => true,
-        .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
-        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
-        .Audit { .. } => true,
-        .Seek { .. } => true,
-    }
 }
 
 priv fn name(verb: Verb) -> str {
@@ -914,12 +900,8 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         },
         .Diagnose { baseline, candidate, recorded, select, tolerance, pixels, inputs, output } => {
             if select.is_empty() { fail misuse("select one or more streams with --select") }
-            if pixels || !tolerance.is_empty() {
-                fail problem(if recorded { "recorded comparison uses exact public observations only" }
-                    else { "tolerances and pixels require two registered browser/native projects" })
-            }
             diagnose(DiagnoseOptions {
-                baseline: baseline.clone(), candidate: candidate.clone(), recorded, select: select.clone(),
+                baseline: baseline.clone(), candidate: candidate.clone(), recorded, select: select.clone(), tolerances: tolerance.clone(), pixels,
                 inputs: inputs.clone(), output: output.clone(),
             })?
             .None
@@ -1027,16 +1009,6 @@ priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.
     status
 }
 
-/// The status of `--route` for a command that Python still has.
-priv const PYTHON: u8 = 3
-
-/// Tells the launcher which program has a command. A refused line belongs here: this program
-/// then prints the usage.
-priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
-    let options = try { cli.parse<Options>(paired(args))? } catch { cli.Usage { .. } => return 0 }
-    if is_moved(options.command) { 0 } else { PYTHON }
-}
-
 /// `--sweeps` and `--roots` take two values. The parser takes one for each option, so each value gets its own.
 priv fn paired(args: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
@@ -1056,7 +1028,7 @@ priv fn paired(args: Vec<str>) -> Vec<str> {
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 0 && args[0] == "--route" { return route(args.slice(1, args.len())) }
+        if args.len() > 0 && args[0] == "--image-program" { return name_image_program() }
         if args.len() > 0 && args[0] == "--host" {
             let outcome = provide { std.Unsafe } { provide { GameLibrary } { try host(args) } }
             if outcome is .Err(why) {

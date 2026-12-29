@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run a developer command. Commands that moved to Blood use tools/cli/app, the others Python.
+# Run a developer command. Most use the Blood program in tools/cli/app, the others Python.
+# Python programs that draw use --image-program, see failure_pixels.py.
 set -euo pipefail
 cli=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 root=$(cd "$cli/../.." && pwd)
@@ -13,7 +14,8 @@ esac
 case "$command" in
     api|new|kit|check|test|run|replay|inspect|describe|doctor|build|bench|\
     diff|summarize|scenario|fuzz|session|play|diagnose|seek|audit|reduce|\
-    schema|sample|record|capture|compare|export-session|manifolds) ;;
+    schema|sample|record|capture|compare|export-session|manifolds|\
+    --image-program) ;;
     *) exec python3 "$cli/commands.py" "$@" ;;
 esac
 
@@ -36,8 +38,4 @@ if [[ ! -x $program || -n $(find "$cli/app" "$root/workspace.blood" -newer "$pro
     done
     mv -f "$built" "$program"
 fi
-# Some forms of these commands are still in Python, such as `new --kit`.
-status=0
-"$program" --route "$@" || status=$?
-if [[ $status == 3 ]]; then exec python3 "$cli/commands.py" "$@"; fi
 BLOODSPORT_ROOT=$root exec "$program" "$@"
