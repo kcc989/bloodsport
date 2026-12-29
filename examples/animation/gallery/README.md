@@ -61,7 +61,7 @@ The lock in `audit.json` must contain exactly four Blood packages and
 only `mesh.js` and `mesh.wgsl` for browser graphics,
 and the native Blood renderer that `--native` uses. No physics, window loop,
 or optional world storage is installed. `CREDITS.md` travels with the
-project. The local kit has no project-wide redistribution license.
+project. Bloodsport is under the [MIT license](../../../LICENSE).
 
 ## Adapt the app
 

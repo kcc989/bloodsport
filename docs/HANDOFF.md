@@ -99,4 +99,4 @@ time includes readback and cannot establish display cadence.
 
 See the [acceptance matrix](VALIDATION.md#which-evidence-applies-to-a-release)
 for individual limitations. The source kits are for local development.
-Original SDK licensing remains undecided.
+Bloodsport is under the [MIT license](../LICENSE).

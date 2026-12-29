@@ -349,7 +349,7 @@ build load and exclude display latency and the initial toolchain download.
 
 The [acceptance targets](SPEC.md#12-acceptance-criteria-and-performance-targets)
 apply to specific fixtures and platforms. These observations cover Linux
-x86-64. Original SDK licensing remains undecided.
+x86-64. Bloodsport is under the [MIT license](../LICENSE).
 
 Independent package installs, two application-owned update models and
 same-settings physics replay **passed their Linux fixture checks**.

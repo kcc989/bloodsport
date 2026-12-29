@@ -7,7 +7,7 @@ priv struct ExportReproOptions { bundle: str, template: str, output: str }
 priv const REPRO_FORMAT: str = "bloodsport.repro-kit.2"
 /// The public commit that the sources of all kits come from. It must have each file that `create` reads and the
 /// Blood version of `reproduce`. After a change to these sources, name a newer public commit here.
-priv const REPRO_REVISION: str = "1a65df55cf0dbd16593285bfa155707c322bdfea"
+priv const REPRO_REVISION: str = "8a1d8b23f5b260d81803ff784b2447a3d8f9991a"
 priv const MAX_CASE_FILE: u64 = 1 << 20
 priv const MAX_PUBLIC_NUMBER: f64 = 1000000000.0
 /// The observations of a starter that leave the failure folder.
@@ -42,7 +42,7 @@ done < "$kit/SHA256SUMS"
 "#
 
 priv const REPRO_GUIDE: str = """
-    Bloodsport reduced native repro, local evaluation only
+    Bloodsport reduced native repro
 
     Review this source kit before you run it. SHA256SUMS detects changes, but it
     does not authenticate a third-party archive. Run the kit in an extracted folder
@@ -59,15 +59,16 @@ priv const REPRO_GUIDE: str = """
     archive contains the reduced numeric case and browser observations. It excludes
     original app sources, device details, file paths, images, logs and raw snapshots.
     The app's private code and visuals cannot be reconstructed with this kit.
-    No general redistribution license has been selected for Bloodsport.
-    See NOTICE/ for upstream terms.
+    Bloodsport is under the MIT license in NOTICE/bloodsport/LICENSE. The other
+    folders in NOTICE/ have the licenses of the sources from other projects.
 
     """
 
 /// The committed files that a starter and the kit need, by name.
 priv fn pinned_sources(root: str, physics: bool) -> Map<str, Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if exists("$root/$RELEASE_KIT")? { fail problem("a release cannot export a repro: use a Git checkout of $PUBLIC_SOURCE") }
     let paths: Vec<str> = [
-        "tools/cli/app", "tools/cli/host.js", "backends/gfx-web/triangle.js", "vendor/bloodshot.lock", "vendor/bloodshot/LICENSE",
+        SDK_LICENSE.clone(), "tools/cli/app", "tools/cli/host.js", "backends/gfx-web/triangle.js", "vendor/bloodshot.lock", "vendor/bloodshot/LICENSE",
         "vendor/bloodshot/THIRD-PARTY-NOTICES.md", "vendor/bloodshot/src/linux/geometry.wgsl.inc", "packages/gfx",
     ]
     if physics {
@@ -116,6 +117,7 @@ priv fn public_files(root: str, stage: str, physics: bool) -> (Map<str, Vec<u8>>
             files.insert("NOTICE/${std.path.file_name(owner) ?? owner}/$name", kit_bytes(sources, "$owner/$name")?.to_vec())
         }
     }
+    files.insert("NOTICE/bloodsport/LICENSE", kit_bytes(sources, SDK_LICENSE)?.to_vec())
     files.insert("cli/workspace.blood", text_bytes(workspace_manifest(["app"])))
     files.insert("run.sh", text_bytes(REPRO_RUNNER))
     files.insert("README.txt", text_bytes(REPRO_GUIDE))

@@ -62,6 +62,8 @@ priv fn pack_order(group: KitGroup) -> u64 {
     match group { .Core => 0, .Internal => 1, .Extra => 2, .Host => 3 }
 }
 
+/// The license of the code that is not from another project. The first kits did not have it.
+priv const SDK_LICENSE: str = "LICENSE"
 priv const REPLAY_LICENSE: str = "extras/replay/LICENSE.bloodshot"
 priv const LINEAR: str = "packages/gfx/bloom_linear.wgsl"
 priv const SHADOW: str = "packages/gfx/shadow.wgsl"
@@ -81,6 +83,7 @@ priv fn joined(parts: Vec<Vec<str>>) -> Vec<str> {
 /// Licenses and records that each kit has. An installation gets those of its packages.
 priv fn notices() -> Vec<str> {
     joined([
+        [SDK_LICENSE.clone()],
         ["vendor/blood/LICENSE", "vendor/blood/THIRD-PARTY-NOTICES.md", "vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
         ["vendor/bloodshot.lock", "vendor/patches/scalar.patch", "backends/bloodshot-core/sources.sha256"],
         below("packages/audio", ["LICENSE", "reuse.json"]),

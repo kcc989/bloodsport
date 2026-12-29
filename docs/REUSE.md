@@ -43,12 +43,10 @@ This microbenchmark says nothing about whole-frame cost.
 
 ## Scope and licensing
 
-Bloodsport currently has no project-wide license file. A public checkout
-and the local evaluation kit do not supply a general redistribution grant.
+Bloodsport is under the [MIT license](../LICENSE).
 The upstream licenses below apply to their respective sources. Preserve
 copyright, license and applicable notice files when reusing those sources.
-Resolve the license for new project code with its owners before publishing
-a package. Recheck obligations for each linked binary, shader and web bundle.
+Recheck obligations for each linked binary, shader and web bundle.
 
 The repository has no registry packages to lock. Compilers, browser, GPU
 driver, Playwright and Pillow are external development tools. See the

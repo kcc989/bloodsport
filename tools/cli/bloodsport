@@ -6,6 +6,10 @@ root=$(cd "$cli/../.." && pwd)
 
 if ! command -v blood >/dev/null; then
     export PATH="$root/.tools/blood:$PATH"
+    if ! command -v blood >/dev/null; then
+        echo "Blood is not installed. Run $root/scripts/bootstrap.sh first." >&2
+        exit 1
+    fi
 fi
 program=$root/target/bloodsport-cli
 if [[ ! -x $program || -n $(find "$cli/app" "$root/workspace.blood" -newer "$program") ]]; then
