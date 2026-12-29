@@ -8,7 +8,7 @@ contains source code, the `bloodsport` command and a complete kit, `kit.tar.gz`.
 You need Bash, curl, tar, shasum, Clang and LLD.
 
 ```sh
-version=0.1.0
+version=0.1.0  # the version that you downloaded
 shasum -a 256 -c "bloodsport-sdk-$version.tar.gz.sha256"
 tar xzf "bloodsport-sdk-$version.tar.gz"
 sdk="$PWD/bloodsport-sdk-$version"
