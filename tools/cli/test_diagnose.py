@@ -6,7 +6,6 @@ import tempfile
 import unittest
 
 import debug_queue
-import diagnose
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
 
@@ -46,22 +45,6 @@ class Diagnosis(unittest.TestCase):
             (root / "b/bloodsport.json").write_text(json.dumps(config))
             self.assertIn("incompatible stream", call(*invalid, status=1))
             self.assertFalse((root / "invalid").exists())
-
-    def test_repeated_and_absent(self):
-        def recorded(values, key=1):
-            streams = [dict(stream="x", value=v) for v in values]
-            return dict(ticks=[dict(input_hash=key, streams=streams)])
-
-        def first(a, b):
-            return diagnose.compare((recorded(a), recorded(b)), ["x"])[0]["difference"]
-
-        self.assertEqual(first([True], [1])["path"], (0,))
-        self.assertEqual(first([1, 2], [2, 1])["baseline"], 1)
-        self.assertEqual(first([], [None])["baseline_length"], 0)
-        with self.assertRaisesRegex(ValueError, "no observations"):
-            first([], [])
-        with self.assertRaisesRegex(ValueError, "input hash"):
-            diagnose.compare((recorded([1]), recorded([1], 2)), ["x"])
 
 
 if __name__ == "__main__":

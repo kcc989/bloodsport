@@ -1,16 +1,11 @@
 """A single frame, unmasked exact metrics. Inputs are captured at the reduced assertion."""
 import base64
-from contextlib import contextmanager
-import fcntl
 from functools import cache
 import hashlib
 from io import BytesIO
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
-import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +13,7 @@ ROOT = HERE.parents[1]
 FORMAT = "bloodsport.failure-pixels.1"
 GFX_NATIVE = ROOT / "backends/gfx-native"
 PACKET = ROOT / "scripts/conformance/packet"
+BGPU = "bgpu b8861d39cbf95a7ef74e9306b3cf249878486115"
 
 
 def sha(data):
@@ -53,49 +49,17 @@ def save_browser(capture, row, output):
     return dict(format=FORMAT, rgba_sha256=sha(pixels), png_sha256=sha(data), **capture)
 
 
-def bgpu():
-    home = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/bgpu-v0.1.4")).resolve()
-    version = "bgpu " + (home / "bgpu-revision").read_text().strip()
-    if version != "bgpu b8861d39cbf95a7ef74e9306b3cf249878486115":
-        raise ValueError("expected bgpu v0.1.4 from scripts/bgpu.sh")
-    return home, version
-
-
-@contextmanager
-def locked(path):
-    with path.open("w") as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
-        yield
-
-
 @cache
 def program(build=True):
-    """The native image program. Its first build takes a minute or more, later calls use it again."""
-    home, version = bgpu()
-    blood = Path(shutil.which(os.environ.get("BLOOD", "blood")) or "blood").resolve(strict=True)
-    folders = [GFX_NATIVE, ROOT / "packages/gfx", PACKET, home / "packages"]
-    inputs = [blood] + sorted(p for folder in folders for p in folder.rglob("*") if p.is_file())
-    key = sha("".join(f"{p} {sha(p.read_bytes())}\n" for p in inputs).encode())
-    folder = ROOT / "target/packet"
-    exe = folder / key / "readback"
-    if exe.is_file():
-        return exe
-    if not build:
-        raise ValueError(f"first build the native image program: python3 {Path(__file__).resolve()}")
-    folder.mkdir(parents=True, exist_ok=True)
-    with locked(folder / "lock"):
-        if not exe.is_file():
-            with tempfile.TemporaryDirectory(dir=folder) as tmp:
-                subprocess.run(["bash", GFX_NATIVE / "build.sh", Path(tmp) / "readback", "packet.main",
-                                ROOT / "packages/gfx", PACKET],
-                               check=True, env=dict(os.environ, WGPU_HOME=str(home)))
-                exe.parent.mkdir(exist_ok=True)
-                os.replace(Path(tmp) / "readback", exe)
-    return exe
+    """The native image program, see app/host_image.blood. Its first build takes a minute or more."""
+    options = [] if build else ["--built"]
+    result = subprocess.run([HERE / "bloodsport", "--image-program", *options], stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise ValueError("no native image program")
+    return Path(result.stdout.strip())
 
 
 def render(tmp, folder, record, size, build=True):
-    version = bgpu()[1]
     shader = folder / "web/geometry.wgsl.inc"
     exe = program(build)
     output = subprocess.check_output([exe, "triangle", *map(str, size), shader, "failure.rgba"],
@@ -107,7 +71,7 @@ def render(tmp, folder, record, size, build=True):
     if len(raw) != 4*size[0]*size[1]:
         raise ValueError("incomplete native readback")
     files = [exe, shader, PACKET/"main.blood", *GFX_NATIVE.glob("*.blood")]
-    return raw, dict(renderer=output[0][8:], adapter_type=output[1][5:], wgpu=version,
+    return raw, dict(renderer=output[0][8:], adapter_type=output[1][5:], wgpu=BGPU,
                      files={p.name:sha(p.read_bytes()) for p in files}, record_sha256=sha(record),
                      phases_ns=dict(encode=encode, submit_and_readback=read), rgba_sha256=sha(raw))
 

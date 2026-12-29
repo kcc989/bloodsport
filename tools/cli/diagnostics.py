@@ -56,15 +56,6 @@ def error(err):
 def recovery(args, result):
     code, info = result["code"], result["details"]
     project = result.get("project")
-    runtime = code in ("application_crash", "application_exit", "application_timeout", "output_limit",
-                       "malformed_stream", "browser_error")
-    if (runtime or code == "replay_diverged") and args.command == "diagnose":
-        yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
-               "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",
-               *("--select=" + name for name in args.select),
-               *("--tolerance=" + item for item in args.tolerance),
-               *(["--pixels"] if args.pixels else []),
-               "--output", str(args.output.absolute()) + ".repeat"]
     if not project:
         return
     local = ["--project", project]

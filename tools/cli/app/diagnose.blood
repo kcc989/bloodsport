@@ -1,5 +1,5 @@
 /// `bloodsport diagnose`: compare what two builds of a project, or two saved records, showed for the
-/// same inputs. Projects with a browser host are in Python.
+/// same inputs. For projects with a browser host see `host_pair.blood`.
 namespace bs_cli
 
 priv struct DiagnoseOptions {
@@ -8,6 +8,10 @@ priv struct DiagnoseOptions {
     recorded: bool,
     /// Streams to compare.
     select: Vec<str>,
+    /// `STREAM=ABS` for coordinates of a browser host against a native host.
+    tolerances: Vec<str>,
+    /// Compare pictures of both hosts too.
+    pixels: bool,
     inputs: str,
     output: str,
 }
@@ -23,12 +27,25 @@ priv struct Comparison { first: Option<Divergence>, rows: Vec<std.json.Value> }
 priv struct Divergence { tick: u64, stream: str, difference: std.json.Value }
 
 /// One finished file of the result.
-priv struct Product { name: str, content: str }
+priv struct Product { name: str, content: Vec<u8> }
+
+/// The result of a comparison before it is saved.
+priv struct Diagnosis { report: std.json.Value, rows: Vec<std.json.Value>, products: Vec<Product> }
+
+priv fn text_file(name: str, content: str) -> Product { Product { name: name.clone(), content: std.bytes.of_str(content) } }
+
+/// A JSON file of one line.
+priv fn json_file(name: str, value: std.json.Value) -> Product { text_file(name, "${canonical(value)}\n") }
 
 /// Compares the two sides. Prints a summary, and fails when they differ.
 priv fn diagnose(options: DiagnoseOptions) needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
+    let hosts = !options.recorded && has_hosts(options.baseline) && has_hosts(options.candidate)
+    if !hosts && (options.pixels || !options.tolerances.is_empty()) {
+        fail problem(if options.recorded { "recorded comparison uses exact public observations only" }
+            else { "tolerances and pixels require two registered browser/native projects" })
+    }
     let target = settled(options.output)?
     if exists(target)? { fail problem("choose a new diagnosis directory") }
     let inputs = read_json(resolve(options.inputs)?)?
@@ -36,26 +53,31 @@ priv fn diagnose(options: DiagnoseOptions) needs {
         fail problem("expected 1..$MAX_DIAGNOSED inputs")
     }
     let _ = request(inputs, 0, .None)?
-    let (report, rows, products) = if options.recorded { compare_records(options, inputs)? }
-        else { compare_builds(options, inputs)? }
+    let found = if options.recorded { compare_records(options, inputs)? }
+        else if hosts { compare_hosts(options, inputs)? } else { compare_builds(options, inputs)? }
+    let Diagnosis { report, rows, products } = found
     let first = member(report, "first_divergence")?
-    products.push(Product { name: "report.json", content: "${canonical(report)}\n" })
-    products.push(Product { name: "observations.json", content: "${canonical(array(rows))}\n" })
-    products.push(Product { name: "timeline.html", content: comparison_page(report, inputs, rows)? })
+    products.push(json_file("report.json", report))
+    products.push(json_file("observations.json", array(rows)))
+    products.push(text_file("timeline.html", comparison_page(report, inputs, rows)?))
     let digests: Vec<(str, std.json.Value)> = []
-    for product in products { digests.push((product.name.clone(), word(digest_of(std.bytes.of_str(product.content))?))) }
-    products.push(Product { name: "manifest.json", content: "${canonical(facts([
+    for product in products { digests.push((product.name.clone(), word(digest_of(product.content)?))) }
+    products.push(json_file("manifest.json", facts([
         ("format", word("bloodsport.diagnosis-manifest.1")), ("files_sha256", facts(digests)),
-    ]))}\n" })
+    ])))
     let stage = open_stage(target)?
     defer stage.close_quiet()
     let staged = "${stage.path()}/result"
     make_folder(staged)?
-    for product in products { save_new("$staged/${product.name}", product.content)? }
+    for product in products { save_new_bytes("$staged/${product.name}", product.content)? }
     publish(staged, target)?
     let summary: Vec<(str, std.json.Value)> = []
     for key in ["format", "match", "ticks", "first_divergence", "resume_from"] {
         summary.push((key.clone(), member(report, key)?.to_owned()))
+    }
+    if report.get_view("pixels") is .Some(pixels) {
+        summary.push(("pixel_exact", member(pixels, "exact")?.to_owned()))
+        summary.push(("changed_pixels", member(member(pixels, "metrics")?, "exact_changes")?.to_owned()))
     }
     say(canonical(facts(summary)))?
     let .Some(tick) = whole(first, "tick") else { return }
@@ -92,8 +114,8 @@ priv fn shared_streams(left: std.json.Value, right: std.json.Value, names: Vec<s
 }
 
 /// Compares two runs tick by tick. The order of streams has no effect, but the order of values in one
-/// stream does.
-priv fn compare_ticks(left: Vec<std.json.Value>, right: Vec<std.json.Value>, names: Vec<str>) -> Comparison fails { Problem } {
+/// stream does. `tolerances` has the allowed difference of some streams.
+priv fn compare_ticks(left: Vec<std.json.Value>, right: Vec<std.json.Value>, names: Vec<str>, tolerances: std.json.Value) -> Comparison fails { Problem } {
     let first: Option<Divergence> = .None
     let rows: Vec<std.json.Value> = []
     let seen: Set<str> = Set.new()
@@ -108,7 +130,8 @@ priv fn compare_ticks(left: Vec<std.json.Value>, right: Vec<std.json.Value>, nam
             let a = values_of(left[tick], name)?
             let b = values_of(right[tick], name)?
             if a.len() + b.len() > 0 { seen.insert(name.clone()) }
-            if difference(a, b, 0.0, []) is .Some(found) {
+            let allowed = if tolerances.get_view(name) is .Some(bound) { bound.as_f64() ?? 0.0 } else { 0.0 }
+            if difference(a, b, allowed, []) is .Some(found) {
                 if first is .None { first = .Some(Divergence { tick, stream: name.clone(), difference: found.clone() }) }
                 changes.push((name.clone(), found))
             }
@@ -147,7 +170,7 @@ priv struct Side { label: str, folder: str, program: str, source: Source, found:
 
 /// Builds copies of both projects with the same compilers and runs them with the same inputs. Then
 /// each side repeats its run from a saved state.
-priv fn compare_builds(options: DiagnoseOptions, inputs: std.json.Value) -> (std.json.Value, Vec<std.json.Value>, Vec<Product>) needs {
+priv fn compare_builds(options: DiagnoseOptions, inputs: std.json.Value) -> Diagnosis needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
@@ -193,10 +216,10 @@ priv fn compare_builds(options: DiagnoseOptions, inputs: std.json.Value) -> (std
         let trial = Trial { inputs: inputs.clone(), schema: schema_of(sides[i].source), timeout_ms: DEFAULT_MS }
         sides[i].found = execute(sides[i].program, sides[i].source, trial, watcher)?
     }
-    let compared = compare_ticks(sides[0].found.ticks, sides[1].found.ticks, options.select)?
+    let compared = compare_ticks(sides[0].found.ticks, sides[1].found.ticks, options.select, .Null)?
     let total = inputs.len()
     let start = if compared.first is .Some(found) { found.tick } else { total / 2 }
-    let products: Vec<Product> = [Product { name: "inputs.json", content: canonical(inputs) }]
+    let products: Vec<Product> = [text_file("inputs.json", canonical(inputs))]
     let builds: Vec<(str, std.json.Value)> = []
     for side in sides {
         let schema = schema_of(side.source)
@@ -220,7 +243,7 @@ priv fn compare_builds(options: DiagnoseOptions, inputs: std.json.Value) -> (std
             ("checkpoint_tick", if start > 0 { count(start - 1) } else { .Null }),
         ])
         builds.push((side.label.clone(), facts(info)))
-        products.push(Product { name: "${side.label}.json", content: trace })
+        products.push(text_file("${side.label}.json", trace))
     }
     let report = facts([
         ("format", word(DIAGNOSIS_FORMAT)), ("match", .Bool { value: compared.first.is_none() }),
@@ -229,7 +252,7 @@ priv fn compare_builds(options: DiagnoseOptions, inputs: std.json.Value) -> (std
         ("mode", word("--dev")), ("os", word(answer_of("uname", ["-s"], ".")?)), ("arch", word(answer_of("uname", ["-m"], ".")?)),
         ("blood", compiler), ("cc", driver), ("builds", facts(builds)),
     ])
-    (report, compared.rows, products)
+    Diagnosis { report, rows: compared.rows, products }
 }
 
 priv fn is_observable(source: Source) -> bool {
@@ -279,37 +302,65 @@ priv fn fingerprint(content: str) -> std.json.Value {
     facts([("lo", count(std.bytes.load_u64_le(digest, 0))), ("hi", count(std.bytes.load_u64_le(digest, 8)))])
 }
 
-/// The trace form of a record. It holds only the selected values and cannot be replayed.
-priv fn record_trace(schema: std.json.Value, names: Vec<str>, inputs: std.json.Value, record: std.json.Value) -> std.json.Value fails { Problem } {
-    let initial = fingerprint(RECORD_FORMAT)
+/// Which trace to make from the public values of each input.
+priv struct Shown {
+    example: str,
+    /// The text that the input hashes start from.
+    origin: str,
+    /// The schema of the snapshots, which hold the public values only.
+    snapshot: str,
+    replay: str,
+}
+
+/// The trace form of public values, one object for each input. No program can start from it.
+priv fn shown_trace(kind: Shown, schema: std.json.Value, inputs: std.json.Value, rows: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    let initial = fingerprint(kind.origin)
     let previous = initial.clone()
     let commands = list_of(inputs)?
-    let rows = list_of(member(record, "rows")?)?
+    let registered = member(schema, "streams")?
     let ticks: Vec<std.json.Value> = []
     for tick in 0..commands.len() {
         let streams: Vec<std.json.Value> = []
-        let chosen: Vec<(str, std.json.Value)> = []
-        for name in names {
-            let value = member(rows[tick], name)?.to_owned()
-            chosen.push((name.clone(), value.clone()))
-            streams.push(facts([("tick", count(tick)), ("stream", word(name)), ("kind", word("event")), ("value", value)]))
+        if registered is .Object { keys: names, values: rules } {
+            for i in 0..names.len() {
+                let value = member(rows[tick], names[i])?.to_owned()
+                // The type of a number does not depend on its value.
+                if kind.example != "recorded" && text(rules[i], "type") == "number" && value.as_f64() is .Some(size) {
+                    value = std.json.Value.from_f64(size)
+                }
+                streams.push(event_of(names[i], tick, value))
+            }
         }
         previous = fingerprint("${canonical(previous)}${canonical(commands[tick])}")
-        let payload = canonical(facts(chosen))
-        ticks.push(facts([
-            ("tick", count(tick)), ("streams", array(streams)), ("input_hash", previous.clone()),
-            ("state_hash", fingerprint(payload)),
-            ("snapshot", facts([("schema", word(RECORD_FORMAT)), ("payload", word(payload))])),
-        ]))
+        let payload = canonical(rows[tick])
+        let sample = facts([
+            ("tick", count(tick)), ("streams", array(streams)), ("input_hash", previous.clone()), ("state_hash", fingerprint(payload)),
+            ("snapshot", facts([("schema", word(kind.snapshot)), ("payload", word(payload))])),
+        ])
+        check_tick(schema, sample, tick)?
+        ticks.push(sample)
     }
     facts([
-        ("format", word(TRACE_FORMAT)), ("example", word("recorded")), ("inputs", inputs.clone()), ("ticks", array(ticks)),
-        ("initial", initial), ("trace_schema", schema.clone()), ("replay", word("observations-only")),
+        ("format", word(TRACE_FORMAT)), ("example", word(kind.example)), ("inputs", inputs.clone()), ("ticks", array(ticks)),
+        ("initial", initial), ("trace_schema", schema.clone()), ("replay", word(kind.replay)),
     ])
 }
 
+/// The trace of a record, with the selected values only.
+priv fn record_trace(schema: std.json.Value, names: Vec<str>, inputs: std.json.Value, record: std.json.Value) -> std.json.Value fails { Problem } {
+    let rows = list_of(member(record, "rows")?)?
+    let chosen: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let values: Vec<(str, std.json.Value)> = []
+        for name in names { values.push((name.clone(), member(rows[i], name)?.to_owned())) }
+        chosen.push(facts(values))
+    }
+    let kind = Shown { example: "recorded", origin: RECORD_FORMAT.clone(), snapshot: RECORD_FORMAT.clone(), replay: "observations-only" }
+    shown_trace(kind, schema, inputs, chosen)?
+}
+
 /// Compares two records of public values. Runs no program.
-priv fn compare_records(options: DiagnoseOptions, inputs: std.json.Value) -> (std.json.Value, Vec<std.json.Value>, Vec<Product>) needs {
+priv fn compare_records(options: DiagnoseOptions, inputs: std.json.Value) -> Diagnosis needs {
     std.sys.Fs
 } fails { Problem } {
     let (left, left_digest) = read_record(options.baseline, inputs)?
@@ -328,7 +379,7 @@ priv fn compare_records(options: DiagnoseOptions, inputs: std.json.Value) -> (st
     let schema = facts([("id", word(text(a, "id"))), ("streams", facts(streams))])
     let before = record_trace(schema, options.select, inputs, left)?
     let after = record_trace(schema, options.select, inputs, right)?
-    let compared = compare_ticks(items(before, "ticks"), items(after, "ticks"), options.select)?
+    let compared = compare_ticks(items(before, "ticks"), items(after, "ticks"), options.select, .Null)?
     let report = facts([
         ("format", word(DIAGNOSIS_FORMAT)), ("backend", word("recorded")), ("match", .Bool { value: compared.first.is_none() }),
         ("first_divergence", divergence_of(compared.first)), ("ticks", count(inputs.len())),
@@ -337,11 +388,10 @@ priv fn compare_records(options: DiagnoseOptions, inputs: std.json.Value) -> (st
             ("baseline", facts([("record_sha256", word(left_digest))])), ("candidate", facts([("record_sha256", word(right_digest))])),
         ])),
     ])
-    (report, compared.rows, [
-        Product { name: "baseline.json", content: "${canonical(before)}\n" },
-        Product { name: "candidate.json", content: "${canonical(after)}\n" },
-        Product { name: "inputs.json", content: "${canonical(inputs)}\n" },
-    ])
+    Diagnosis {
+        report, rows: compared.rows,
+        products: [json_file("baseline.json", before), json_file("candidate.json", after), json_file("inputs.json", inputs)],
+    }
 }
 
 /// A value for the page. The JSON files have the complete text of long values.
@@ -354,10 +404,18 @@ priv fn shortened(value: std.json.Value) -> str {
 priv fn comparison_page(report: std.json.Value, inputs: std.json.Value, rows: Vec<std.json.Value>) -> str fails { Problem } {
     let note = if text(report, "backend") == "recorded" { "Recorded values only. No replay or restore performed." }
         else { "Each build replays its own state." }
+    let allowed = if report.get_view("tolerances") is .Some(found) { shortened(found) } else { "{}" }
     let lines: Vec<str> = [
         PAGE_HEAD.clone(), "<h1>Selected observations</h1>",
-        "<p>$note Absolute tolerances (otherwise exact) · {}</p>",
+        "<p>$note Absolute tolerances (otherwise exact) · $allowed</p>",
     ]
+    if report.get_view("pixels") is .Some(pixels) {
+        let changed = number(member(pixels, "metrics")?, "exact_changes")
+        lines.push("<p>Input ${number(report, "resume_from")} · $changed changed pixels · browser, native and difference mask</p>")
+        for name in ["browser", "native", "diff"] {
+            lines.push("<img style=\"float:none;width:31%;margin:0\" src=\"$name.png\" alt=\"$name\">")
+        }
+    }
     if whole(member(report, "first_divergence")?, "tick") is .Some(tick) {
         lines.push("<a class=\"fail\" href=\"#t$tick\">First difference at input $tick</a>")
     } else { lines.push("<p class=\"pass\">All selected observations matched</p>") }
@@ -369,8 +427,10 @@ priv fn comparison_page(report: std.json.Value, inputs: std.json.Value, rows: Ve
         if member(rows[i], "baseline")? is .Object { keys: names, values } {
             for j in 0..names.len() {
                 lines.push("<p>${escaped(names[j])} · <code>${shortened(values[j])}</code></p>")
+                let other = member(candidate, names[j])?
+                if changes.get_view(names[j]).is_none() && !same(values[j], other) { lines.push("<p>Within tolerance · ${shortened(other)}</p>") }
                 if changes.get_view(names[j]) is .Some(found) {
-                    lines.push("<p class=\"fail\">Candidate · <code>${shortened(member(candidate, names[j])?)}</code></p>")
+                    lines.push("<p class=\"fail\">Candidate · <code>${shortened(other)}</code></p>")
                     lines.push("<p class=\"fail\">Difference · ${shortened(found)}</p>")
                 }
             }

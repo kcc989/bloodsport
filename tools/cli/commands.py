@@ -8,7 +8,6 @@ import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-import diagnose
 import diagnostics
 import projects
 
@@ -57,18 +56,6 @@ def main():
     mode.add_argument("--resume", type=Path, help="trusted local save directory")
     rewind.add_argument("--at", type=int, help="zero-based first input to replay")
     rewind.add_argument("--branch", type=Path, help="replacement suffix after exact verification")
-    diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare selected observations")
-    diagnosis.add_argument("--recorded", action="store_true",
-                           help="compare two public observation records without building or running code")
-    diagnosis.add_argument("baseline", type=Path)
-    diagnosis.add_argument("candidate", type=Path)
-    diagnosis.add_argument("--select", required=True, action="append", metavar="STREAM",
-                           help="registered stream to compare (repeatable)")
-    diagnosis.add_argument("--tolerance", action="append", default=[], metavar="STREAM=ABS",
-                           help="absolute allowance for a registered host coordinate, at most 0.01")
-    diagnosis.add_argument("--pixels", action="store_true", help="render and compare both host checkpoint frames")
-    diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
-    diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
     args = parser.parse_args()
     with diagnostics.report(args):
         return dispatch(args)
@@ -81,8 +68,6 @@ def dispatch(args):
     if args.command == "rewind":
         import rewind
         return rewind.run(args)
-    if args.command == "diagnose":
-        sys.exit(diagnose.run(args))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)

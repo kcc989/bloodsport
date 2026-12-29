@@ -1,0 +1,146 @@
+/// Pictures of one triangle: the one that a page saved, and the one that the native renderer draws
+/// from the same data.
+namespace bs_cli
+
+priv const PICTURE_FORMAT: str = "bloodsport.failure-pixels.1"
+/// The release that `scripts/bgpu.sh` installs.
+priv const BGPU_REVISION: str = "b8861d39cbf95a7ef74e9306b3cf249878486115"
+/// The bytes of a drawn triangle.
+priv const TRIANGLE_RECORD: u64 = 64
+priv const MAX_SIDE: u64 = 2048
+
+/// The path of the native image program. It draws a triangle with bgpu. Its first build takes a minute
+/// or more, later calls use it again.
+priv fn image_program(root: str, may_build: bool, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let base = resolve(root)?
+    let home = bgpu_home(base)?
+    let native = "$base/backends/gfx-native"
+    let gfx = "$base/packages/gfx"
+    let packet = "$base/scripts/conformance/packet"
+    let parts: Vec<str> = [answer_of("blood", ["--version"], base)?]
+    for folder in [native.clone(), gfx.clone(), packet.clone(), "$home/packages"] {
+        for name in files_below(folder, "unexpected link in the renderer sources")? {
+            let path = std.path.join(folder, name)
+            parts.push("$path ${file_digest(path)?}")
+        }
+    }
+    let folder = "$base/target/packet"
+    let kept = "$folder/${digest_of(std.bytes.of_str(std.text.join(parts, "\n")))?}"
+    let program = "$kept/readback"
+    if is_regular(program) { return program }
+    if !may_build { fail problem("first build the native image program: python3 $base/tools/cli/failure_pixels.py") }
+    make_folder(folder)?
+    // Two builds at the same time each have their own folder, and the last one stays.
+    let stage = open_stage("$folder/new")?
+    defer stage.close_quiet()
+    let built = "${stage.path()}/readback"
+    let environment: Vec<str> = ["WGPU_HOME=$home"]
+    for (key, value) in std.sys.Env.vars() { if key != "WGPU_HOME" { environment.push("$key=$value") } }
+    run_tool("bash", ["$native/build.sh", built.clone(), "packet.main", gfx, packet], base, .Some(environment), watcher)?
+    make_folder(kept)?
+    try { std.sys.Fs.rename(built, program)? } catch { e => fail unusable(e) }
+    program
+}
+
+/// `--image-program` prints the path for the Python programs that draw with it. `--built` never builds it.
+priv fn name_image_program() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    let args = std.os.args()
+    try {
+        let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+        defer close_watcher(move watcher)?
+        say(image_program(std.sys.Env.var("BLOODSPORT_ROOT") ?? ".", !args.contains("--built"), watcher)?)?
+        0
+    } catch {
+        Problem { message, .. } => {
+            std.sys.Stdio.eprintln("bloodsport: $message")
+            1
+        },
+    }
+}
+
+/// The folder of the installed bgpu.
+priv fn bgpu_home(root: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let home = resolve(std.sys.Env.var("WGPU_HOME") ?? "$root/.tools/bgpu-v0.1.4")?
+    if read_text("$home/bgpu-revision")?.trim() != BGPU_REVISION { fail problem("expected bgpu v0.1.4 from scripts/bgpu.sh") }
+    home
+}
+
+/// The size of the drawing surface in the observations of a step.
+priv fn surface_of(row: std.json.Value) -> (u64, u64) fails { Problem } {
+    let (width, height) = (number(row, "width"), number(row, "height"))
+    if width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE || width % 64 != 0 {
+        fail problem("expected up to 2048x2048 pixels and a width divisible by 64")
+    }
+    (width, height)
+}
+
+/// A picture from a page as its PNG file, its pixels and its facts.
+priv struct Shot { file: Vec<u8>, pixels: Vec<u8>, info: Vec<(str, std.json.Value)> }
+
+/// Checks the picture that a page made at the step with the observations `row`.
+priv fn page_shot(capture: std.json.Value, row: std.json.Value) -> Shot fails { Problem } {
+    let info: Vec<(str, std.json.Value)> = [("format", word(PICTURE_FORMAT)), ("phases_ms", member(capture, "phases_ms")?.to_owned())]
+    if capture.get_view("record") is .Some(record) {
+        if !record.is_null() {
+            let bytes: Vec<u8> = []
+            if record is .List { items } {
+                for i in 0..items.len() { if items[i].as_u64() is .Some(byte) { if byte < 256 { bytes.push(byte.to_u8()) } } }
+                if items.len() != TRIANGLE_RECORD { bytes = [] }
+            }
+            if bytes.len() != TRIANGLE_RECORD { fail problem("invalid binding-4 record") }
+            info.push(("record_sha256", word(digest_of(bytes)?)))
+        }
+    }
+    let file = try { std.enc.base64_decode_vec(std.bytes.of_str(text(capture, "image")), .Standard)? } catch {
+        std.Malformed { .. } => fail problem("invalid browser picture"),
+    }
+    let picture = decode_png(file)?
+    let (width, height) = surface_of(row)?
+    if picture.width != width || picture.height != height { fail problem("failure canvas dimensions differ") }
+    let pixels = picture.rgba
+    if is_plain(pixels) { fail problem("empty browser readback") }
+    info.append_move([("rgba_sha256", word(digest_of(pixels)?)), ("png_sha256", word(digest_of(file)?))])
+    Shot { file, pixels, info }
+}
+
+/// Whether all pixels have the same color.
+priv fn is_plain(pixels: Vec<u8>) -> bool {
+    for i in 4..pixels.len() { if pixels[i] != pixels[i - 4] { return false } }
+    true
+}
+
+/// Draws a saved triangle with the shader of the project in `folder`. Returns the pixels and the facts of the drawing.
+priv fn draw_record(root: str, folder: str, record: [u8], size: (u64, u64), scratch: str, watcher: std.sys.SignalWatcher) -> (Vec<u8>, std.json.Value) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let program = image_program(root, true, watcher)?
+    let shader = "$folder/web/geometry.wgsl.inc"
+    let (width, height) = size
+    let wrong = "invalid renderer response"
+    let answer = consult_bytes(program, ["triangle", "$width", "$height", shader.clone(), "failure.rgba"], record, .Some(scratch.clone()), watcher)?
+    let lines = answer.trim_end().split("\n")
+    if lines.len() != 3 || !lines[0].starts_with("Adapter ") || !lines[1].starts_with("Type ") { fail problem(wrong) }
+    let times = lines[2].split(" ")
+    if times.len() != 2 { fail problem(wrong) }
+    let (encode, readback) = (digits(times[0]), digits(times[1]))
+    if encode.is_none() || readback.is_none() { fail problem(wrong) }
+    let pixels = try { std.sys.Fs.read("$scratch/failure.rgba")? } catch { e => fail unusable(e) }
+    if pixels.len() != width * height * 4 { fail problem("incomplete native readback") }
+    let base = resolve(root)?
+    let sources: Vec<(str, std.json.Value)> = [
+        ("readback", word(file_digest(program)?)), ("geometry.wgsl.inc", word(file_digest(shader)?)),
+        ("main.blood", word(file_digest("$base/scripts/conformance/packet/main.blood")?)),
+    ]
+    let native = "$base/backends/gfx-native"
+    for name in files_below(native, "unexpected link in the renderer sources")? {
+        if name.ends_with(".blood") && !name.contains("/") { sources.push((name.clone(), word(file_digest("$native/$name")?))) }
+    }
+    let info = facts([
+        ("renderer", word(lines[0][8..].clone())), ("adapter_type", word(lines[1][5..].clone())), ("wgpu", word("bgpu $BGPU_REVISION")),
+        ("files", facts(sources)), ("record_sha256", word(digest_of(record)?)), ("rgba_sha256", word(digest_of(pixels)?)),
+        ("phases_ns", facts([("encode", count(encode ?? 0)), ("submit_and_readback", count(readback ?? 0))])),
+    ])
+    (pixels, info)
+}
