@@ -175,7 +175,11 @@ priv fn measured(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, 
     let elapsed = std.sys.Clock.now() - start
     if state.ended is .Some(status) { judge(state, status)? }
     let found = Measure { elapsed, digest: digest_of(state.pending.view_of())?, size: state.pending.len() }
-    if checked { found.ticks = collect(mut child, mut state, trial, watcher)?.ticks }
+    if checked {
+        let recording = Recording { initial: .Null }
+        collect(mut child, mut state, trial, watcher, mut recording)?
+        found.ticks = recording.ticks
+    }
     found
 }
 

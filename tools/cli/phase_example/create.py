@@ -18,6 +18,7 @@ def create(root):
     manifest = package.read_text().replace('symbols: ["draw_frame"]', '''
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
         linux: Link { lib_dirs: ["native"], libs: ["bs_markers"] }
+        macos: Link { lib_dirs: ["native"], libs: ["bs_markers"] }
         symbols: ["draw_frame", "bs_profile_*"]''')
     package.write_text(manifest)
     (app / "package.native").write_text("".join(

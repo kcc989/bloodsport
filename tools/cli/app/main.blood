@@ -336,17 +336,17 @@ priv enum Verb {
         backend: str,
         @cli.Command(help: "New folder for the results", value_name: "NEW")
         output: str,
-        @cli.Command(help: "Reduce a repeatable supervised failure on one seed (Python)")
+        @cli.Command(help: "Reduce a repeatable supervised failure on one seed")
         runtime: bool,
-        @cli.Command(help: "Runtime pair: 1..32 registered input names (Python)")
+        @cli.Command(help: "Runtime pair: 1..32 registered input names")
         actions: Option<str>,
-        @cli.Command(help: "Runtime pair: check a prior reference receipt (Python)")
+        @cli.Command(help: "Runtime pair: check a prior reference receipt")
         pin: Option<str>,
-        @cli.Command(help: "Runtime pair: minimum separation of all samples (Python)", allow_hyphen_values: true)
+        @cli.Command(help: "Runtime pair: minimum separation of all samples", allow_hyphen_values: true)
         timing_ms: Option<i64>,
-        @cli.Command(help: "Apply --timing-ms to registered phases (Python)")
+        @cli.Command(help: "Apply --timing-ms to registered phases")
         profile_phases: bool,
-        @cli.Command(help: "More runtime confirmations for each proof, 1..3 (Python)", allow_hyphen_values: true)
+        @cli.Command(help: "More runtime confirmations for each proof, 1..3", allow_hyphen_values: true)
         retries: Option<i64>,
         @cli.Command(help: "Unsigned 64-bit number that selects the inputs, repeatable", allow_hyphen_values: true)
         seed: Vec<str>,
@@ -527,7 +527,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
-        .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
+        .Audit { .. } => true,
         .Seek { .. } => true,
     }
 }
@@ -628,7 +628,13 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
             "--seed", seed.clone(), "--cases", "$cases", "--steps", "$steps", "--timeout-ms", "$timeout_ms",
         ]),
-        .Audit { backend, output, against, replay, recheck, seed, steps, budget, timeout_ms, .. } => {
+        .Audit { backend, output, runtime, actions, pin, timing_ms, profile_phases, retries, against, replay, recheck, seed, steps, budget, timeout_ms, .. } => {
+            if runtime { out.push("--runtime") }
+            if retries is .Some(number) { out.append_move(["--retries", "$number"]) }
+            add_path(mut out, "--actions", actions)?
+            add_path(mut out, "--pin", pin)?
+            if profile_phases { out.push("--profile-phases") }
+            if timing_ms is .Some(margin) { out.append_move(["--timing-ms", "$margin"]) }
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
             out.append_move(["--backend", backend.clone(), "--output", "${absolute(output)?}.retry"])
             add_path(mut out, "--against", against)?
@@ -890,18 +896,19 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             })?
             .None
         },
-        .Audit { backend, output, actions, pin, timing_ms, profile_phases, retries, seed, steps, budget, timeout_ms, against, replay: saved, recheck, .. } => {
+        .Audit { backend, output, runtime, actions, pin, timing_ms, profile_phases, retries, seed, steps, budget, timeout_ms, against, replay: saved, recheck, .. } => {
             if backend != "native" && backend != "web" { fail misuse("use --backend native or --backend web") }
             if count_true([against.is_some(), saved.is_some(), recheck.is_some()]) > 1 {
                 fail misuse("use one of --against, --replay and --recheck")
             }
-            if actions.is_some() || pin.is_some() || timing_ms.is_some() || profile_phases || retries.is_some() {
-                fail misuse("--actions, --pin, --profile-phases, --timing-ms and --retries require --runtime")
+            if (actions.is_some() || pin.is_some() || timing_ms.is_some() || profile_phases) && !(runtime && against.is_some()) {
+                fail misuse("--actions, --pin, --profile-phases and --timing-ms require --runtime --against")
             }
-            if backend == "web" { fail misuse("web audits require a controlled host") }
+            if retries.is_some() && !runtime { fail misuse("--retries requires --runtime") }
             audit(project ?? "", AuditOptions {
                 against: against.clone(), replay: saved.clone(), recheck: recheck.clone(), seeds: seed.clone(), steps, budget,
-                timeout_ms, output: output.clone(),
+                timeout_ms, output: output.clone(), backend: backend.clone(), runtime, retries, actions: actions.clone(), pin: pin.clone(), timing_ms,
+                profile_phases,
             })?
             .None
         },

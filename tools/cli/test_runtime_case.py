@@ -1,19 +1,15 @@
 """Opt-in Linux/Chromium reducer exercise with independent workspaces."""
-from contextlib import redirect_stdout
-import io
 import json
+import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
-import audit
 import parity
-import runtime_case
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
 
@@ -37,7 +33,7 @@ class Cases(unittest.TestCase):
 
     def test_external(self):
         config, _ = self.call("new", "demo", "--template", "observable")
-        config["audit"] = dict(protocol=audit.FORMAT, inputs=dict(
+        config["audit"] = dict(protocol="bloodsport.audit.1", inputs=dict(
             arm=dict(advance=0, delays=[1]), idle=dict(advance=0, delays=[]), go=dict(advance=1, delays=[])),
             invariants=dict(capacity=dict(stream="queue.pending", within=[0, 8])))
         registration = self.root / "demo/bloodsport.json"
@@ -106,34 +102,23 @@ class Cases(unittest.TestCase):
         controls.write_text(original)
         self.call(*recheck[1:])
 
-    def test_signature(self):
-        record = dict(reason="application_crash", detail=6, frames=["previous", "now"])
-        key = runtime_case.signature(record, [0, 1, 2])
-        for change in [dict(reason="application_exit"), dict(detail=9), dict(frames=["previous", "different"])]:
-            self.assertNotEqual(key, runtime_case.signature(dict(record, **change), [0, 1, 2]))
-        self.assertNotEqual(key, runtime_case.signature(record, [0, 1, 3]))
-        self.assertEqual(key, runtime_case.signature(dict(record, frames=["now"]), [1, 2]))
-
     def test_supervised_processes(self):
-        # Substitute only the build step with a fixture executable. Every trial uses
-        # the real v2 protocol, supervisor, signal status, selection and reducer.
-        class Fixture(audit.App):
-            def __init__(self, source, tmp, backend, timeout_ms):
-                self.folder = self.build = source
-                self.backend, self.timeout_ms, self.portable = backend, timeout_ms, False
-                self.info = dict(driver_sha256="fixture")
-                self.schema = dict(id="one", streams=dict(armed=dict(type="integer", kind="counter", per_tick=True)))
-                self.config = dict(name="fixture", trace_schema=self.schema, isolated_sources=["program"])
-                self.rules = dict(capacity=dict(stream="armed", within=[0, 1]))
-                self.spec = dict(inputs=dict(arm=1, go=2, idle=0))
-                self.selected = ["armed"]
-                self.key = parity.sha(self.spec)
-
-        (self.root / "bloodsport.json").write_text("{}")
+        # A stand-in for the compiler puts this fixture in place of the program. All else is real.
+        config, _ = self.call("new", "demo", "--template", "observable")
+        config["trace_schema"] = dict(id="one", streams=dict(armed=dict(type="integer", kind="counter", per_tick=True)))
+        config["audit"] = dict(protocol="bloodsport.audit.1", inputs=dict(arm=1, go=2, idle=0),
+                               invariants=dict(capacity=dict(stream="armed", within=[0, 1])))
+        config.pop("scenarios", None)
+        config.pop("search", None)
+        (self.root / "demo/bloodsport.json").write_text(json.dumps(config))
         program = self.root / "program"
-        prefix = """import json, os, sys, resource, time
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "blood").write_text(f"#!/bin/sh\nif [ $1 = build ]; then exec cp '{program}' \"$4\"; fi\nexec '{shutil.which('blood')}' \"$@\"\n")
+        (tools / "blood").chmod(0o700)
+        environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+        prefix = """import json, os, signal, sys, time
 from pathlib import Path
-resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 h = dict(hi=1,lo=2)
 print(json.dumps(h),flush=True)
 armed = 0
@@ -151,25 +136,24 @@ for tick, command in enumerate(json.load(sys.stdin)["commands"]):
             program.write_text("#!" + sys.executable + "\n" + prefix.replace("FAULT", fault))
             program.chmod(0o700)
             dest = self.root / name
-            args = SimpleNamespace(output=dest, project=self.root, against=None, replay=None, recheck=None,
-                                   timeout_ms=500, retries=1, backend="native")
-            with patch.object(audit, "App", Fixture), redirect_stdout(io.StringIO()):
-                stage = self.root / ("stage-" + name)
-                stage.mkdir()
-                status = runtime_case.run(args, stage, [2], 7, 24)
+            status = subprocess.run([CLI, "audit", "--runtime", "--project", "demo", "--seed", "2", "--steps", "7",
+                                     "--budget", "24", "--timeout-ms", "500", "--output", dest], cwd=self.root,
+                                    env=environment, capture_output=True, timeout=120).returncode
             self.assertEqual((dest / "failure.json").exists(), status == 1)
             return json.loads((dest / "report.json").read_bytes())
 
-        crash = run("abort", "os.abort()")
+        # Not os.abort(): macOS shows the user a crash notification for it.
+        stop = "os.kill(os.getpid(), signal.SIGKILL)"
+        crash = run("killed", stop)
         self.assertEqual(crash["indices"], [2, 4])
-        self.assertEqual(crash["trials"][-1]["detail"], signal.SIGABRT)
+        self.assertEqual(crash["trials"][-1]["detail"], signal.SIGKILL)
         timeout = run("slow", "time.sleep(3)")
         self.assertEqual(timeout["status"], "runtime_timeout")
         self.assertEqual(len(timeout["trials"]), 2)
-        flaky = run("flaky", "if not Path('once').exists(): Path('once').touch(); time.sleep(3)")
+        flaky = run("flaky", f"if not Path('{self.root}/once').exists(): Path('{self.root}/once').touch(); time.sleep(3)")
         self.assertEqual(flaky["status"], "runtime_unstable")
         self.assertFalse(flaky["minimal_in_prefix"])
-        stale = run("stale", "if not Path('seen').exists(): Path('seen').touch(); os.abort()\n        sys.exit(19)")
+        stale = run("stale", f"if not Path('{self.root}/seen').exists(): Path('{self.root}/seen').touch(); {stop}\n        sys.exit(19)")
         self.assertEqual(stale["status"], "runtime_unstable")
         self.assertEqual([r["reason"] for r in stale["trials"]], ["application_crash", "application_exit"])
 

@@ -1,0 +1,315 @@
+/// `bloodsport audit --runtime`: repeat a failure of the program itself on one seed, and delete the
+/// inputs that it does not need. Only registered observations go into the saved case.
+namespace bs_cli
+
+priv const CASE_FORMAT: str = "bloodsport.runtime-case.1"
+/// Most time of one run, and of all runs of one search.
+priv const RUNTIME_MS: u64 = 20000
+priv const SEARCH_MS: u64 = 480000
+
+/// What one run showed. `seen` has a map of public digests for each confirmed step.
+priv struct Outcome {
+    reason: str,
+    /// The first failed invariant, or the signal, the exit code or the full channel of a failure.
+    detail: std.json.Value,
+    seen: Vec<std.json.Value>,
+    /// The step in which an invariant failed.
+    violation: Option<u64> = .None,
+    run: Attempt,
+}
+
+/// A search on one seed. `history` has a row for each run.
+priv struct RuntimeSearch {
+    audited: Audited,
+    seed: u64,
+    names: Vec<str>,
+    retries: u64,
+    history: Vec<std.json.Value> = [],
+    attempts: u64 = 0,
+}
+
+/// How a run differs from the failure that a search must keep.
+@derive(Copy)
+priv enum Kept { Same, Different, TimedOut }
+
+/// The SHA-256 of the project sources, the driver and the backend.
+priv fn runtime_identity(audited: Audited) -> str needs { std.sys.Fs } fails { Problem } {
+    let config = audited.source.config.clone() ?? .Null
+    let rows: Vec<(str, std.json.Value)> = [("bloodsport.json", word(file_digest(std.path.join(audited.source.folder, "bloodsport.json"))?))]
+    let sources = list_of(member(config, "isolated_sources")?)?
+    for i in 0..sources.len() {
+        let name = sources[i].as_str() ?? ""
+        rows.push((name.clone(), word(file_digest(std.path.join(audited.source.folder, name))?)))
+    }
+    digest_value(array([facts(rows), word(text(audited.info, "driver_sha256")), word(audited.backend)]))?
+}
+
+/// Runs the inputs once. A failure of the program is a result here.
+priv fn observe_run(audited: Audited, seed: u64, inputs: Vec<str>, markers: Option<u64>, watcher: std.sys.SignalWatcher) -> Outcome needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let run = attempt(audited, seed, inputs, markers, watcher)?
+    let seen: Vec<std.json.Value> = []
+    for sample in run.ticks {
+        let digests: Vec<(str, std.json.Value)> = []
+        let streams = list_of(member(sample, "streams")?)?
+        for i in 0..streams.len() { digests.push((text(streams[i], "stream"), word(digest_value(member(streams[i], "value")?)?))) }
+        if digests.len() != audited.streams.len() { fail problem("incomplete public evidence") }
+        seen.push(facts(digests))
+    }
+    if run.fault is .Some(why) {
+        let detail: std.json.Value = .Null
+        for key in ["signal", "exit_code", "channel"] {
+            if why.details.get_view(key) is .Some(found) { if detail.is_null() { detail = found.to_owned() } }
+        }
+        return Outcome { reason: why.code.clone(), detail, seen, run }
+    }
+    let found = judged(audited, seed, inputs, run.ticks)?
+    if found.failed.is_empty() { return Outcome { reason: "passed", detail: .Null, seen, run } }
+    let violation = whole(failure_of(found, found.failed[0])?, "tick")
+    Outcome { reason: "invariant_failed", detail: word(found.failed[0]), seen, violation, run }
+}
+
+/// Runs the inputs at `which`. The result has the reason, its detail and a digest for each confirmed step.
+priv fn search_run(mut search: RuntimeSearch, which: Vec<u64>, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let inputs = [search.names[i].clone() for i in which]
+    let found = observe_run(search.audited, search.seed, inputs, .None, watcher)?
+    let frames: Vec<std.json.Value> = []
+    for digests in found.seen { frames.push(word(digest_value(digests)?)) }
+    search.history.push(facts([
+        ("indices", array([count(i) for i in which])), ("reason", word(found.reason)), ("detail", found.detail.clone()), ("confirmed", count(frames.len())),
+    ]))
+    facts([("reason", word(found.reason)), ("detail", found.detail.clone()), ("frames", array(frames))])
+}
+
+/// What a shorter case must keep: the failure, the source place of the first step without a result,
+/// and the last public result before it.
+priv fn runtime_signature(result: std.json.Value, indices: Vec<u64>) -> std.json.Value fails { Problem } {
+    let frames = list_of(member(result, "frames")?)?
+    let next: std.json.Value = if frames.len() < indices.len() { count(indices[frames.len()]) } else { .Null }
+    let last: std.json.Value = if frames.len() > 0 { frames[frames.len() - 1].clone() } else { .Null }
+    array([member(result, "reason")?.to_owned(), member(result, "detail")?.to_owned(), next, last])
+}
+
+/// Whether the failure of a saved case can come from its backend.
+priv fn is_runtime_result(result: std.json.Value, backend: str, inputs: u64) -> bool fails { Problem } {
+    if !result.is_object() || result.len() != 3 { return false }
+    let detail = member(result, "detail")?
+    let status = if detail.as_u64() is .Some(code) { code >= 1 && code <= 255 } else { false }
+    let native = backend == "native"
+    let channels: Vec<str> = ["stdout", "stderr", "line"]
+    let valid = match text(result, "reason") {
+        "output_limit" => native && channels.contains(detail.as_str() ?? ""),
+        "application_exit" => native && status,
+        "application_crash" => if native { status } else { detail.is_null() },
+        "browser_error" => !native && detail.is_null(),
+        "malformed_stream" => detail.is_null(),
+        _ => false,
+    }
+    let frames = member(result, "frames")?
+    if !valid || !frames.is_array() || frames.len() < 1 || frames.len() > inputs { return false }
+    let rows = list_of(frames)?
+    for i in 0..rows.len() { valid = valid && is_digest(rows[i].as_str() ?? "") }
+    valid
+}
+
+/// Reads a saved case and checks that this registration made its inputs. `exact` also needs the same sources.
+priv fn runtime_case(path: str, audited: Audited, exact: bool) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) || size_of(path)? > 16384 { fail problem("expected bounded runtime case") }
+    let envelope = read_json(path)?
+    let case = member(envelope, "case")?.to_owned()
+    let complete = envelope.len() == 2 && case.is_object() && case.len() == 11
+    for key in ["format", "contract", "source", "backend", "timeout_ms", "retries", "seed", "steps", "indices", "inputs", "result"] {
+        complete = complete && case.get_view(key).is_some()
+    }
+    if !complete || digest_value(case)? != text(envelope, "sha256") || text(case, "format") != CASE_FORMAT { fail problem("corrupt runtime case") }
+    if text(case, "contract") != audited.terms.key || text(case, "backend") != audited.backend {
+        fail Problem { message: "runtime case needs the recorded backend and contract", code: "stale_schema", details: facts([]) }
+    }
+    let source = text(case, "source")
+    if !is_digest(source) || (exact && source != runtime_identity(audited)?) { fail problem("changed sources or driver, use --recheck for a repair") }
+    let .Some(seed) = whole(case, "seed") else { fail problem("expected unsigned 64-bit seed") }
+    let (steps, retries, limit) = (whole(case, "steps") ?? 0, whole(case, "retries") ?? 0, whole(case, "timeout_ms") ?? 0)
+    let indices = list_of(member(case, "indices")?)?
+    let valid = steps >= 1 && steps <= 32 && indices.len() >= 1 && indices.len() <= steps && retries >= 1 && retries <= 3
+        && limit >= 100 && limit <= RUNTIME_MS
+    let next: u64 = 0
+    for i in 0..indices.len() {
+        let index = indices[i].as_u64() ?? steps
+        valid = valid && index >= next && index < steps
+        next = std.num.min(index, steps) + 1
+    }
+    if !valid { fail problem("invalid runtime case limits") }
+    let full = seeded(audit_names(audited.terms.inputs)?, seed, steps)
+    let chosen = array([word(full[indices[i].as_u64() ?? 0]) for i in 0..indices.len()])
+    if !same(chosen, member(case, "inputs")?) { fail problem("runtime inputs differ from seeded selection") }
+    if !is_runtime_result(member(case, "result")?.to_owned(), audited.backend, indices.len())? { fail problem("invalid public runtime evidence") }
+    case
+}
+
+/// Tries the inputs at `which`. When the failure stays the same, `chosen` becomes the new result.
+priv fn keeps_runtime(mut search: RuntimeSearch, which: Vec<u64>, target: std.json.Value, mut chosen: std.json.Value, watcher: std.sys.SignalWatcher) -> Kept needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    search.attempts += 1
+    let result = search_run(mut search, which, watcher)?
+    if text(result, "reason") == "application_timeout" { return .TimedOut }
+    if !same(runtime_signature(result, which)?, target) { return .Different }
+    chosen = result
+    .Same
+}
+
+/// The shortest inputs that keep the failure `chosen` of all inputs, and whether the search was
+/// complete. `.None` when a run had no end, so its inputs stay open.
+priv fn reduce_runtime(mut search: RuntimeSearch, budget: u64, mut chosen: std.json.Value, watcher: std.sys.SignalWatcher) -> Option<(Vec<u64>, bool)> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let steps = search.names.len()
+    let all: Vec<u64> = [i for i in 0..steps]
+    let target = runtime_signature(chosen, all)?
+    // A stream can keep output back, so a run without the last inputs must prove that they do not matter.
+    let size = std.num.min(steps, list_of(member(chosen, "frames")?)?.len() + 1)
+    if size < steps {
+        let kept = false
+        if budget > 0 {
+            match keeps_runtime(mut search, [i for i in 0..size], target, mut chosen, watcher)? {
+                .Same => { kept = true },
+                .Different => {},
+                .TimedOut => return .None,
+            }
+        }
+        if !kept { size = steps }
+    }
+    let whole_part: Vec<u64> = [i for i in 0..size]
+    for length in 1..size {
+        let indices: Vec<u64> = [i for i in 0..length]
+        while true {
+            if search.attempts == budget { return .Some((whole_part, false)) }
+            match keeps_runtime(mut search, indices, target, mut chosen, watcher)? {
+                .Same => return .Some((indices, true)),
+                .Different => {},
+                .TimedOut => return .None,
+            }
+            if !next_choice(mut indices, size) { break }
+        }
+    }
+    .Some((whole_part, true))
+}
+
+/// The status of a search, and the case that shows a failure.
+priv struct RuntimeResult { status: str, exit: u8, case: Option<std.json.Value> = .None, minimal: bool = false }
+
+/// Runs the search. `case` is the saved case, and `exact` asks for the same result again.
+priv fn search_runtime(mut search: RuntimeSearch, saved: Option<std.json.Value>, exact: bool, source: str, budget: u64, watcher: std.sys.SignalWatcher) -> RuntimeResult needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let indices: Vec<u64> = [i for i in 0..search.names.len()]
+    if saved is .Some(case) {
+        let rows = list_of(member(case, "indices")?)?
+        indices = [rows[i].as_u64() ?? 0 for i in 0..rows.len()]
+    }
+    let baseline = search_run(mut search, indices, watcher)?
+    for _ in 0..search.retries {
+        if !same(search_run(mut search, indices, watcher)?, baseline) { return RuntimeResult { status: "runtime_unstable", exit: 2 } }
+    }
+    let reason = text(baseline, "reason")
+    if reason == "application_timeout" { return RuntimeResult { status: "runtime_timeout", exit: 2 } }
+    if saved is .Some(case) {
+        if exact {
+            if !same(baseline, member(case, "result")?) { return RuntimeResult { status: "runtime_diverged", exit: 2 } }
+            return RuntimeResult { status: "runtime_reproduced", exit: 1, case: .Some(case.clone()) }
+        }
+        if reason != "passed" { return RuntimeResult { status: "runtime_unresolved", exit: 1, case: .Some(case.clone()) } }
+    }
+    if reason == "passed" { return RuntimeResult { status: "passed", exit: 0 } }
+    if member(baseline, "frames")?.len() == 0 || !is_trial_failure(reason) { return RuntimeResult { status: "runtime_unconfirmed", exit: 2 } }
+
+    let chosen = baseline
+    let .Some((shorter, minimal)) = reduce_runtime(mut search, budget, mut chosen, watcher)? else { return RuntimeResult { status: "runtime_unstable", exit: 2 } }
+    for _ in 0..(search.retries + 1) {
+        if !same(search_run(mut search, shorter, watcher)?, chosen) { return RuntimeResult { status: "runtime_unstable", exit: 2 } }
+    }
+    let case = facts([
+        ("format", word(CASE_FORMAT)), ("contract", word(search.audited.terms.key)), ("source", word(source)), ("backend", word(search.audited.backend)),
+        ("seed", count(search.seed)), ("steps", count(search.names.len())), ("indices", array([count(i) for i in shorter])),
+        ("inputs", array([word(search.names[i]) for i in shorter])), ("result", chosen),
+        ("timeout_ms", count(search.audited.timeout_ms)), ("retries", count(search.retries)),
+    ])
+    RuntimeResult { status: "runtime_reproduced", exit: 1, case: .Some(case), minimal }
+}
+
+/// Examines the failures of one project on one seed and saves the report, with the case if there is one.
+priv fn audit_runtime(project: str, options: AuditOptions, scratch: str, target: str, seeds: Vec<u64>, steps: u64, budget: u64, timeout_ms: u64, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    if seeds.len() != 1 { fail problem("runtime reduction takes one seed and one project") }
+    let file: Option<str> = if options.replay.is_some() { options.replay.clone() } else { options.recheck.clone() }
+    if file.is_some() && (options.timeout_ms.is_some() || options.retries.is_some()) { fail problem("runtime replay supplies its own deadline and retries") }
+    let retries = options.retries ?? 1
+    let bounded = retries >= 1 && retries <= 3 && timeout_ms <= RUNTIME_MS
+    if bounded { bounded = timeout_ms * (budget + 2 * (retries.to_u64() + 1)) <= SEARCH_MS }
+    if !bounded { fail problem("use 1..3 retries, at most $RUNTIME_MS ms per trial and $SEARCH_MS ms total trial allowance") }
+    let audited = open_audited(project, "$scratch/candidate", options.backend, timeout_ms)?
+    audited.info = build_audited(audited, watcher)?
+    let source = runtime_identity(audited)?
+    let search = RuntimeSearch { audited: audited.clone(), seed: seeds[0], names: [], retries: retries.to_u64() }
+    let saved: Option<std.json.Value> = .None
+    let length = steps
+    if file is .Some(path) {
+        let case = runtime_case(path, audited, options.replay.is_some())?
+        search.audited.timeout_ms = number(case, "timeout_ms")
+        search.retries = number(case, "retries")
+        search.seed = number(case, "seed")
+        length = number(case, "steps")
+        saved = .Some(case)
+    }
+    search.names = seeded(audit_names(audited.terms.inputs)?, search.seed, length)
+    let most = if saved is .Some(case) { member(case, "indices")?.len() } else { length }
+    if most > (whole(audited.source.config ?? .Null, "max_inputs") ?? 32) { fail problem("suite exceeds app limit") }
+
+    let found = search_runtime(mut search, saved, options.replay.is_some(), source, budget, watcher)?
+    if runtime_identity(search.audited)? != source { fail problem("application sources changed during trials") }
+    let place = try { absolute(options.output)? } catch { e => fail unusable(e) }
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/result"
+    make_folder(staged)?
+    let rows: Vec<(str, std.json.Value)> = [
+        ("format", word(CASE_FORMAT)), ("status", word(found.status)), ("seed", count(search.seed)), ("backend", word(options.backend)), ("source", word(source)),
+        ("timeout_ms", count(search.audited.timeout_ms)), ("retries", count(search.retries)), ("budget", count(if saved.is_some() { 0 } else { budget })),
+        ("trials", array(search.history)), ("attempts", count(search.attempts)), ("minimal_in_prefix", .Bool { value: found.minimal }),
+    ]
+    let path = ""
+    if found.case is .Some(case) {
+        rows.append_move([("indices", member(case, "indices")?.to_owned()), ("inputs", member(case, "inputs")?.to_owned())])
+        path = if file is .Some(given) { try { absolute(given)? } catch { e => fail unusable(e) } } else { "$place/failure.json" }
+        if file.is_none() {
+            save_new("$staged/failure.json", "${canonical(facts([("case", case.clone()), ("sha256", word(digest_value(case)?))]))}\n")?
+        }
+    }
+    let report = canonical(facts(rows))
+    save_new("$staged/report.json", "$report\n")?
+    publish(staged, target)?
+    say(report)?
+    if found.exit == 0 { return }
+    let last = search.history[search.history.len() - 1].clone()
+    let confirmed = number(last, "confirmed")
+    let next: Vec<Vec<str>> = []
+    if path != "" {
+        for operation in ["replay", "recheck"] {
+            next.push([
+                "audit", "--runtime", "--project", project.clone(), "--backend", options.backend.clone(), "--$operation", path.clone(), "--output", "$place.$operation",
+            ])
+        }
+    }
+    fail Problem {
+        message: "Review the supervised runtime trial report.", code: found.status.clone(), printed: true, exit: found.exit, next,
+        details: facts([
+            ("seed", count(search.seed)), ("reason", member(last, "reason")?.to_owned()), ("detail", member(last, "detail")?.to_owned()),
+            ("backend", word(options.backend)), ("last_confirmed_tick", if confirmed > 0 { count(confirmed - 1) } else { .Null }),
+            ("case", if path == "" { .Null } else { word(path) }), ("report", word("$place/report.json")),
+        ]),
+    }
+}

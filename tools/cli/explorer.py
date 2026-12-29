@@ -8,7 +8,6 @@ from threading import Thread
 from time import perf_counter_ns
 
 import adapters
-import lifecycle
 import portable
 import sessions
 
@@ -66,25 +65,20 @@ def check(contract, row, frame, tick):
             return dict(kind="range", stream=name, expected=[lo, hi], actual=v)
 
 
-async def trial(browser, url, commands, contract, capture=None, profile=None, restore_at=None, save_pointer=False, saved=None, save_at=None, monitor=None):
+async def trial(browser, url, commands, contract, capture=None, profile=None, restore_at=None, save_pointer=False, saved=None, save_at=None):
     from playwright.async_api import Error, TimeoutError as BrowserTimeout
     page = await browser.new_page(viewport={"width": 640, "height": 400})
     rows, errors = [], []
     def log(message):
         if not errors:
-            errors.append("browser error" if monitor else str(message)[:4096])
+            errors.append(str(message)[:4096])
     page.on("pageerror", log)
     page.on("console", lambda m: log(m.text) if m.type == "error" else None)
-    crashed = asyncio.Event()
-    page.on("crash", lambda _: crashed.set())
     result = dict(rows=rows, failure=None)
     async def execute():
         await page.goto(url + "?controlled=1")
         await page.wait_for_function("() => !!window.bloodsport", timeout=8000)
         result["renderer"] = await page.evaluate("String(window.bloodsport.renderer).slice(0,256)")
-        if monitor:
-            monitor.application.info.update(browser=browser.version, renderer=result["renderer"])
-            measuring = perf_counter_ns()
         tick = 0
         for i, cmd in enumerate(commands):
             if saved and i < restore_at:
@@ -115,29 +109,6 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                 }""", cmd)
                 row = frame.pop("row")
                 capture.update(frame, index=i, tick=row[contract["tick"]])
-            elif monitor:
-                # Transfer only the registered numeric observations and progress counters.
-                row, marks = await page.evaluate("""([cmd, names, count]) => {
-                    const stamps = [];
-                    let bad = false;
-                    if (count) window.bloodsportMark = slot => {
-                        if (bad || slot !== stamps.length || slot >= count) {
-                            bad = true;
-                            return 0;
-                        }
-                        stamps.push(performance.now());
-                        return 1;
-                    };
-                    let step;
-                    try { step = window.bloodsport.step(cmd); }
-                    finally { if (count) delete window.bloodsportMark; }
-                    if (!step || !names.every(k => Number.isFinite(step[k]))) return [null, []];
-                    const marks = bad ? [] : stamps.map(t => Math.round((t - stamps[0]) * 1e6));
-                    return [Object.fromEntries(names.map(k => [k, step[k]])), marks];
-                }""", [cmd, list(monitor.fields), profile["markers"] if profile else 0])
-                if errors:
-                    monitor.fail("browser_error")
-                monitor.confirm(i, row)
             else:
                 row = await page.evaluate("cmd => window.bloodsport.step(cmd)", cmd)
             stepped = perf_counter_ns()
@@ -160,33 +131,19 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                 profile["samples"].append(dict(index=i, case=profile["case"],
                     input_ns=dispatched-start, step_roundtrip_ns=stepped-dispatched,
                     validate_ns=perf_counter_ns()-stepped))
-                if monitor:
-                    profile["samples"][-1]["marks"] = marks
             if result["failure"]:
                 break
-        if monitor:
-            monitor.application.actions_ns = perf_counter_ns() - measuring
         if errors:
             result["failure"] = dict(kind="browser", message=errors[0])
 
     try:
-        await asyncio.wait_for(execute(), monitor.timeout_ms / 1000 if monitor else 20)
-        if monitor and result["failure"]:
-            monitor.fail("browser_error")
-    except lifecycle.Failure:
-        raise
+        await asyncio.wait_for(execute(), 20)
     except (asyncio.TimeoutError, BrowserTimeout):
-        if monitor:
-            monitor.fail("application_timeout")
         result["failure"] = dict(kind="timeout")
     except (Error, ValueError, TypeError) as error:
-        if monitor:
-            monitor.fail("application_crash" if crashed.is_set() else "browser_error")
         result["failure"] = dict(kind="host", message=(errors or [str(error)])[0])
     finally:
-        if not monitor:
-            await asyncio.wait_for(page.close(), 5)
-        # A monitored trial owns its browser. The caller closes it even for stuck JS.
+        await asyncio.wait_for(page.close(), 5)
     return result
 
 

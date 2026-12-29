@@ -241,7 +241,7 @@ hide low-entropy fields or guarantee an identical machine or compiler.
 
 Run `python3 tools/cli/test_runtime_case.py` for a standalone Blood assertion
 that reduces seed 2 to `arm` and `go` at original indices 2 and 4, an
-independent Chromium app, a signal-abort fixture, stale process state and
+independent Chromium app, a fixture that a signal ends, stale process state and
 intermittent deadlines. The test runs real processes and also checks
 altered signatures, stale sources and repaired rechecks.
 
@@ -358,7 +358,7 @@ No GPU timestamp queries or CPU thread-time counters are involved.
 | Boundary | Native Linux | Chromium |
 | --- | --- | --- |
 | `input` | Apply pointer and content commands | Dispatch browser mouse and key events |
-| `step` | Process ABI input, step and extract observations | Playwright round trip through step and public observation confirmation |
+| `step` | Process ABI input, step and extract observations | Playwright round trip through step |
 
 In phase mode `--timing-ms` applies to each phase at each action.
 Whole-sequence `samples_ns` remain contextual. Inspect `profile.samples`

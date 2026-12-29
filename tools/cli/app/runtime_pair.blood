@@ -1,0 +1,452 @@
+/// `bloodsport audit --runtime --against`: run the same inputs in two builds and compare their
+/// public results, their failures and their times. A receipt lets a later run use the same reference.
+namespace bs_cli
+
+priv const BUILDS_FORMAT: str = "bloodsport.runtime-pair.1"
+priv const SIDES: [str; 2] = ["reference", "candidate"]
+/// The browser clock can round to this many nanoseconds.
+priv const PAGE_CLOCK_NS: u64 = 100_000
+
+/// The measured time of each part of a step.
+priv struct TimedStep { index: u64, input_ns: u64, step_ns: u64, spans: Vec<u64> = [] }
+
+/// The public result of a side. All runs of a side must agree.
+priv struct SideResult { reason: str, detail: std.json.Value, frames: Vec<std.json.Value>, violation: Option<u64> }
+
+/// The steps of all measured runs of both sides, in pairs.
+priv struct PairTimes { reference: Vec<Vec<TimedStep>> = [], candidate: Vec<Vec<TimedStep>> = [] }
+
+/// A refusal that names a changed condition of the comparison.
+priv fn drift(code: str, move message: str) -> Problem { Problem { message, code: code.clone(), details: facts([]) } }
+
+/// The text of a file that not all systems have.
+priv fn system_text(path: str) -> Option<str> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None } }
+
+/// A digest of the processor, the kernel and the processor limits of this process. The report does
+/// not show them.
+priv fn cpu_digest(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let parts: Vec<std.json.Value> = [word(answer_of("uname", ["-r"], folder)?)]
+    if std.os.linux() {
+        for (path, label) in [("/proc/cpuinfo", "model name"), ("/proc/self/status", "Cpus_allowed_list")] {
+            let found = ""
+            for line in (system_text(path) ?? "").split("\n") { if found == "" && line.starts_with(label) { found = line.clone() } }
+            parts.push(word(found))
+        }
+        parts.push(word(system_text("/sys/fs/cgroup/cpu.max") ?? ""))
+    } else { parts.push(word(answer_of("sysctl", ["-n", "machdep.cpu.brand_string", "hw.ncpu"], folder)?)) }
+    digest_value(array(parts))?
+}
+
+/// The system, the driver and the tools of a comparison.
+priv fn pair_environment(audited: Audited, profiled: bool) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let names: Vec<str> = ["blood", std.sys.Env.var("BLOOD_CC") ?? "clang"]
+    if audited.backend == "web" { names.append_move(["wasm-ld", std.sys.Env.var("CHROMIUM") ?? "/usr/bin/chromium", "python3"]) }
+    let tools: Vec<std.json.Value> = []
+    for name in names {
+        let (_, found) = tool(name)?
+        tools.push(found)
+    }
+    if audited.backend == "native" && !audited.terms.subphases.is_empty() {
+        // The ar of macOS has no option for its version.
+        let .Some(path) = std.sys.which("ar", .AllowScripts) else { fail problem("missing compiler ar") }
+        tools.push(facts([("name", word("ar")), ("sha256", word(file_digest(path)?))]))
+    }
+    let config = audited.source.config.clone() ?? .Null
+    let solver: std.json.Value = .Null
+    if is_true(config, "solver") && config.get_view("kit").is_some() {
+        solver = member(read_json(std.path.join(audited.build, "solver-build.json"))?, "tools")?.to_owned()
+    }
+    let folder = audited.build.clone()
+    let rows: Vec<(str, std.json.Value)> = [
+        ("backend", word(audited.backend)), ("os", word(answer_of("uname", ["-s"], folder)?)), ("arch", word(answer_of("uname", ["-m"], folder)?)),
+        ("solver_tools", solver), ("driver", word(text(audited.info, "driver_sha256"))), ("tools", array(tools)),
+    ]
+    if profiled { rows.push(("cpu_sha256", word(cpu_digest(folder)?))) }
+    facts(rows)
+}
+
+/// The digests of the sources and of the build, which must not change during the comparison.
+priv fn pair_receipt(audited: Audited) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let files = built_files(audited)?
+    if !same(files, member(audited.info, "files")?) { fail drift("stale_receipt", "compiled files changed during the comparison") }
+    let config = audited.source.config.clone() ?? .Null
+    if is_true(config, "solver") && config.get_view("kit").is_some() {
+        try { check_receipt(audited.build, config, audited.backend)? } catch {
+            _ => fail drift("stale_receipt", "solver artifacts differ from their build receipt"),
+        }
+    }
+    (runtime_identity(audited)?, digest_value(files)?)
+}
+
+/// Reads the receipt of an earlier comparison.
+priv fn read_pin(path: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) || size_of(path)? > 8192 { fail problem("expected a bounded reference receipt") }
+    let envelope = read_json(path)?
+    let data = member(envelope, "receipt")?.to_owned()
+    let valid = envelope.len() == 2 && data.is_object() && data.len() == 10 && text(data, "format") == BUILDS_FORMAT
+    for key in [
+        "toolchain", "environment", "contract", "inputs", "reference_source", "reference_build", "candidate_source", "candidate_build", "reference_result",
+    ] { valid = valid && is_digest(text(data, key)) }
+    if !valid || digest_value(data)? != text(envelope, "sha256") { fail problem("invalid runtime receipt") }
+    data
+}
+
+priv fn pair_result(found: Outcome) -> SideResult {
+    SideResult { reason: found.reason.clone(), detail: found.detail.clone(), frames: found.seen.clone(), violation: found.violation }
+}
+
+priv fn result_row(found: SideResult) -> std.json.Value {
+    let violation: std.json.Value = if found.violation is .Some(tick) { count(tick) } else { .Null }
+    facts([("reason", word(found.reason)), ("detail", found.detail.clone()), ("violation_tick", violation), ("frames", array(found.frames))])
+}
+
+/// The first place where the public results differ, or null.
+priv fn first_divergence(old: SideResult, new: SideResult, names: Vec<str>, streams: Vec<str>) -> std.json.Value fails { Problem } {
+    let shared = std.num.min(old.frames.len(), new.frames.len())
+    for i in 0..shared {
+        let changed: Vec<std.json.Value> = []
+        let hashes: Vec<(str, std.json.Value)> = []
+        for stream in streams {
+            let found = difference(member(old.frames[i], stream)?, member(new.frames[i], stream)?, 0.0, [])
+            if found is .Some(change) {
+                changed.push(word(stream))
+                hashes.push((stream.clone(), change.clone()))
+            }
+        }
+        if !changed.is_empty() { return facts([("tick", count(i)), ("action", word(names[i])), ("streams", array(changed)), ("hashes", facts(hashes))]) }
+    }
+    if old.frames.len() != new.frames.len() {
+        let missing = if old.frames.len() > new.frames.len() { "candidate" } else { "reference" }
+        return facts([("tick", count(shared)), ("action", word(names[shared])), ("missing", word(missing))])
+    }
+    if old.reason != new.reason || !same(old.detail, new.detail) {
+        return facts([("tick", .Null), ("boundary", word("after_last_confirmed_row"))])
+    }
+    .Null
+}
+
+priv fn least(values: Vec<u64>) -> u64 {
+    let out = values[0]
+    for value in values { out = std.num.min(out, value) }
+    out
+}
+
+priv fn most_of(values: Vec<u64>) -> u64 {
+    let out = values[0]
+    for value in values { out = std.num.max(out, value) }
+    out
+}
+
+/// Whether all values of `high` are at least `margin` above all values of `low`.
+priv fn is_above(high: Vec<u64>, low: Vec<u64>, margin: u64) -> bool { least(high) >= most_of(low) + margin }
+
+/// The status of the comparison and the exit status for it.
+priv fn classify(old: SideResult, new: SideResult, changed: bool, samples: (Vec<u64>, Vec<u64>), margin: Option<u64>) -> (str, u8) {
+    if old.reason != "passed" { return ("reference_failed", 2) }
+    if new.reason != "passed" { return if new.frames.is_empty() { ("runtime_unconfirmed", 2) } else { ("behavioral_regression", 1) } }
+    if changed { return ("behavior_changed", 1) }
+    if margin is .Some(least_ns) {
+        if is_above(samples.1, samples.0, least_ns) || is_above(samples.0, samples.1, least_ns) { return ("performance_only", 1) }
+    }
+    ("matched", 0)
+}
+
+/// The time of each registered part of a step from its pairs of marks. The marks come from one clock,
+/// and they must be in order inside the step.
+priv fn split_marks(time: StepTime, index: u64, parts: u64, backend: str) -> TimedStep fails { Problem } {
+    let out = TimedStep { index, input_ns: time.input_ns, step_ns: time.step_ns }
+    if parts == 0 { return out }
+    let values: Vec<u64> = []
+    let valid = time.marks.is_array() && time.marks.len() == 2 * parts
+    if time.marks is .List { items: marks } {
+        for i in 0..marks.len() {
+            let value = marks[i].as_u64()
+            valid = valid && value.is_some() && (value ?? 0) >= (if i > 0 { values[i - 1] } else { 0 })
+            values.push(value ?? 0)
+        }
+    }
+    let slack = if backend == "web" { PAGE_CLOCK_NS } else { 0 }
+    if valid { valid = values[0] == 0 && values[values.len() - 1] <= time.step_ns + slack }
+    if !valid {
+        let why = drift("invalid_phase_stream", "expected ordered marker pairs inside each step")
+        why.details = facts([("tick", count(index)), ("expected", count(2 * parts))])
+        fail why
+    }
+    for i in 0..parts { out.spans.push(values[2 * i + 1] - values[2 * i]) }
+    out
+}
+
+/// The median of the differences between pairs.
+priv fn median_change(old: Vec<u64>, new: Vec<u64>) -> std.json.Value {
+    let changes: Vec<i64> = [new[i].to_i64() - old[i].to_i64() for i in 0..old.len()]
+    changes.sort()
+    let middle = changes.len() / 2
+    if changes.len() % 2 == 1 { return std.json.Value.from_i64(changes[middle]) }
+    std.json.Value.from_f64((changes[middle - 1] + changes[middle]).to_f64() / 2.0)
+}
+
+/// The labels of a phase report and its limits.
+priv struct PhasePlan { phases: std.json.Value, spans: Vec<Span>, names: Vec<str>, margin_ms: u64, backend: str, timeout_ms: u64 }
+
+/// Compares the times of each registered phase and each input. The values keep the order of the pairs.
+priv fn phase_report(plan: PhasePlan, times: PairTimes) -> std.json.Value fails { Problem } {
+    let margin = plan.margin_ms * 1_000_000
+    let pairs = times.reference.len()
+    // The label, the boundary, the place of the part, and its other facts.
+    let boundaries: Vec<(str, str, u64, Vec<(str, std.json.Value)>)> = []
+    for key in ["input", "step"] {
+        if plan.phases.get_view(key).is_some() { boundaries.push((text(plan.phases, key), key.clone(), 0, [])) }
+    }
+    for i in 0..plan.spans.len() {
+        boundaries.push((plan.spans[i].label.clone(), "subphase", i, [
+            ("parent", word(text(plan.phases, "step"))), ("kind", word(plan.spans[i].kind)), ("order", count(i)),
+        ]))
+    }
+    let cells: Vec<std.json.Value> = []
+    let separated = false
+    let unclear = false
+    for (label, boundary, place, more) in boundaries {
+        for i in 0..plan.names.len() {
+            let sides: Vec<Vec<u64>> = []
+            for runs in [times.reference.clone(), times.candidate.clone()] {
+                let values: Vec<u64> = []
+                if runs.len() != pairs { fail problem("incomplete phase trial") }
+                for run in runs {
+                    if run.len() != plan.names.len() || run[i].index != i { fail problem("incomplete phase trial") }
+                    let value = if boundary == "input" { run[i].input_ns } else if boundary == "step" { run[i].step_ns } else { run[i].spans[place] }
+                    if value > plan.timeout_ms * 1_000_000 { fail problem("invalid phase duration") }
+                    values.push(value)
+                }
+                sides.push(values)
+            }
+            let (old, new) = (sides[0].clone(), sides[1].clone())
+            let far = false
+            for k in 0..pairs { far = far || (std.num.max(old[k], new[k]) - std.num.min(old[k], new[k])) >= margin }
+            let status = if is_above(new, old, margin) { "slower" } else if is_above(old, new, margin) { "faster" }
+                else if far { "inconclusive" } else { "within_margin" }
+            separated = separated || status == "slower" || status == "faster"
+            unclear = unclear || status == "inconclusive"
+            let row: Vec<(str, std.json.Value)> = more.clone()
+            row.append_move([
+                ("phase", word(label)), ("boundary", word(boundary)), ("tick", count(i)), ("action", word(plan.names[i])), ("status", word(status)),
+                ("reference_ns", array([count(value) for value in old])), ("candidate_ns", array([count(value) for value in new])),
+                ("paired_median_delta_ns", median_change(old, new)),
+            ])
+            cells.push(facts(row))
+        }
+    }
+    let web = plan.backend == "web"
+    let rows: Vec<(str, std.json.Value)> = [
+        ("status", word(if separated { "separated" } else if unclear { "inconclusive" } else { "within_margin" })),
+        ("timer", word("host monotonic elapsed ns")), ("gpu_timer", .Bool { value: false }), ("warmup_pairs", count(1)), ("measured_pairs", count(pairs)),
+        ("margin_ms", count(plan.margin_ms)), ("samples", array(cells)),
+        ("scope", word(if web { "Playwright input and step round trip" } else { "native command dispatch and ABI step through observation" })),
+    ]
+    if !plan.spans.is_empty() {
+        rows.append_move([
+            ("attribution", word("ordered non-overlapping siblings within inclusive step")),
+            ("subphase_clock", word(if web { "performance.now" } else { "CLOCK_MONOTONIC" })), ("includes_waits", .Bool { value: true }),
+        ])
+    }
+    facts(rows)
+}
+
+/// The registered input names in a file.
+priv fn action_names(path: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) || size_of(path)? > 8192 { fail problem("expected a bounded file of registered action names") }
+    let given = read_json(path)?
+    let out: Vec<str> = []
+    let valid = given.is_array() && given.len() >= 1 && given.len() <= 32
+    if valid {
+        let rows = list_of(given)?
+        for i in 0..rows.len() {
+            valid = valid && rows[i].as_str().is_some()
+            out.push(rows[i].as_str() ?? "")
+        }
+    }
+    if !valid { fail problem("expected 1..32 registered action names") }
+    out
+}
+
+/// Refuses a pinned receipt of other conditions, inputs or builds.
+priv fn check_pin(pin: std.json.Value, binding: Vec<(str, std.json.Value)>) fails { Problem } {
+    let now = facts(binding)
+    if text(pin, "toolchain") != text(now, "toolchain") { fail drift("environment_mismatch", "pinned host, driver or compiler differs") }
+    if text(pin, "inputs") != text(now, "inputs") { fail drift("stale_receipt", "actions, seed, phase settings or deadline differ from pinned run") }
+    let reference = text(pin, "reference_source") == text(now, "reference_source") && text(pin, "reference_build") == text(now, "reference_build")
+    let rebuilt = text(pin, "candidate_source") == text(now, "candidate_source") && text(pin, "candidate_build") != text(now, "candidate_build")
+    if !reference || rebuilt { fail drift("stale_receipt", "reference drift or changed artifact for unchanged source") }
+}
+
+/// Compares `reference` with `project` and saves the report, the inputs and a receipt.
+priv fn compare_runtime(project: str, reference: str, options: AuditOptions, scratch: str, target: str, seeds: Vec<u64>, timeout_ms: u64, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let refusal = "use two separate projects, --actions, one optional seed and no reduction options"
+    let .Some(action_file) = options.actions else { fail problem(refusal) }
+    if seeds.len() != 1 || options.steps.is_some() || options.budget.is_some() || resolve(project)? == resolve(reference)? { fail problem(refusal) }
+    let names = action_names(action_file)?
+    let seed = seeds[0]
+    let retries = options.retries ?? 2
+    let bounded = retries >= 1 && retries <= 3 && timeout_ms <= RUNTIME_MS
+    if options.timing_ms is .Some(margin) { bounded = bounded && retries >= 2 && margin >= 1 && margin < timeout_ms.to_i64() }
+    if !bounded { fail problem("use 1..3 retries, 2+ for timing, and a positive timing margin below the deadline") }
+    if options.profile_phases && options.timing_ms.is_none() { fail problem("--profile-phases requires --timing-ms") }
+    let margin_ms = (options.timing_ms ?? 0).to_u64()
+    let pin: Option<std.json.Value> = .None
+    if options.pin is .Some(path) { pin = .Some(read_pin(path)?) }
+
+    let sides: Vec<Audited> = []
+    for (label, path) in [("reference", reference.clone()), ("candidate", project.clone())] {
+        let side = open_audited(path, "$scratch/$label", options.backend, timeout_ms)?
+        side.info = build_audited(side, watcher)?
+        sides.push(side)
+    }
+    let contract = sides[0].terms.key.clone()
+    let agreed = contract == sides[1].terms.key
+    if pin is .Some(earlier) { agreed = agreed && contract == text(earlier, "contract") }
+    if !agreed { fail drift("schema_changed", "project input or public telemetry contracts differ") }
+    for name in names { if sides[0].terms.inputs.get_view(name).is_none() { fail problem("unknown application action") } }
+    if names.len() > (whole(sides[0].source.config ?? .Null, "max_inputs") ?? 32) { fail problem("suite exceeds app limit") }
+    let controls: Vec<std.json.Value> = [words(names), count(seed), count(timeout_ms)]
+    let markers: Option<u64> = .None
+    let parts = sides[0].terms.subphases.len()
+    if options.profile_phases {
+        if !sides[0].terms.phases.is_object() { fail problem("register audit.phases on both controlled applications") }
+        controls.append_move([word("phase-profile.1"), count(margin_ms), count(retries.to_u64())])
+        markers = .Some(2 * parts)
+    }
+    let host = pair_environment(sides[0], options.profile_phases)?
+    let built = [pair_receipt(side)? for side in sides]
+    let binding: Vec<(str, std.json.Value)> = [
+        ("format", word(BUILDS_FORMAT)), ("toolchain", word(digest_value(host)?)), ("contract", word(contract)), ("inputs", word(digest_value(array(controls))?)),
+        ("reference_source", word(built[0].0)), ("reference_build", word(built[0].1)), ("candidate_source", word(built[1].0)), ("candidate_build", word(built[1].1)),
+    ]
+    if pin is .Some(earlier) { check_pin(earlier, binding)? }
+
+    let samples: (Vec<u64>, Vec<u64>) = ([], [])
+    let results: Vec<Option<SideResult>> = [.None, .None]
+    let browser: std.json.Value = .Null
+    let times = PairTimes {}
+    // A profile first has a pair that does not count. Every second pair starts with the candidate.
+    let warm: u64 = if options.profile_phases { 1 } else { 0 }
+    for repeat in 0..(retries.to_u64() + 1 + warm) {
+        let order: [u64; 2] = if (repeat + warm) % 2 == 0 { [0, 1] } else { [1, 0] }
+        for i in order {
+            let found = observe_run(sides[i], seed, names, markers, watcher)?
+            if found.reason == "application_timeout" {
+                let why = drift("runtime_timeout", "paired trial exceeded deadline")
+                why.details = facts([("side", word(SIDES[i])), ("confirmed", count(found.seen.len()))])
+                fail why
+            }
+            if options.backend == "web" {
+                let seen = found.run.browser.clone() ?? .Null
+                if text(seen, "browser") == "" || text(seen, "renderer") == "" { fail drift("environment_mismatch", "browser identity unavailable") }
+                let observed = facts([("version", word(text(seen, "browser"))), ("renderer_sha256", word(digest_value(word(text(seen, "renderer")))?))])
+                let equal = browser.is_null() || same(browser, observed)
+                if pin is .Some(earlier) { equal = equal && text(earlier, "environment") == digest_value(with_member(host, "browser", observed))? }
+                if !equal { fail drift("environment_mismatch", "browser or renderer changed") }
+                browser = observed
+            }
+            let steps: Vec<TimedStep> = []
+            if options.profile_phases && (found.reason == "passed" || found.reason == "invariant_failed") {
+                for k in 0..found.run.times.len() { steps.push(split_marks(found.run.times[k], k, parts, options.backend)?) }
+            }
+            if repeat >= warm {
+                if i == 0 {
+                    samples.0.push(found.run.elapsed)
+                    times.reference.push(steps)
+                } else {
+                    samples.1.push(found.run.elapsed)
+                    times.candidate.push(steps)
+                }
+            }
+            let result = pair_result(found)
+            if results[i] is .Some(earlier) {
+                if !same(result_row(earlier), result_row(result)) {
+                    let why = drift("runtime_unstable", "public trial results changed")
+                    why.details = facts([("side", word(SIDES[i]))])
+                    fail why
+                }
+            }
+            results[i] = .Some(result)
+        }
+    }
+    if !same(pair_environment(sides[1], options.profile_phases)?, host) { fail drift("environment_mismatch", "toolchain changed during comparison") }
+    host = with_member(host, "browser", browser)
+    let .Some(old) = results[0].clone() else { fail problem("incomplete comparison") }
+    let .Some(new) = results[1].clone() else { fail problem("incomplete comparison") }
+    binding.append_move([("environment", word(digest_value(host)?)), ("reference_result", word(digest_value(result_row(old))?))])
+    for i in 0..2u64 {
+        let (source, build) = pair_receipt(sides[i])?
+        if source != built[i].0 || build != built[i].1 { fail drift("stale_receipt", "source changed during comparison") }
+    }
+    let receipt = facts(binding)
+    if pin is .Some(earlier) {
+        if text(earlier, "environment") != text(receipt, "environment") { fail drift("environment_mismatch", "pinned environment differs") }
+        if text(earlier, "reference_result") != text(receipt, "reference_result") { fail drift("stale_receipt", "reference observations differ from pinned run") }
+    }
+    let first = first_divergence(old, new, names, sides[0].streams)?
+    let margin: Option<u64> = if options.timing_ms.is_some() && !options.profile_phases { .Some(margin_ms * 1_000_000) } else { .None }
+    let (status, exit) = classify(old, new, !first.is_null(), samples, margin)
+    let rows: Vec<(str, std.json.Value)> = []
+    if options.profile_phases && status == "matched" {
+        let plan = PhasePlan {
+            phases: sides[0].terms.phases.clone(), spans: sides[0].terms.subphases.clone(), names: names.clone(), margin_ms, backend: options.backend.clone(), timeout_ms,
+        }
+        let profile = phase_report(plan, times)?
+        let (slower, faster) = (false, false)
+        let cells = list_of(member(profile, "samples")?)?
+        for i in 0..cells.len() {
+            slower = slower || text(cells[i], "status") == "slower"
+            faster = faster || text(cells[i], "status") == "faster"
+        }
+        if slower || faster {
+            status = "performance_only"
+            exit = 1
+            rows.push(("candidate_timing", word(if slower && faster { "mixed" } else if slower { "slower" } else { "faster" })))
+        }
+        rows.push(("profile", profile.clone()))
+    } else if status == "performance_only" {
+        rows.push(("candidate_timing", word(if least(samples.1) > most_of(samples.0) { "slower" } else { "faster" })))
+    }
+    rows.append_move([
+        ("format", word(BUILDS_FORMAT)), ("status", word(status)), ("first_divergence", first.clone()), ("seed", count(seed)), ("timeout_ms", count(timeout_ms)),
+        ("timing_ms", if options.timing_ms.is_some() { count(margin_ms) } else { .Null }), ("environment", host),
+        ("scope", word(if options.backend == "web" { "controlled actions" } else { "native process including startup" })),
+        ("samples_ns", facts([("reference", array([count(value) for value in samples.0])), ("candidate", array([count(value) for value in samples.1]))])),
+        ("results", facts([("reference", result_row(old)), ("candidate", result_row(new))])), ("binding", receipt.clone()),
+    ])
+    let place = try { absolute(options.output)? } catch { e => fail unusable(e) }
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/result"
+    make_folder(staged)?
+    let report = canonical(facts(rows))
+    save_new("$staged/report.json", "$report\n")?
+    save_new("$staged/actions.json", "${canonical(words(names))}\n")?
+    let sealed = digest_value(receipt)?
+    if exit != 2 { save_new("$staged/receipt.json", "${canonical(facts([("receipt", receipt), ("sha256", word(sealed))]))}\n")? }
+    publish(staged, target)?
+    say(report)?
+    if exit == 0 { return }
+    fail Problem {
+        message: "Review paired runtime observations and timings.", code: status, printed: true, exit,
+        details: facts([("report", word("$place/report.json")), ("first_divergence", first)]),
+        next: if exit == 1 { [try { pinned_command(project, reference, options, place)? } catch { e => fail unusable(e) }] } else { [] },
+    }
+}
+
+/// The command that compares a changed project with the same reference.
+priv fn pinned_command(project: str, reference: str, options: AuditOptions, place: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = [
+        "audit", "--runtime", "--project", absolute(project)?, "--against", absolute(reference)?, "--backend", options.backend.clone(),
+        "--actions", "$place/actions.json", "--pin", "$place/receipt.json", "--output", "$place.retry",
+    ]
+    if options.timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+    if options.retries is .Some(number) { out.append_move(["--retries", "$number"]) }
+    if options.profile_phases { out.push("--profile-phases") }
+    if options.timing_ms is .Some(margin) { out.append_move(["--timing-ms", "$margin"]) }
+    for number in options.seeds { out.append_move(["--seed", number.clone()]) }
+    out
+}

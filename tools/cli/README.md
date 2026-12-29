@@ -27,9 +27,8 @@ with its linker:
 
 | Command | In Blood | Still in Python 3.10+ |
 | --- | --- | --- |
-| `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `seek` | All | None |
+| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `seek`, `audit` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
@@ -39,6 +38,13 @@ Blood program (`--route`) which one has the command.
 Native builds of controlled projects run in a separate process of the Blood
 program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
 commands use it too, through [`native_host.py`](native_host.py).
+
+`audit --backend web` needs Python 3.10+ with Playwright, because Playwright has
+no Blood version. The small program [`browser_driver.py`](browser_driver.py) starts
+Chromium, sends the commands to the page and writes one line for each step. The
+Blood program checks each line, decides what a failure is and stops the driver
+(see [`controlled.blood`](app/controlled.blood)). The other commands that use a
+page can move with the same program.
 
 To move a form, change `is_moved` in `app/main.blood`, and delete the Python
 version when no other command uses it. Run `blood test tools/cli/app`,

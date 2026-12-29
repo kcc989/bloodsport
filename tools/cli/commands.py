@@ -45,25 +45,6 @@ def main():
     explore.add_argument("--profile-frames", type=int, default=0, help="time the first 1..128 input frames")
     explore.add_argument("--capture-failure", action="store_true", help="read back the reduced assertion frame")
     explore.add_argument("--on-failure", type=Path)
-    audit = subs.add_parser("audit", help="compare registered telemetry invariants over a bounded seed suite")
-    audit.add_argument("--project", type=Path, required=True)
-    audit.add_argument("--backend", choices=["native", "web"], default="native")
-    audit.add_argument("--output", type=Path, required=True)
-    audit.add_argument("--runtime", action="store_true", help="reduce a repeatable supervised failure on one seed")
-    audit.add_argument("--actions", type=Path, help="runtime pair: 1..32 registered input names")
-    audit.add_argument("--pin", type=Path, help="runtime pair: check a prior reference receipt")
-    audit.add_argument("--timing-ms", type=int, help="runtime pair: minimum separation of all samples")
-    audit.add_argument("--profile-phases", action="store_true",
-                       help="apply --timing-ms to registered per-action phases after one warmup pair")
-    audit.add_argument("--retries", type=int, help="additional runtime confirmations per proof, 1..3")
-    audit.add_argument("--seed", type=int, action="append")
-    audit.add_argument("--steps", type=int)
-    audit.add_argument("--budget", type=int, help="maximum reduction attempts per failing seed")
-    mode = audit.add_mutually_exclusive_group()
-    mode.add_argument("--against", type=Path, help="trusted reference project with matching telemetry contract")
-    mode.add_argument("--replay", type=Path, help="require the same recorded public failure")
-    mode.add_argument("--recheck", type=Path, help="test a recorded failure on a revised project")
-    audit.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
     for command in (explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
     rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
@@ -94,9 +75,6 @@ def main():
 
 
 def dispatch(args):
-    if (args.command == "audit" and args.timeout_ms is not None
-            and not 100 <= args.timeout_ms <= 120000):
-        raise ValueError("expected --timeout-ms in 100..120000")
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)

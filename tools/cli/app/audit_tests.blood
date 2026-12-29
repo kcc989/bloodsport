@@ -1,0 +1,131 @@
+namespace bs_cli
+
+priv const HOSTED_TEXT: str = r#"{"name":"app","protocol":"webgpu.v1","entry":"app","module":"draw","solver":false,
+    "reload":{"snapshot":"pointer.1"},"explorer":{"protocol":"bloodsport.browser.1","native":"pointer.v1","frame":"frame","tick":"tick"},
+    "diagnosis":{"protocol":"bloodsport.host-diagnosis.1","snapshot":"pointer.1","streams":{"frame":"integer","tick":"integer","x":"number"}},
+    "audit":{"protocol":"bloodsport.audit.1","inputs":{"left":{"steps":1,"move":[1,2]}},"invariants":{"low":{"stream":"x","within":[0,5]}},
+    "phases":{"input":"pointer","step":"loop"},"subphases":[{"label":"compute","kind":"work"},{"label":"fence","kind":"wait"}]}}"#
+
+/// The code of the refusal of a changed registration, or no text.
+priv fn refused_code(from: str, to: str) -> str fails { Problem } {
+    let changed = parse(std.text.replace(HOSTED_TEXT, from, to))?
+    try { let _ = audit_registration(changed)?; "" } catch { Problem { code, .. } => code.clone() }
+}
+
+test "an audit of a controlled host needs matching host contracts and public phase labels" {
+    let terms = audit_registration(parse(HOSTED_TEXT)?)?
+    assert terms.subphases.len() == 2
+    assert text(terms.phases, "step") == "loop"
+    for (from, to) in [
+        ("\"input\":\"pointer\",\"step\"", "\"input\":\"loop\",\"step\""), ("\"step\":\"loop\"", "\"gpu\":\"loop\""), ("\"pointer\",\"step\"", "\"../private\",\"step\""),
+        ("\"step\":\"loop\"", "\"input\":\"loop\""), ("\"kind\":\"wait\"", "\"kind\":\"gpu\""), ("\"fence\"", "\"compute\""), ("\"fence\"", "\"loop\""),
+        ("[{\"label\":\"compute\",\"kind\":\"work\"},{\"label\":\"fence\",\"kind\":\"wait\"}]", "[]"), ("\"steps\":1", "\"steps\":2"),
+        ("\"steps\":1", "\"steps\":1,\"key\":\"Space\""), ("\"steps\":1", "\"steps\":1,\"input\":1"), ("\"inputs\"", "\"seed_field\":\"n\",\"inputs\""),
+        ("\"streams\":{", "\"other\":{"),
+    ] { assert refused_code(from, to)? == "invalid_schema" }
+    for (from, to) in [
+        ("bloodsport.browser.1", "bloodsport.browser.2"), ("host-diagnosis.1", "host-diagnosis.2"), ("pointer.v1", "launch.v1"),
+        ("\"reload\":{\"snapshot\":\"pointer.1\"}", "\"reload\":{\"snapshot\":\"pointer.2\"}"),
+    ] { assert refused_code(from, to)? == "stale_schema" }
+}
+
+test "a host row needs the selected streams and both counters" {
+    let terms = audit_registration(parse(HOSTED_TEXT)?)?
+    let host = controlled_of(parse(HOSTED_TEXT)?)?
+    let selected: Vec<str> = ["x"]
+    let sample = confirmed_row(host, terms.schema, selected, parse(r#"{"frame":2,"tick":5,"x":1.5}"#)?, 1, 5)?
+    assert canonical(sample ?? .Null) == r#"{"streams":[{"kind":"event","stream":"x","tick":1,"value":1.5}],"tick":1}"#
+    for row in [
+        r#"{"frame":1,"tick":5,"x":1.5}"#, r#"{"frame":2,"tick":4,"x":1.5}"#, r#"{"frame":2,"tick":5}"#, r#"{"frame":2,"tick":5,"x":"1"}"#,
+        r#"{"frame":2,"tick":5,"x":1,"y":1}"#, r#"{"frame":2.0,"tick":5,"x":1}"#, "null",
+    ] { assert confirmed_row(host, terms.schema, selected, parse(row)?, 1, 5)?.is_none() }
+}
+
+test "a shorter runtime case keeps the failure and the source place of the next step" {
+    let record = r#"{"reason":"application_crash","detail":6,"frames":["previous","now"]}"#
+    let key = runtime_signature(parse(record)?, [0, 1, 2])?
+    for (from, to) in [("application_crash", "application_exit"), (":6", ":9"), ("now", "different")] {
+        assert !same(key, runtime_signature(parse(std.text.replace(record, from, to))?, [0, 1, 2])?)
+    }
+    assert !same(key, runtime_signature(parse(record)?, [0, 1, 3])?)
+    assert same(key, runtime_signature(parse(std.text.replace(record, "\"previous\",", ""))?, [1, 2])?)
+}
+
+test "a saved runtime failure must be possible on its backend" {
+    let digest = digest_value(.Null)?
+    for (reason, detail, native, web) in [
+        ("application_exit", "101", true, false), ("application_exit", "0", false, false), ("application_exit", "true", false, false),
+        ("application_crash", "6", true, false), ("application_crash", "null", false, true), ("browser_error", "null", false, true),
+        ("output_limit", "\"line\"", true, false), ("output_limit", "\"other\"", false, false), ("malformed_stream", "null", true, true),
+        ("application_timeout", "null", false, false), ("passed", "null", false, false),
+    ] {
+        let result = parse("{\"reason\":\"$reason\",\"detail\":$detail,\"frames\":[\"$digest\"]}")?
+        assert is_runtime_result(result, "native", 1)? == native
+        assert is_runtime_result(result, "web", 1)? == web
+        assert !is_runtime_result(result, "native", 0)?
+    }
+}
+
+priv fn step_time(marks: str) -> StepTime fails { Problem } { StepTime { input_ns: 1, step_ns: 10, marks: parse(marks)? } }
+
+test "the marks of a step are ordered pairs from one clock" {
+    for marks in ["[]", "[0,1,2]", "[0,3,2,4]", "[0,1,2,11]", "[0,true,2,3]", "[1,2,3,4]", "[0,1,2,3,4,5]", "null"] {
+        let code = try { let _ = split_marks(step_time(marks)?, 0, 2, "native")?; "" } catch { Problem { code, .. } => code.clone() }
+        assert code == "invalid_phase_stream"
+    }
+    let step = split_marks(step_time("[0,1,3,9]")?, 0, 2, "native")?
+    let first: Vec<u64> = [1, 6]
+    assert step.spans == first
+    // The clock of a browser can round to 100 us.
+    assert split_marks(step_time("[0,1,2,90000]")?, 0, 2, "web")?.spans.len() == 2
+}
+
+priv fn input_runs(milliseconds: Vec<u64>) -> Vec<Vec<TimedStep>> {
+    [[TimedStep { index: 0, input_ns: value * 1_000_000, step_ns: 0 }] for value in milliseconds]
+}
+
+test "a phase report names slower phases only when all samples are apart" {
+    let plan = PhasePlan { phases: parse(r#"{"input":"dispatch"}"#)?, spans: [], names: ["sample"], margin_ms: 60, backend: "native", timeout_ms: 3000 }
+    for (new, status) in [("300 1 180", "inconclusive"), ("300 100 180", "separated"), ("30 1 18", "within_margin")] {
+        let values: Vec<u64> = []
+        for value in new.split(" ") { values.push(try { std.num.parse_u64(value)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }) }
+        let report = phase_report(plan, PairTimes { reference: input_runs([1, 2, 3]), candidate: input_runs(values) })?
+        assert text(report, "status") == status
+    }
+    let late = try { let _ = phase_report(plan, PairTimes { reference: input_runs([1]), candidate: input_runs([3001]) })?; false } catch { Problem { .. } => true }
+    assert late
+}
+
+test "a phase report lists the parts of a step in order" {
+    let spans: Vec<Span> = [Span { label: "compute", kind: "work" }, Span { label: "fence", kind: "wait" }]
+    let plan = PhasePlan { phases: parse(r#"{"step":"loop"}"#)?, spans, names: ["a"], margin_ms: 1, backend: "native", timeout_ms: 100 }
+    let run: Vec<TimedStep> = [split_marks(step_time("[0,1,3,9]")?, 0, 2, "native")?]
+    let cells = member(phase_report(plan, PairTimes { reference: [run.clone(), run.clone()], candidate: [run.clone(), run.clone()] })?, "samples")?.to_owned()
+    let rows = list_of(cells)?
+    let shown = ["${text(rows[i], "phase")} ${canonical(member(rows[i], "candidate_ns")?)}" for i in 0..rows.len()]
+    let expected: Vec<str> = ["loop [10,10]", "compute [1,1]", "fence [6,6]"]
+    assert shown == expected
+    assert text(rows[2], "kind") == "wait"
+    assert canonical(member(rows[2], "paired_median_delta_ns")?) == "0.0"
+}
+
+priv fn side(frames: Vec<str>, reason: str) -> SideResult {
+    SideResult { reason: reason.clone(), detail: .Null, frames: [facts([("x", word(frame))]) for frame in frames], violation: .None }
+}
+
+test "a comparison names the first changed step, or the side that ended first" {
+    let names: Vec<str> = ["a", "b"]
+    let streams: Vec<str> = ["x"]
+    let old = side(["1", "2"], "passed")
+    assert first_divergence(old, old, names, streams)?.is_null()
+    assert text(first_divergence(old, side(["1", "3"], "passed"), names, streams)?, "action") == "b"
+    assert text(first_divergence(old, side(["1"], "browser_error"), names, streams)?, "missing") == "candidate"
+    assert text(first_divergence(old, side(["1", "2"], "browser_error"), names, streams)?, "boundary") == "after_last_confirmed_row"
+    let (equal, slow): ((Vec<u64>, Vec<u64>), (Vec<u64>, Vec<u64>)) = (([5, 6], [6, 7]), ([5, 6], [16, 17]))
+    assert classify(old, old, false, equal, .Some(10)) == ("matched", 0)
+    assert classify(old, old, false, slow, .Some(10)) == ("performance_only", 1)
+    assert classify(old, old, true, slow, .Some(10)) == ("behavior_changed", 1)
+    assert classify(old, side([], "browser_error"), true, slow, .None) == ("runtime_unconfirmed", 2)
+    assert classify(old, side(["1"], "browser_error"), true, slow, .None) == ("behavioral_regression", 1)
+    assert classify(side(["1"], "browser_error"), old, true, slow, .None) == ("reference_failed", 2)
+}

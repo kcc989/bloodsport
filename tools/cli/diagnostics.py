@@ -12,16 +12,6 @@ CLI = Path(__file__).resolve().with_name("bloodsport")
 _active = ContextVar("diagnostics", default=None)
 
 
-@contextmanager
-def silent_trial():
-    """The suite owns the final verdict, including rejected reduction attempts."""
-    token = _active.set(None)
-    try:
-        yield
-    finally:
-        _active.reset(token)
-
-
 def note(code, message, **details):
     result = _active.get()
     if result is not None:
@@ -63,72 +53,11 @@ def error(err):
         note("invalid_request", str(err))
 
 
-def reproduce(args, project, *, pinned=False):
-    """Reconstruct only known local arguments. Never copy an app message into argv."""
-    cmd = [CLI, args.command]
-    if project:
-        cmd.extend(["--project", project])
-    elif args.command == "run":
-        cmd.append("--example=" + args.example)
-    if not project and getattr(args, "adapter", None):
-        cmd.extend(["--adapter", args.adapter.absolute()])
-    if getattr(args, "isolated", False):
-        cmd.append("--isolated")
-    if getattr(args, "timeout_ms", None) is not None:
-        cmd.extend(["--timeout-ms", str(args.timeout_ms)])
-    if args.command == "run" and args.inputs:
-        cmd.extend(["--inputs", args.inputs.absolute()])
-    if args.command == "audit":
-        if args.runtime:
-            cmd.append("--runtime")
-            if args.retries is not None:
-                cmd.extend(["--retries", str(args.retries)])
-            if args.actions:
-                cmd.extend(["--actions", args.output.absolute() / "actions.json" if pinned else args.actions.absolute()])
-                if pinned or args.pin:
-                    cmd.extend(["--pin", args.output.absolute() / "receipt.json" if pinned else args.pin.absolute()])
-                if args.profile_phases:
-                    cmd.append("--profile-phases")
-                if args.timing_ms is not None:
-                    cmd.extend(["--timing-ms", str(args.timing_ms)])
-        cmd.extend(["--backend", args.backend, "--output", str(args.output.absolute()) + ".retry"])
-        for name in ("against", "replay", "recheck"):
-            if path := getattr(args, name):
-                cmd.extend(["--" + name, path.absolute()])
-        for seed in args.seed or []:
-            cmd.extend(["--seed", str(seed)])
-        for name in ("steps", "budget"):
-            if getattr(args, name) is not None:
-                cmd.extend(["--" + name, str(getattr(args, name))])
-    if args.command == "fuzz":
-        cmd.extend(["--seed", str(args.seed), "--steps", str(args.steps), "--cases", str(args.cases)])
-    if args.command == "test" and args.scenario:
-        cmd.append("--scenario=" + args.scenario)
-    if args.command == "reduce":
-        cmd.extend(["--bundle", args.bundle.absolute(), "--attempts", str(args.attempts),
-                    "--output", str(args.output.absolute()) + ".retry"])
-    return cmd
-
-
 def recovery(args, result):
     code, info = result["code"], result["details"]
     project = result.get("project")
     runtime = code in ("application_crash", "application_exit", "application_timeout", "output_limit",
                        "malformed_stream", "browser_error")
-    if code in ("behavioral_regression", "behavior_changed", "performance_only"):
-        yield reproduce(args, project, pinned=True)
-        return
-    if args.command == "audit" and args.runtime and info.get("case"):
-        for operation in ("replay", "recheck"):
-            yield [CLI, "audit", "--runtime", "--project", project, "--backend", args.backend,
-                   "--" + operation, info["case"], "--output", str(args.output.absolute()) + "." + operation]
-        return
-    if code in ("runtime_unstable", "runtime_timeout", "runtime_unconfirmed", "runtime_diverged"):
-        yield reproduce(args, project)
-        return
-    if runtime and args.command in ("run", "audit", "fuzz", "test", "reduce"):
-        yield reproduce(args, project)
-        return
     if (runtime or code == "replay_diverged") and args.command == "diagnose":
         yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
                "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",
@@ -144,10 +73,6 @@ def recovery(args, result):
     elif code == "stale_artifact":
         yield [CLI, "build", *local, "--target", info["backend"], "--output",
                str(args.build.absolute()) + ".rebuilt"]
-    elif code in ("invariant_failed", "replay_diverged") and info.get("case"):
-        for operation in ("replay", "recheck"):
-            yield [CLI, "audit", *local, "--backend", args.backend, "--" + operation, info["case"],
-                   "--output", str(args.output.absolute()) + "." + operation]
     elif code == "scenario_failed":
         yield [CLI, "test", *local, "--scenario=" + info["scenario"]]
     elif code == "compiler_failed":

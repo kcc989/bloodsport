@@ -1,0 +1,238 @@
+/// Runs of a controlled host: a project whose page, or native build, takes one command at a time.
+/// `browser_driver.py` controls the page and `native_host.blood` the native build. This program
+/// starts them, checks each row that they send, and decides what a failure is.
+namespace bs_cli
+
+/// How to run a controlled project.
+priv struct Controlled {
+    /// `launch.v1` for physics, `pointer.v1` for graphics.
+    abi: str,
+    module: str,
+    /// The streams that count the commands and the simulation steps.
+    frame: str,
+    tick: str,
+}
+
+/// One run until its end or its failure. `ticks` has the confirmed steps with the selected streams.
+priv struct Attempt {
+    ticks: Vec<std.json.Value> = [],
+    /// The first failure of the program or of the browser.
+    fault: Option<Problem> = .None,
+    /// The version and the renderer of the browser.
+    browser: Option<std.json.Value> = .None,
+    /// The time of all commands, without the start of the program where the host can tell them apart.
+    elapsed: u64 = 0,
+    /// The times of each command, when the caller asks for them.
+    times: Vec<StepTime> = [],
+}
+
+/// The time to send a command, the time of its step, and the marks that the application made in the step.
+priv struct StepTime { input_ns: u64, step_ns: u64, marks: std.json.Value }
+
+priv const HOST_FORMAT: str = "bloodsport.host-diagnosis.1"
+priv const PAGE_FORMAT: str = "bloodsport.browser.1"
+/// Most bytes of all rows of a run.
+priv const HOST_OUTPUT: u64 = 262144
+/// The time to start a browser, and the time to close it. A run has its own limit.
+priv const BROWSER_MS: u64 = 60000
+priv const CLOSE_MS: u64 = 10000
+
+/// The failures of a program or a browser. All others are faults of the request or of this machine.
+priv fn is_trial_failure(code: str) -> bool {
+    match code {
+        "application_crash" | "application_exit" | "application_timeout" | "browser_error" | "malformed_stream" | "output_limit" => true,
+        _ => false,
+    }
+}
+
+/// The observations that a controlled project registers, as a trace schema.
+priv fn host_schema(config: std.json.Value) -> std.json.Value fails { Problem } {
+    let parts: Vec<std.json.Value> = []
+    for key in ["diagnosis", "explorer", "reload"] {
+        let part = config.get_view(key)
+        parts.push(if part is .Some(found) { found.to_owned() } else { .Null })
+    }
+    let mapped = parts[0].get_view("streams")
+    let streams: std.json.Value = if mapped is .Some(found) { found.to_owned() } else { .Null }
+    if !streams.is_object() || !parts[1].is_object() || !parts[2].is_object() { fail invalid_schema("expected a controlled host stream map") }
+    let snapshot = text(parts[0], "snapshot")
+    let abi = if is_true(config, "solver") { "launch.v1" } else { "pointer.v1" }
+    let fits_host = protocol_of(config) is .Some(.Browser) && text(parts[1], "protocol") == PAGE_FORMAT && text(parts[0], "protocol") == HOST_FORMAT
+        && snapshot != "" && snapshot == text(parts[2], "snapshot") && text(parts[1], "native") == abi
+    if !fits_host {
+        fail Problem { message: "incompatible controlled host registration", code: "stale_schema", details: facts([]) }
+    }
+    let rows: Vec<(str, std.json.Value)> = []
+    if streams is .Object { keys: names, .. } {
+        for i in 0..names.len() {
+            let kind = member(streams, names[i])?.to_owned()
+            rows.push((names[i].clone(), facts([("kind", word("event")), ("type", kind), ("per_tick", .Bool { value: true })])))
+        }
+    }
+    let schema = facts([("id", word(HOST_FORMAT)), ("streams", facts(rows))])
+    check_schema(schema)?
+    schema
+}
+
+priv fn controlled_of(config: std.json.Value) -> Controlled fails { Problem } {
+    let host = member(config, "explorer")?
+    let (frame, tick) = (text(host, "frame"), text(host, "tick"))
+    if frame == "" || tick == "" { fail invalid_schema("expected a registered browser contract") }
+    Controlled { abi: text(host, "native"), module: text(config, "module"), frame, tick }
+}
+
+/// The names that a host must send for each command: the selected streams and both counters.
+priv fn observed_names(host: Controlled, selected: Vec<str>) -> Vec<str> {
+    let out = selected.clone()
+    for name in [host.frame.clone(), host.tick.clone()] { if !out.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// Checks a row and gives its selected streams as a tick, or nothing when the row is wrong.
+priv fn confirmed_row(host: Controlled, schema: std.json.Value, selected: Vec<str>, row: std.json.Value, index: u64, steps: u64) -> Option<std.json.Value> fails { Problem } {
+    let names = observed_names(host, selected)
+    if !row.is_object() || row.len() != names.len() { return .None }
+    for name in names {
+        let counter = name == host.frame || name == host.tick
+        let kind = if counter { "integer" } else { text(member(member(schema, "streams")?, name)?, "type") }
+        let .Some(value) = row.get_view(name) else { return .None }
+        if !fits(value.to_owned(), kind) { return .None }
+    }
+    if whole(row, host.frame) != Option.Some(index + 1) || whole(row, host.tick) != Option.Some(steps) { return .None }
+    let streams: Vec<std.json.Value> = []
+    for name in selected { streams.push(event_of(name, index, member(row, name)?)) }
+    .Some(facts([("tick", count(index)), ("streams", array(streams))]))
+}
+
+/// Runs the commands in a native build, in a new process. `markers` asks for the times of each step.
+priv fn play_native(host: Controlled, build: str, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, markers: Option<u64>, timeout_ms: u64, watcher: std.sys.SignalWatcher) -> Attempt needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let size = if host.abi == "launch.v1" { array([count(576), count(220)]) } else { array([count(640), count(400)]) }
+    let request = facts([
+        ("library", word(std.path.join(build, "lib${host.module}.so"))), ("abi", word(host.abi)), ("commands", array(commands)),
+        ("markers", count(markers ?? 0)), ("profile", .Bool { value: markers.is_some() }),
+        ("observe", array([word(name) for name in observed_names(host, selected)])), ("surfaces", array([size.clone() for _ in commands])),
+    ])
+    let state = progress(canonical(request), timeout_ms)
+    state.output_limit = HOST_OUTPUT
+    let began = std.sys.Clock.now()
+    let child = start_trial(own_program()?, ["--host", "--rows"], build, trial_environment(.None))?
+    let found = Attempt {}
+    let outcome = try read_native(mut child, mut state, host, schema, selected, commands, markers.is_some(), mut found, watcher)
+    child.abort()
+    found.elapsed = std.sys.Clock.now() - began
+    if outcome is .Err(why) {
+        if !is_trial_failure(why.code) { fail why }
+        found.fault = .Some(why)
+    }
+    found
+}
+
+priv fn read_native(mut child: std.sys.IoChild, mut state: Progress, host: Controlled, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, timed: bool, mut found: Attempt, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let steps: u64 = 0
+    while true {
+        let .Some(line) = next_line(mut child, mut state, watcher)? else { break }
+        let index = found.ticks.len()
+        let row = try { parse(line)? } catch { _ => fail malformed(state, "invalid stream from application") }
+        if index >= commands.len() { fail fault(state, "malformed_stream", []) }
+        if timed {
+            if !row.is_array() || row.len() != 4 { fail fault(state, "malformed_stream", []) }
+            let parts = list_of(row)?
+            let (input, step) = (parts[1].as_u64(), parts[2].as_u64())
+            if input.is_none() || step.is_none() { fail fault(state, "malformed_stream", []) }
+            found.times.push(StepTime { input_ns: input ?? 0, step_ns: step ?? 0, marks: parts[3].clone() })
+            let values = parts[0].clone()
+            row = values
+        }
+        steps += number(commands[index], "steps")
+        let .Some(sample) = confirmed_row(host, schema, selected, row, index, steps)? else { fail fault(state, "malformed_stream", []) }
+        found.ticks.push(sample)
+        state.last = .Some(index)
+    }
+    if found.ticks.len() != commands.len() { fail fault(state, "malformed_stream", []) }
+}
+
+/// The program that controls a page.
+priv fn browser_driver() -> str needs { std.sys.Env } { "${std.sys.Env.var("BLOODSPORT_ROOT") ?? "."}/tools/cli/browser_driver.py" }
+
+/// Runs the commands in a page of a web build, in a new browser.
+priv fn play_page(host: Controlled, build: str, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, markers: Option<u64>, timeout_ms: u64, watcher: std.sys.SignalWatcher) -> Attempt needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let request = facts([
+        ("site", word(build)), ("commands", array(commands)), ("markers", count(markers ?? 0)), ("timeout_ms", count(timeout_ms)),
+        ("observe", array([word(name) for name in observed_names(host, selected)])),
+    ])
+    let state = progress("", timeout_ms)
+    state.deadline = std.sys.Clock.now() + BROWSER_MS * 1_000_000
+    state.output_limit = HOST_OUTPUT
+    state.backend = "web"
+    // The driver stops when its input ends, so that input stays open during the run.
+    state.writes = false
+    let child = start_trial("python3", [browser_driver()], build, trial_environment(.None))?
+    let found = Attempt {}
+    let outcome = try read_page(mut child, mut state, canonical(request), host, schema, selected, commands, markers.is_some(), mut found, watcher)
+    child.close_stdin()
+    let ended = try child.wait_within(CLOSE_MS * 1_000_000)
+    child.abort()
+    if outcome is .Err(why) {
+        if !is_trial_failure(why.code) { fail why }
+        found.fault = .Some(why)
+    } else if !(ended is .Ok(.Some(.Code(0)))) { fail no_browser() }
+    found
+}
+
+priv fn no_browser() -> Problem { problem("controlled browser unavailable, see `bloodsport doctor`") }
+
+priv fn read_page(mut child: std.sys.IoChild, mut state: Progress, request: str, host: Controlled, schema: std.json.Value, selected: Vec<str>, commands: Vec<std.json.Value>, timed: bool, mut found: Attempt, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    try { child.write_all(std.bytes.of_str("$request\n"))? } catch { _ => fail no_browser() }
+    let steps: u64 = 0
+    let version = ""
+    while true {
+        let next = try next_line(mut child, mut state, watcher)
+        let line = match next {
+            .Ok(.Some(line)) => line.clone(),
+            // The driver itself ended.
+            .Ok(.None) => fail no_browser(),
+            .Err(why) => {
+                if why.code == "application_exit" || why.code == "application_crash" || version == "" && why.code == "application_timeout" { fail no_browser() }
+                fail why
+            },
+        }
+        let answer = try { parse(line)? } catch { _ => fail no_browser() }
+        if text(answer, "failure") != "" {
+            let reason = text(answer, "failure")
+            if !is_trial_failure(reason) { fail no_browser() }
+            fail fault(state, reason, [])
+        }
+        if text(answer, "browser") != "" {
+            version = text(answer, "browser")
+            state.deadline = std.sys.Clock.now() + (state.timeout_ms + CLOSE_MS) * 1_000_000
+            continue
+        }
+        if answer.get_view("renderer").is_some() {
+            found.browser = .Some(facts([("browser", word(version)), ("renderer", word(text(answer, "renderer")))]))
+            continue
+        }
+        if whole(answer, "actions_ns") is .Some(elapsed) {
+            if found.ticks.len() != commands.len() { fail fault(state, "malformed_stream", []) }
+            found.elapsed = elapsed
+            return
+        }
+        let index = found.ticks.len()
+        if index >= commands.len() { fail fault(state, "malformed_stream", []) }
+        steps += number(commands[index], "steps")
+        let row = member(answer, "row")?.to_owned()
+        let .Some(sample) = confirmed_row(host, schema, selected, row, index, steps)? else { fail fault(state, "malformed_stream", []) }
+        if timed {
+            found.times.push(StepTime { input_ns: number(answer, "input_ns"), step_ns: number(answer, "step_ns"), marks: member(answer, "marks")?.to_owned() })
+        }
+        found.ticks.push(sample)
+        state.last = .Some(index)
+    }
+}
