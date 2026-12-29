@@ -1,5 +1,4 @@
 """A single frame, unmasked exact metrics. Inputs are captured at the reduced assertion."""
-import base64
 from functools import cache
 import hashlib
 from io import BytesIO
@@ -33,20 +32,6 @@ def decode(raw, size):
         if image.size != size or image.n_frames != 1:
             raise ValueError("failure canvas dimensions differ")
         return image.convert("RGBA").tobytes()
-
-
-def save_browser(capture, row, output):
-    record = capture.pop("record", None)
-    if record is not None:
-        if not isinstance(record, list) or len(record) != 64:
-            raise ValueError("invalid binding-4 record")
-        capture["record_sha256"] = sha(bytes(record))
-    data = base64.b64decode(capture.pop("image"), validate=True)
-    pixels = decode(data, extent(row))
-    if pixels == pixels[:4] * (len(pixels)//4):
-        raise ValueError("empty browser readback")
-    (output / "browser.png").write_bytes(data)
-    return dict(format=FORMAT, rgba_sha256=sha(pixels), png_sha256=sha(data), **capture)
 
 
 @cache

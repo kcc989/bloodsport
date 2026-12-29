@@ -481,6 +481,29 @@ priv enum Verb {
         @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
+    /// Exercise the page of a controlled project, twice for each case, and reduce the first failure
+    Explore {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Unsigned 64-bit number that selects commands from the registered corpus", allow_hyphen_values: true)
+        seed: Option<str>,
+        @cli.Command(help: "JSON array of commands to run instead")
+        inputs: Option<str>,
+        @cli.Command(help: "Number of cases, 1..16", default: "2", allow_hyphen_values: true)
+        cases: i64,
+        @cli.Command(help: "Commands in each case, 1..128", default: "16", allow_hyphen_values: true)
+        steps: i64,
+        @cli.Command(help: "Most deletions to try on a failure, 0..12", default: "4", allow_hyphen_values: true)
+        shrink: i64,
+        @cli.Command(help: "Time the first 1..128 commands", default: "0", allow_hyphen_values: true)
+        profile_frames: i64,
+        @cli.Command(help: "Save the picture of the reduced failure")
+        capture_failure: bool,
+        @cli.Command(help: "New folder for the report, the commands and the observations of a failure", value_name: "NEW")
+        on_failure: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
     /// Run one step for each input line, with fields from a content file
     Session {
         @cli.Command(help: "Project directory", value_name: "DIR")
@@ -576,6 +599,7 @@ priv fn name(verb: Verb) -> str {
         .Capture { .. } => "capture",
         .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
+        .Explore { .. } => "explore",
         .Session { .. } => "session",
         .Play { .. } => "play",
         .Inspect { .. } => "inspect",
@@ -594,6 +618,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Build { project, .. } => .Some(project.clone()),
         .Bench { project, .. } => .Some(project.clone()),
         .Fuzz { project, .. } => .Some(project.clone()),
+        .Explore { project, .. } => .Some(project.clone()),
         .Session { project, .. } => .Some(project.clone()),
         .Seek { project, .. } => .Some(project.clone()),
         .Rewind { project, .. } => .Some(project.clone()),
@@ -615,6 +640,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Build { isolated, .. } => isolated,
         .Bench { isolated, .. } => isolated,
         .Fuzz { isolated, .. } => isolated,
+        .Explore { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Kit { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Rewind { .. } | .Live { .. } | .Reduce { .. }
@@ -716,7 +742,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--assertions", assertions)?
         },
         .Api { .. } | .New { .. } | .Kit { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
-            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. }
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Explore { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
@@ -988,6 +1014,13 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         },
         .Fuzz { seed, cases, steps, timeout_ms, on_failure, .. } => {
             fuzz(project ?? "", FuzzOptions { seed: seed.clone(), cases, steps, timeout_ms, on_failure: on_failure.clone() })?
+            .None
+        },
+        .Explore { seed, inputs, cases, steps, shrink, profile_frames, capture_failure, on_failure, .. } => {
+            if seed.is_some() == inputs.is_some() { fail misuse("use one of --seed and --inputs") }
+            explore(project ?? "", ExploreOptions {
+                seed: seed.clone(), inputs: inputs.clone(), cases, steps, shrink, profile_frames, capture_failure, on_failure: on_failure.clone(),
+            })?
             .None
         },
         .Session { content, record, .. } => {

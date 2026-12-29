@@ -79,9 +79,3 @@ def prepare(args, tmp):
             raise unsupported("project requires a browser explorer registration")
         import reproduce
         raise SystemExit(reproduce.run(args, folder, config, tmp))
-    if args.command == "explore":
-        if not web or "explorer" not in config:
-            raise unsupported("project requires a browser explorer registration")
-        import explorer
-        raise SystemExit(explorer.main(args, folder, config, tmp))
-    raise ValueError("start this command through tools/cli/bloodsport")
