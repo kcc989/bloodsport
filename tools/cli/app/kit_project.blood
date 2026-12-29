@@ -1,8 +1,8 @@
 /// `bloodsport new --kit`: a project with its packages from a source kit.
 namespace bs_cli
 
-/// Creates the project in `folder` and returns its registration as one JSON document.
-priv fn create_from_kit(root: str, folder: str, template: Template, name: str, archive: str) -> str needs {
+/// Creates the project in `folder`, also with a recorder of controls, and returns its registration as one JSON document.
+priv fn create_from_kit(root: str, folder: str, template: Template, name: str, archive: str, recorder: bool) -> str needs {
     std.sys.Env, std.sys.Fs, std.sys.Process
 } fails { Problem } {
     if is_link(folder) || exists(folder)? { fail problem("choose a new project directory") }
@@ -23,8 +23,20 @@ priv fn create_from_kit(root: str, folder: str, template: Template, name: str, a
     let selection = Selection { packages: kit_packages(starter, template is .Physics), adapters: if web { ["triangle"] } else { [] } }
     let made = try {
         let kit = open_kit(source)?
+        // The recorder needs both host packages.
+        if recorder { let _ = select_from(kit, Selection { packages: ["platform_native", "platform_web"], adapters: [] })? }
         (install(kit, "$project/sdk", selection)?, kit)
-    } catch { why => fail repack(why, selection, place, name) }
+    } catch {
+        why => {
+            let out = repack(why, selection, place, name)
+            if recorder && !out.next.is_empty() {
+                out.code = "invalid_kit"
+                out.details = with_member(out.details, "pack_flags", words(["--with-hosts", "--with-extras"]))
+                out.next = recorder_steps(place, "$place.repacked.tar.gz")
+            }
+            fail out
+        },
+    }
     let lock = read_json("$project/sdk/sdk.lock.json")?
     let kept = facts([
         ("revision", word(text(lock, "revision"))), ("archive_sha256", word(made.1.digest)), ("requested", words(distinct(selection.packages))),
@@ -37,6 +49,7 @@ priv fn create_from_kit(root: str, folder: str, template: Template, name: str, a
     write_text("$project/workspace.blood", workspace_manifest(members))?
     let config = with_member(starter.config, "isolated_sources", words(files_below(project, "unexpected link in the project")?))
     config = with_member(config, "kit", kept)
+    if recorder { config = add_recorder(root, made.1, project, config)? }
     write_text("$project/bloodsport.json", "${std.json.encode_pretty(config)}\n")?
     write_text("$project/.gitignore", ".blood/\ntarget/\n")?
     publish(project, place)?

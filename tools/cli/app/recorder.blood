@@ -1,0 +1,86 @@
+/// `bloodsport kit KIT --recorder` and `new --kit KIT --recorder`: the optional recorder of controls.
+/// It is a Python companion that a project keeps with the host packages that it needs.
+namespace bs_cli
+
+priv const RECORDER_FORMAT: str = "bloodsport.recorder-kit.1"
+
+/// The files of the recorder in tools/cli, with those of `examples`.
+priv fn recorder_files(root: str, examples: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let out = below("recording", [
+        "actions.py", "activation.py", "surfaces.py", "__init__.py", "verify.py", "capabilities.py", "capabilities.json", "observations.py",
+        "timelines.py", "README.md",
+    ])
+    for example in examples {
+        out.append_cloned(["players/private_display.py", "recording/window_test.py"])
+        match example {
+            // The console of this example starts the run and replay commands.
+            "rail" => {
+                out.append_cloned([
+                    "bloodsport", "players/transport.py", "adapters.py", "diagnostics.py", "lifecycle.py", "portable.py", "portable_build.py",
+                    "projects.py", "scenarios.py",
+                ])
+                out.append_move(below("app", blood_files("$root/tools/cli/app")?))
+                out.append_move(below("rail", ["console.py", "check_panel.py", "panel.c", "panel.html", "view.blood.in"]))
+            },
+            "afterglow" => out.append_move(below("afterglow", ["arrows.json", "live.py", "preview.c", "record.py", "tape.py", "test_live_tape.py"])),
+            _ => fail misuse("unknown recorder example $example: use afterglow or rail"),
+        }
+    }
+    distinct(out)
+}
+
+/// Installs the recorder in the new folder `target` and returns its receipt.
+priv fn install_recorder(root: str, kit: Kit, target: str, examples: Vec<str>) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    refuse_existing(target)?
+    let files = recorder_files(root, examples)?
+    let place = settled(target)?
+    let stage = open_stage(place)?
+    defer stage.close_quiet()
+    let folder = "${stage.path()}/recorder"
+    let _ = install(kit, "$folder/sdk", Selection { packages: ["platform_native", "platform_web"], adapters: [] })?
+    for file in files {
+        let source = "$root/tools/cli/$file"
+        if !is_regular(source) { fail problem("missing or linked recorder source: $file") }
+        copy_bytes(source, "$folder/tools/cli/$file")?
+    }
+    let digests: Vec<(str, std.json.Value)> = []
+    for file in files_below(folder, "unexpected link in the recorder")? { digests.push((file.clone(), word(file_digest("$folder/$file")?))) }
+    let receipt = facts([
+        ("format", word(RECORDER_FORMAT)), ("examples", words(distinct(examples))), ("archive_sha256", word(kit.digest)),
+    ])
+    save_new("$folder/recorder.json", sorted_json(with_member(receipt, "files", facts(digests)))?)?
+    publish(folder, place)?
+    with_member(receipt, "files", count(digests.len()))
+}
+
+/// Adds the recorder and its controls to a minimal project. Returns the new registration.
+priv fn add_recorder(root: str, kit: Kit, project: str, config: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let _ = install_recorder(root, kit, "$project/recorder", [])?
+    let source = "$root/tools/cli/recording"
+    for (from, to) in [
+        ("controls.py", "controls.py"), ("driver.blood", "app/driver.blood"), ("meter_host.py", "meter_host.py"), ("view.blood", "view.blood"),
+        ("panel.c", "panel.c"), ("panel.html", "panel.html"),
+    ] { copy_text("$source/$from.in", "$project/$to")? }
+    replace_file("$source/meter.blood.in", "$project/app/main.blood")?
+    let sources: Vec<str> = [name.as_str() ?? "" for name in items(config, "isolated_sources")]
+    sources.push("app/driver.blood")
+    let controls = facts([
+        ("format", member(read_json("$source/capabilities.json")?, "format")?.to_owned()), ("entry", word("controls.py")), ("schema", word("meter.1")),
+        ("actions", words(["boost", "charge"])),
+    ])
+    with_member(with_member(config, "isolated_sources", words(sources)), "recorder", controls)
+}
+
+/// The refusal of `--recorder` for another template or without a kit.
+priv fn needs_minimal_kit(folder: str) -> Problem {
+    let archive = "$folder.repacked.tar.gz"
+    Problem {
+        message: "Use new APP --kit KIT --recorder with the minimal template.", code: "recorder_requires_minimal_kit", details: facts([]),
+        next: recorder_steps(folder, archive),
+    }
+}
+
+/// The commands that pack a kit for a project with the recorder, and create the project from it.
+priv fn recorder_steps(folder: str, archive: str) -> Vec<Vec<str>> {
+    [["kit", archive.clone(), "--with-hosts", "--with-extras"], ["new", folder.clone(), "--kit", archive.clone(), "--recorder"]]
+}

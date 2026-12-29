@@ -1,0 +1,49 @@
+/// `bloodsport describe` without a project: the formats and limits of the commands, and the programs
+/// of this checkout that they can use.
+namespace bs_cli
+
+priv fn describe_all(root: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let cli = "$root/tools/cli"
+    let suites: Vec<(str, std.json.Value)> = []
+    let pipelined: Vec<str> = []
+    for file in names_in("$cli/players", true)? {
+        if !file.ends_with(".json") { continue }
+        let suite = read_json("$cli/players/$file")?
+        for player in items(suite, "record_pipeline") { pipelined.push(player.as_str() ?? "") }
+        if suite.get_view("record_actions") is .None { continue }
+        let players: Vec<str> = [player.as_str() ?? "" for player in items(suite, "record_players")]
+        if players.is_empty() { players.push(file[0..(file.len() - ".json".len())].clone()) }
+        for player in players {
+            if suites.any({ known => known.0 == player }) { fail problem("duplicate recording player") }
+            suites.push((player.clone(), word(file)))
+        }
+    }
+    let out = read_json("$cli/registry.json")?
+    for (key, value) in [
+        ("recorder", read_json("$cli/recording/capabilities.json")?), ("record_suites", facts(suites)),
+        ("record_players", words(distinct([suite.0.clone() for suite in suites]))), ("pipeline_players", words(distinct(pipelined))),
+        ("players", words(names_in("$cli/players", false)?)), ("samplers", words(names_in("$cli/samplers", false)?)),
+        ("renderers", words(names_in("$cli/renderers", false)?)),
+    ] { out = with_member(out, key, value) }
+    for (key, format) in [
+        ("replay_protocol", TRACE_FORMAT.clone()),
+        ("sweep_protocol", SWEEP_FORMAT.clone()),
+        ("sweep_compare", SWEEP_COMPARE_FORMAT.clone()),
+        ("sweep_reduction", PAIR_FORMAT.clone()),
+        ("sweep_visual_batch", BATCH_FORMAT.clone()),
+        ("sample_protocol", SAMPLES_FORMAT.clone()),
+        ("capture_protocol", CAPTURE_FORMAT.clone()),
+    ] { out = with_member(out, key, word(format)) }
+    out.encode()
+}
+
+/// The files of `folder` in order: those with an extension, or the programs, which have none.
+priv fn names_in(folder: str, extension: bool) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let entries = try { std.sys.Fs.list(folder)? } catch { e => fail unusable(e) }
+    let out: Vec<str> = []
+    for entry in entries {
+        if entry.kind is .File && entry.name.contains(".") == extension { out.push(entry.name.clone()) }
+    }
+    out.sort()
+    out
+}

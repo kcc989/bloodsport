@@ -12,7 +12,6 @@ import portable
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ("minimal", "observable", "decisions", "rail", *portable.HOSTS)
 CONFIG = "bloodsport.json"
 
 

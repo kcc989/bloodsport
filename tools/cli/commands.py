@@ -2,36 +2,23 @@
 """Build, run, inspect and capture Bloodsport applications. Requires Python 3.10+ and Blood 0.0.25."""
 # Start this through ./bloodsport, which runs the commands that moved to Blood (see app/) itself.
 import argparse
-import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-import adapters
 import diagnose
 import diagnostics
-import frames
-import lifecycle
 import projects
-import parity
 import seek
 
-ROOT = Path(__file__).resolve().parents[2]
-# The Blood program has the built-in examples. Projects cannot use their names.
-BUILTINS = ("custom-world", "platformer", "dispatch")
 
 
 def main():
     parser = argparse.ArgumentParser(prog="bloodsport", description=__doc__)
     parser.add_argument("--diagnostics", type=Path, metavar="NEW.json", help="save command outcome and recovery argv")
     subs = parser.add_subparsers(dest="command", required=True)
-    new = subs.add_parser("new", help="create an independent Blood workspace")
-    new.add_argument("directory", type=Path)
-    new.add_argument("--kit", type=Path, help="install and audit selected dependencies from a trusted kit")
-    new.add_argument("--recorder", action="store_true", help="add focused controls to a minimal --kit project")
-    new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
     kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
     kit.add_argument("--bundle", type=Path, required=True)
     kit.add_argument("--template", choices=["graphics", "physics"], required=True)
@@ -94,8 +81,6 @@ def main():
     source.add_argument("--interactive", action="store_true", help="one JSON action per line on stdin")
     source.add_argument("--actions", type=Path, help="JSON array of named actions")
     source.add_argument("--replay", type=Path, help="verify a previously exported run folder")
-    describe = subs.add_parser("describe", help="list registrations as JSON")
-    describe.add_argument("--project", type=Path)
     audit.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
     for command in (explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
@@ -138,70 +123,6 @@ def dispatch(args):
         return rewind.run(args)
     if args.command == "diagnose":
         sys.exit(diagnose.run(args))
-    if args.command == "new":
-        if args.recorder and (not args.kit or args.template != "minimal"):
-            raise diagnostics.failure("recorder_requires_minimal_kit",
-                                      "Use new APP --kit KIT --recorder with the minimal template.")
-        if args.recorder:
-            import kit
-            return kit.create(args.directory, args.kit)
-        raise ValueError("start this command through tools/cli/bloodsport")
-    if args.command == "describe" and not args.project:
-        from recording.capabilities import inventory
-        registrations = {}
-        pipelined = []
-        for path in Path(__file__).with_name("players").glob("*.json"):
-            suite = json.loads(path.read_bytes())
-            pipelined.extend(suite.get("record_pipeline", []))
-            if "record_actions" in suite:
-                for name in suite.get("record_players", [path.stem]):
-                    if name in registrations:
-                        raise ValueError("duplicate recording player")
-                    registrations[name] = path.name
-        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["guide", "graph", "search", "examples", "package", "symbol"],
-                              browser_protocol="bloodsport.browser.1",
-                              inspector_protocol="bloodsport.inspector.1",
-                              pixel_protocol="bloodsport.failure-pixels.1",
-                              repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*BUILTINS],
-                              kit_templates=projects.TEMPLATES, recorder=inventory(), diagnostics=diagnostics.FORMAT,
-                              trial_limits=dict(timeout_ms=[100, 120000], default_adapter_ms=lifecycle.DEFAULT_MS,
-                                                stdout_bytes=lifecycle.OUTPUT, stderr_bytes=lifecycle.ERROR,
-                                                line_bytes=lifecycle.LINE),
-                              project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
-                              play_profile="bloodsport.play-profile.1",
-                              record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
-                              sweep_compare="bloodsport.sweep-compare.1",
-                              sweep_reduction="bloodsport.sweep-reduction.1", sweep_visual="bloodsport.sweep-visual.1",
-                              sweep_visual_reduction="bloodsport.sweep-visual-reduction.1",
-                              sweep_visual_batch="bloodsport.sweep-visual-batch.1",
-                              public_objects=dict(limit=16, fields=16, presets=32,
-                                  components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
-                              pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
-                              record_players=sorted(registrations), record_suites=registrations,
-                              players=sorted(path.name for path in
-                                             Path(__file__).with_name("players").iterdir()
-                                             if path.is_file() and not path.suffix),
-                              audit=dict(protocol="bloodsport.audit.1", runtime="bloodsport.runtime-case.1",
-                                         comparison="bloodsport.runtime-pair.1", profile_phases=["input", "step"],
-                                         max_subphases=8, subphase_kinds=["work", "wait"],
-                                         max_retries=3, max_seeds=8, max_steps=32,
-                                         max_attempts=64, backends=["native", "web"]),
-                              seek=dict(protocol=seek.FORMAT, policies=seek.POLICIES, max_steps=32,
-                                        max_transitions=512, max_trials_per_run=128, checkpoint=True, native=["launch.v1"]),
-                              rewind=dict(protocol="bloodsport.rewind.1", backends=["native", "web"],
-                                          abi="launch.v1", max_inputs=128, max_bytes=1048576),
-                              diagnose=dict(format=diagnose.FORMAT, project_protocol=adapters.FORMAT,
-                                            backend="native-stdio", max_inputs=diagnose.LIMIT,
-                                            comparison="exact per selected stream", recorded=diagnose.RECORDED,
-                                            hosts=dict(protocol="bloodsport.host-diagnosis.1", max_inputs=128,
-                                                       pairs=["pointer.v1", "launch.v1"], coordinate_atol_max=.01)),
-                              sample_protocol=parity.FORMAT, samplers=sorted(
-                                  path.name for path in Path(__file__).with_name("samplers").iterdir()
-                                  if path.is_file() and not path.suffix),
-                              capture_protocol=frames.FORMAT, renderers=sorted(
-                                  path.name for path in Path(__file__).with_name("renderers").iterdir()
-                                  if path.is_file() and not path.suffix))))
-        return
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)

@@ -29,7 +29,7 @@ class Console(unittest.TestCase):
 
             run(CLI/"bloodsport", "kit", "sdk.tar.gz", "--with-hosts", "--with-extras")
             run(CLI/"bloodsport", "new", "app", "--template", "rail", "--kit", "sdk.tar.gz")
-            run(sys.executable, CLI/"recording/install.py", "sdk.tar.gz", "input", "--example", "rail")
+            run(CLI/"bloodsport", "kit", "sdk.tar.gz", "--recorder", "input", "--example", "rail")
             installed = Path(tmp)/"input/tools/cli"
             for name, folder in (("checkout", HERE), ("installed", installed/"rail")):
                 run(sys.executable, "-c", TAKE, folder, name)
