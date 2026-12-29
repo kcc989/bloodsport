@@ -14,11 +14,11 @@ from adapters import canonical
 from diagnose import digest, write
 import host_diagnosis
 import lifecycle
+import native_host
 import parity
 import portable
 import projects
 import scenarios
-import seek
 import timeline
 
 FORMAT = "bloodsport.audit.1"
@@ -135,7 +135,7 @@ class App:
             self.build.mkdir()
             subprocess.run(["blood", "build", self.config["entry"], "-o", self.build / "program"],
                            cwd=self.folder, stdout=sys.stderr, check=True)
-        driver = host_diagnosis.DRIVER if self.portable else adapters.__file__
+        driver = native_host.PROGRAM if self.portable else adapters.__file__
         if backend == "web":
             import explorer
             driver = explorer.__file__
@@ -150,8 +150,10 @@ class App:
 
     def sample(self, commands):
         if not self.portable:
-            trace = seek.stdio(self.build / "program", self.config, self.folder, commands,
-                               timeout_ms=self.timeout_ms, observe=self.observe if self.public is not None else None)
+            trace = adapters.execute_adapter(self.build / "program", self.config["name"], commands, 0, None,
+                                             observe=self.observe if self.public is not None else None,
+                                             cwd=self.folder, schema=self.config["trace_schema"],
+                                             timeout_ms=self.timeout_ms, limit=16 << 20)
             return [dict(tick=row["tick"], streams=[s for s in row["streams"] if s["stream"] in self.selected])
                     for row in trace["ticks"]]
         monitor = Observations(self, commands)
@@ -176,7 +178,7 @@ class App:
                        markers=self.profile["markers"] if self.profile else 0,
                        profile=self.profile is not None, observe=list(monitor.fields), surfaces=[size]*len(commands))
             rows = []
-            driver = [sys.executable, "-I", host_diagnosis.DRIVER, "--audit"]
+            driver = [native_host.PROGRAM, "--host", "--rows"]
             with lifecycle.trial(driver, canonical(req).encode(), self.build, monitor, limit=262144) as lines:
                 for i, line in enumerate(lines):
                     row = json.loads(line)

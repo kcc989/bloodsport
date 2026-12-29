@@ -84,9 +84,6 @@ def prepare(args, tmp):
     def unsupported(message):
         return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
 
-    if args.command == "seek" and config["protocol"] == portable.PROTOCOL:
-        import seek_physics
-        return seek_physics.run(args, config)
     web = config["protocol"] == portable.PROTOCOL
     if args.command == "live":
         if not web or "inspector" not in config or "reload" not in config:

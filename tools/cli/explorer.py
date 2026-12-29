@@ -144,7 +144,7 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
             if not isinstance(row, dict):
                 raise ValueError("expected an observation map")
             if save_at is not None or saved and "data" in saved:
-                from replay_host import CHANNELS
+                from native_host import CHANNELS
                 values = await page.evaluate("window.bloodsport.motion()")
                 for name, value in zip(CHANNELS, values, strict=True):
                     if type(value) not in (float, int) or not math.isfinite(value):

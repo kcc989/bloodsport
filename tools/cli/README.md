@@ -27,15 +27,18 @@ with its linker:
 
 | Command | In Blood | Still in Python 3.10+ |
 | --- | --- | --- |
-| `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play` | All | None |
+| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `seek` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
 same command line, exit codes and `--diagnostics` report. The launcher asks the
 Blood program (`--route`) which one has the command.
+
+Native builds of controlled projects run in a separate process of the Blood
+program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
+commands use it too, through [`native_host.py`](native_host.py).
 
 To move a form, change `is_moved` in `app/main.blood`, and delete the Python
 version when no other command uses it. Run `blood test tools/cli/app`,

@@ -130,15 +130,41 @@ test "Python keeps the forms that did not move" {
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
-            "reduce --bundle f --adapter a --output o", "reduce --sweeps a b --roots a b --adapter x --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
+            "seek --project /web --objective o --output r --build b", "reduce --bundle f --adapter a --output o", "reduce --sweeps a b --roots a b --adapter x --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
             "compare a b --edge-tolerance 5", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
             "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o",
+            "diagnose /hosts /hosts --select s --inputs i --output o",
             "audit --project /web --output o", "audit --project /traced --output o --runtime",
         ] { assert route(line.split(" ")) == PYTHON }
+    }
+}
+
+test "a native host accepts registered commands only" {
+    check_host_commands(parse("[{\"steps\":8,\"key\":\"Space\"},{\"steps\":1,\"click\":true,\"move\":[0,399],\"content\":{}},{\"steps\":1,\"key\":null}]")?)?
+    for (source, message) in [
+        ("[]", "expected 1..128 commands up to 64 KiB"), ("{}", "expected 1..128 commands up to 64 KiB"),
+        ("[{\"steps\":0}]", "invalid browser command"), ("[{\"steps\":9}]", "invalid browser command"), ("[{\"steps\":1.0}]", "invalid browser command"),
+        ("[{\"steps\":1,\"key\":\"Enter\"}]", "invalid browser command"), ("[{\"steps\":1,\"wait\":1}]", "invalid browser command"),
+        ("[{\"steps\":1,\"click\":1}]", "invalid browser command"), ("[{\"steps\":1,\"move\":[640,0]}]", "pointer outside 640x400 viewport"),
+        ("[{\"steps\":1,\"move\":[1.5,0]}]", "pointer outside 640x400 viewport"), ("[{\"steps\":1,\"input\":{}}]", "use registered launch inputs"),
+    ] {
+        let refusal = try { check_host_commands(parse(source)?)?; "accepted" } catch { Problem { message, .. } => message }
+        assert refusal == message
+    }
+    for (value, expected) in [(2.0f64, "2"), (0.5, "0.5"), (-0.0, "0"), (-3.0, "-3")] { assert canonical(exact_number(value)?) == expected }
+}
+
+test "the first matching rule names the legal actions of a scene" {
+    let rule = parse("{\"legal\":\"next\",\"initial\":[\"wait\"],\"choices\":[{\"when\":{\"stream\":\"y\",\"within\":[0,1]},\"names\":[\"jump\"]},{\"when\":{\"stream\":\"y\",\"within\":[0,2]},\"names\":[]}]}")?
+    let schema = parse("{\"streams\":{\"y\":{\"kind\":\"event\",\"type\":\"number\",\"per_tick\":true},\"next\":{\"kind\":\"event\",\"type\":\"array\",\"per_tick\":true}}}")?
+    let contract = Contract { rule, goals: .Null, schema, observe: ["y"] }
+    for (row, names) in [("{\"y\":1}", "[\"jump\"]"), ("{\"y\":1.5}", "[]"), ("{\"y\":3}", "[\"wait\"]")] {
+        let sample = scene_tick(contract, parse(row)?, 4)?
+        assert whole(sample, "tick") == Option.Some(4)
+        assert canonical(member(list_of(member(sample, "streams")?)?[1], "value")?) == names
     }
 }
 

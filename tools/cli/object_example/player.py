@@ -10,7 +10,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import failure_pixels
 import live
-import replay_host
+import native_host
 from players.transport import emit
 
 SIZE = (640, 400)
@@ -35,7 +35,7 @@ def publish(request, step, provenance):
     if not request.get("selection"):
         return emit("pointer.lab.1", request, step, provenance)
     if request["sweep"]:
-        sources = [Path(__file__), Path(replay_host.__file__), Path(__file__).resolve().parents[1]/"players/transport.py"]
+        sources = [Path(__file__), Path(native_host.__file__), native_host.PROGRAM, Path(__file__).resolve().parents[1]/"players/transport.py"]
         if provenance["host"] != "native":
             sources.extend(Path("web-build")/name for name in ("controls.js", "index.html", "triangle.js"))
         provenance["source"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
@@ -75,9 +75,9 @@ def native(request):
         history.append(command(action))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "geometry.bin"
-            sample = replay_host.sample(dict(abi="pointer.v1", library=str(library), commands=history,
+            sample = native_host.sample(dict(abi="pointer.v1", library=str(library), commands=history,
                 surfaces=[SIZE]*len(history), save_pointer=True, saved=state, restore_at=len(history)-1,
-                capture=path))
+                capture=str(path)))
             state = sample["checkpoints"][-1]
             data = path.read_bytes()
         def capture(dest):

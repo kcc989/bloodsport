@@ -11,8 +11,6 @@ sys.dont_write_bytecode = True
 import diagnose
 import diagnostics
 import projects
-import seek
-
 
 
 def main():
@@ -65,22 +63,6 @@ def main():
     mode.add_argument("--against", type=Path, help="trusted reference project with matching telemetry contract")
     mode.add_argument("--replay", type=Path, help="require the same recorded public failure")
     mode.add_argument("--recheck", type=Path, help="test a recorded failure on a revised project")
-    search = subs.add_parser("seek", help="try registered legal actions toward a public objective")
-    search.add_argument("--project", type=Path, required=True)
-    search.add_argument("--objective", required=True)
-    search.add_argument("--policy", choices=seek.POLICIES, action="append")
-    search.add_argument("--seed", type=int, action="append")
-    search.add_argument("--steps", type=int, default=8)
-    search.add_argument("--budget", type=int, default=64)
-    search.add_argument("--checkpoint", action="store_true", help="restore each parent path from its local save")
-    search.add_argument("--build", type=Path, help="trusted native launch build for a physics project")
-    search.add_argument("--capture", action="store_true")
-    search.add_argument("--output", type=Path, required=True)
-    search.add_argument("--isolated", action="store_true")
-    source = search.add_mutually_exclusive_group()
-    source.add_argument("--interactive", action="store_true", help="one JSON action per line on stdin")
-    source.add_argument("--actions", type=Path, help="JSON array of named actions")
-    source.add_argument("--replay", type=Path, help="verify a previously exported run folder")
     audit.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
     for command in (explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")

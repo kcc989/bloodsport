@@ -134,7 +134,7 @@ priv fn build_browser(project: Project, out: str, native: bool, tests: bool, wat
     args.append_move(["-o", std.path.join(out, binary)])
     run_compiler_aside(work, args, watcher)?
     if kit {
-        let target = if native { "${answer_of("uname", ["-m"], project.folder)?}-${if std.os.linux() { "linux" } else { "macos" }}" } else { WASM.clone() }
+        let target = if native { native_target(project.folder)? } else { WASM.clone() }
         let receipt = facts([
             ("kit", member(project.config, "kit")?.to_owned()), ("tools", facts([("blood", word(version))])), ("target", word(target)),
             ("application", facts([("name", word(binary)), ("sha256", word(file_digest(std.path.join(out, binary))?))])),
@@ -142,6 +142,11 @@ priv fn build_browser(project: Project, out: str, native: bool, tests: bool, wat
         save_new(std.path.join(out, "solver-build.json"), "${pretty(receipt)?}\n")?
     }
     if staged { try { std.sys.Fs.remove_tree(work)? } catch { e => fail unusable(e) } }
+}
+
+/// The processor and the system of this machine, as a receipt names them.
+priv fn native_target(folder: str) -> str needs { std.sys.Process } fails { Problem } {
+    "${answer_of("uname", ["-m"], folder)?}-${if std.os.linux() { "linux" } else { "macos" }}"
 }
 
 /// Runs a tool in `folder` with its output on standard error.

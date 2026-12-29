@@ -138,9 +138,8 @@ above. The app still supplies the legal names after each input. You can use
 interactive control, scripted commands and replay in either mode.
 
 The runner stores opaque saves per attempted path for one policy and seed.
-For a physics project it verifies the digest over path, registration, binary,
-driver and save bytes before reuse. A child restores the parent and executes one command. Each
-cached envelope is limited to 2 MiB and the run to 16 MiB of encoded saves.
+They stay in the memory of the command. A child restores the parent and
+executes one command. Each cached envelope is limited to 2 MiB and the run to 16 MiB of encoded saves.
 Physics bytes are limited to 1 MiB. The stdio adapter checks restored state
 hashes. The solver checks its own save format and integrity. Rejecting a save
 aborts the run. This cache never imports a save from an evidence folder. A
@@ -159,7 +158,6 @@ No histories are pruned on this basis.
 Run `python3 tools/cli/test_seek_checkpoint.py` from the SDK checkout for a
 paired three-repeat benchmark with alternating order. It compares every public
 trial, selected trace, action sequence and assertion file (including Rail PNG
-digests). It also forces tied ranks and tests incompatible, changed and
-oversized saves. Run [the rewind exercise](REWIND.md) for corrupt solver bytes
+digests). It also tests an incompatible save schema. Run [the rewind exercise](REWIND.md) for corrupt solver bytes
 and cross-build rejection. The updated native driver's digest invalidates
 older driver-bound rewind files. Retain the matching checkout for those saves.

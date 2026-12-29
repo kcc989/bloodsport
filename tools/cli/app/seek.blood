@@ -1,5 +1,5 @@
 /// `bloodsport seek`: try the named actions of a project until its public observations satisfy an
-/// objective. Projects with a browser host are in Python.
+/// objective. `scenes.blood` runs the paths of a physics project.
 namespace bs_cli
 
 priv struct SeekOptions {
@@ -10,6 +10,8 @@ priv struct SeekOptions {
     budget: i64,
     /// Run each path from the saved state of the path before it.
     checkpoint: bool,
+    /// The folder with the native build of a physics project.
+    build: Option<str>,
     capture: bool,
     output: str,
     interactive: bool,
@@ -43,6 +45,9 @@ priv struct Trials {
     size: u64 = 0,
     inputs: u64 = 0,
     restores: u64 = 0,
+    processes: u64 = 0,
+    /// The native build of a physics project, which runs instead of `program`.
+    scene: Option<Scene> = .None,
 }
 
 /// What a search found: the last path that it tried, all results, and why it stopped.
@@ -170,7 +175,7 @@ priv fn run_path(trials: Trials, path: Vec<str>, prior: Option<std.json.Value>, 
 priv fn path_key(path: Vec<str>) -> str { std.text.join(path, "/") }
 
 /// The public results of a path. `before` has those of the path without its last action.
-priv fn try_path(mut trials: Trials, path: Vec<str>, before: Vec<std.json.Value>, watcher: std.sys.SignalWatcher) -> Vec<std.json.Value> needs {
+priv fn try_path(mut trials: Trials, mut workers: Vec<SceneWorker>, path: Vec<str>, before: Vec<std.json.Value>, watcher: std.sys.SignalWatcher) -> Vec<std.json.Value> needs {
     std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let prior: Option<std.json.Value> = .None
@@ -179,24 +184,39 @@ priv fn try_path(mut trials: Trials, path: Vec<str>, before: Vec<std.json.Value>
         trials.restores += 1
     }
     let restored = prior.is_some()
-    let found = run_path(trials, path, prior, watcher)?
-    trials.inputs += found.ticks.len()
+    let ticks: Vec<std.json.Value> = []
+    let kept: Option<std.json.Value> = .None
+    if trials.scene is .Some(scene) {
+        if workers.is_empty() { trials.processes += 1 }
+        let found = run_scene(mut workers, scene, trials.contract, path, prior, watcher)?
+        ticks = found.ticks.clone()
+        kept = found.save.clone()
+    } else {
+        trials.processes += 1
+        ticks = run_path(trials, path, prior, watcher)?.ticks.clone()
+    }
+    trials.inputs += ticks.len()
     let history: Vec<std.json.Value> = if restored { before.clone() } else { [] }
-    for sample in found.ticks { history.push(public_step(trials.contract, sample)?) }
-    if trials.checkpoint {
-        let last = found.ticks[found.ticks.len() - 1].clone()
+    for sample in ticks { history.push(public_step(trials.contract, sample)?) }
+    if kept is .Some(state) { keep_save(mut trials, path, state)? }
+    else if trials.checkpoint {
+        let last = ticks[ticks.len() - 1].clone()
         if text(member(last, "snapshot")?, "schema") != text(trials.contract.rule, "checkpoint") {
             fail problem("incompatible checkpoint schema")
         }
         let rows: Vec<(str, std.json.Value)> = []
         for key in ["tick", "snapshot", "state_hash", "input_hash"] { rows.push((key.clone(), member(last, key)?.to_owned())) }
-        let save = facts(rows)
-        let size = canonical(save).len()
-        trials.size += size
-        if size > 2 << 20 || trials.size > 16 << 20 { fail problem("missing or oversized branch checkpoint") }
-        trials.saves.insert(path_key(path), save)
+        keep_save(mut trials, path, facts(rows))?
     }
     history
+}
+
+/// Keeps the state after `path` for the paths that extend it.
+priv fn keep_save(mut trials: Trials, path: Vec<str>, save: std.json.Value) fails { Problem } {
+    let size = canonical(save).len()
+    trials.size += size
+    if size > 2 << 20 || trials.size > 16 << 20 { fail problem("missing or oversized branch checkpoint") }
+    trials.saves.insert(path_key(path), save.clone())
 }
 
 /// The actions that a policy tries after `path`, in order. The same seed always gives the same order.
@@ -235,7 +255,7 @@ priv fn ask_operator(mut operator: Operator, mut poller: std.sys.Poller, choices
 }
 
 /// Tries paths until one reaches the goal, no path is left, or `budget` paths ran.
-priv fn find_goal(job: Job, contract: Contract, steps: u64, budget: u64, mut trials: Trials, mut operator: Operator, mut poller: std.sys.Poller, watcher: std.sys.SignalWatcher) -> Search needs {
+priv fn find_goal(job: Job, contract: Contract, steps: u64, budget: u64, mut trials: Trials, mut workers: Vec<SceneWorker>, mut operator: Operator, mut poller: std.sys.Poller, watcher: std.sys.SignalWatcher) -> Search needs {
     std.sys.Clock, std.sys.Env, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let interactive = job.policy == "interactive"
@@ -265,7 +285,7 @@ priv fn find_goal(job: Job, contract: Contract, steps: u64, budget: u64, mut tri
         let before = waiting[next].history.clone()
         waiting[next].history = []
         next += 1
-        let history = try_path(mut trials, path, before, watcher)?
+        let history = try_path(mut trials, mut workers, path, before, watcher)?
         for i in 0..before.len() {
             if !same(history[i], before[i]) { fail problem("public prefix changed when extended") }
         }
@@ -366,7 +386,13 @@ priv fn seek(path: str, options: SeekOptions) needs {
 } fails { Problem } {
     let project = open_project(path)?
     let config = project.config.clone()
-    if !(project.protocol is .Headless) || config.get_view("search").is_none() || config.get_view("trace_schema").is_none() {
+    let scene: Option<Scene> = .None
+    if project.protocol is .Browser {
+        let (found, observed) = open_scene(project, options)?
+        scene = .Some(found)
+        config = observed
+    } else if options.build.is_some() { fail unsupported("--build requires a physics project", config) }
+    else if !(project.protocol is .Headless) || config.get_view("search").is_none() || config.get_view("trace_schema").is_none() {
         fail unsupported("expected registered actions and observations in a v2 project", config)
     }
     let source = source_of(project)
@@ -395,7 +421,8 @@ priv fn seek(path: str, options: SeekOptions) needs {
     let scratch = open_scratch()?
     defer scratch.close_quiet()
     let program = "${scratch.path()}/program"
-    run_compiler_aside(source.folder, ["build", source.entry.clone() ?? "", "-o", program.clone()], watcher)?
+    if scene is .Some(found) { program = found.library.clone() }
+    else { run_compiler_aside(source.folder, ["build", source.entry.clone() ?? "", "-o", program.clone()], watcher)? }
     let binary = file_digest(program)?
     let driver = file_digest(own_program()?)?
     if options.interactive {
@@ -416,21 +443,31 @@ priv fn seek(path: str, options: SeekOptions) needs {
     for i in 0..jobs.len() {
         let folder = "$staged/$i"
         make_folder(folder)?
-        let trials = Trials { program: program.clone(), source: source.clone(), contract: contract.clone(), checkpoint: options.checkpoint }
+        let trials = Trials {
+            program: program.clone(), source: source.clone(), contract: contract.clone(), checkpoint: options.checkpoint, scene: scene.clone(),
+        }
         let started = std.sys.Clock.now()
-        let found = find_goal(jobs[i], contract, steps, budget, mut trials, mut operator, mut poller, watcher)?
+        let workers = start_workers(if options.checkpoint { scene.clone() } else { .None })?
+        trials.processes = workers.len()
+        let outcome = try find_goal(jobs[i], contract, steps, budget, mut trials, mut workers, mut operator, mut poller, watcher)
+        let stopped = try stop_workers(move workers)
+        let found = outcome?
+        stopped?
         let elapsed = std.sys.Clock.now() - started
         let distinct: Set<str> = Set.new()
         for row in found.trials { distinct.insert(canonical(member(row, "result")?)) }
         measurements.push(facts([
             ("index", count(i)), ("elapsed_ns", count(elapsed)), ("explored_paths", count(found.trials.len())),
-            ("distinct_public_steps", count(distinct.len())), ("processes", count(found.trials.len())),
+            ("distinct_public_steps", count(distinct.len())), ("processes", count(trials.processes)),
             ("restored", count(trials.restores)), ("executed_inputs", count(trials.inputs)),
         ]))
         // The proof: the chosen path from the start, without saves.
-        let raw = run_path(trials, found.chosen.path, .None, watcher)?
+        let raw: Vec<std.json.Value> = []
+        if scene is .Some(built) {
+            raw = prove_scene(built, contract, found.chosen.path, watcher)?
+        } else { raw = run_path(trials, found.chosen.path, .None, watcher)?.ticks.clone() }
         let verified: Vec<std.json.Value> = []
-        for sample in raw.ticks { verified.push(public_step(contract, sample)?) }
+        for sample in raw { verified.push(public_step(contract, sample)?) }
         let names = array([word(name) for name in found.chosen.path])
         let public = facts([
             ("format", word(SEARCH_FORMAT)), ("example", word(source.name)), ("scenario", word(options.objective)),
@@ -439,7 +476,7 @@ priv fn seek(path: str, options: SeekOptions) needs {
         let agrees = same(array(found.chosen.history), array(verified))
         if expected is .Some(trace) { agrees = agrees && same(trace, public) }
         if !agrees { fail problem("public replay differs from the recorded action path") }
-        if frame is .Some(registration) { draw_frames(folder, facts([("ticks", array(raw.ticks))]), registration)? }
+        if frame is .Some(registration) { draw_frames(folder, facts([("ticks", array(raw))]), registration)? }
         let expect = goals_at(contract, verified.len() - 1)?
         let checks = evaluate(expect, verified)?
         show_page(folder, public, facts([("inputs", names.clone()), ("expect", expect)]), checks)?

@@ -200,7 +200,7 @@ priv fn run_limited(project: Project, timeout_ms: u64) needs {
     run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
     let environment = trial_environment(.None)
     let state = progress("", timeout_ms)
-    let child = start_trial(program, project.folder, environment)?
+    let child = start_trial(program, [], project.folder, environment)?
     defer child.abort()
     while true {
         let .Some((start, _)) = next_span(mut child, mut state, watcher)? else { break }

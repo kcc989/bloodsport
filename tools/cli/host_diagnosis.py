@@ -1,27 +1,22 @@
 """WebGPU versus Linux host diagnosis for registered controlled triangle scenes."""
 import asyncio
-import json
 import math
 import os
-from pathlib import Path
 import platform
-import subprocess
-import sys
 from threading import Thread
 
-import adapters
 from adapters import canonical
 import diagnose
 import diagnostics
 import explorer
 import failure_pixels
+import native_host
 import parity
 import portable
 import projects
 import scenarios
 
 FORMAT = "bloodsport.host-diagnosis.1"
-DRIVER = Path(__file__).with_name("replay_host.py")
 
 
 def registration(config):
@@ -133,8 +128,7 @@ def run(args, tmp, folders, configs, commands):
                    library=str(linux / ("lib" + configs[1]["module"] + ".so")))
 
     def sample(**options):
-        return json.loads(subprocess.check_output([sys.executable, "-I", DRIVER], cwd=folders[1],
-                          input=canonical(dict(request, **options)).encode(), timeout=30))
+        return native_host.sample(dict(request, **options), cwd=folders[1])
 
     pointer = not configs[1]["solver"]
     original = raw = native = None
@@ -162,7 +156,7 @@ def run(args, tmp, folders, configs, commands):
     out = tmp / "result"
     out.mkdir()
     builds["baseline"].update(backend="browser-wasm", **web)
-    builds["candidate"].update(backend="linux-cdylib", driver_sha256=diagnose.digest(DRIVER))
+    builds["candidate"].update(backend="linux-cdylib", driver_sha256=diagnose.digest(native_host.PROGRAM))
     for label, recorded in (("baseline", baseline), ("candidate", native)):
         diagnose.write(out / (label + ".json"), recorded)
     method = "rebuild prefix and restore in memory"

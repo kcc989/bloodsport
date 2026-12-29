@@ -57,8 +57,9 @@ priv fn over(progress: Progress, channel: str, limit: u64) -> Problem {
 
 /// Starts `program` in its own process group. The caller must `abort` it, which stops all its
 /// descendants too.
-priv fn start_trial(program: str, folder: str, environment: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+priv fn start_trial(program: str, args: Vec<str>, folder: str, environment: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
     let command = std.sys.command(program)
+    for arg in args { std.sys.arg(mut command, arg) }
     command.env = .Some(environment.clone())
     if folder != "" { std.sys.in_dir(mut command, folder) }
     let options = std.sys.SpawnOptions {

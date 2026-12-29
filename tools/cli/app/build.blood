@@ -162,7 +162,7 @@ priv fn measure(program: str, source: Source, message: str, trial: Trial, checke
     let environment = trial_environment(.None)
     let start = std.sys.Clock.now()
     let state = progress(message, trial.timeout_ms)
-    let child = start_trial(program, source.folder, environment)?
+    let child = start_trial(program, [], source.folder, environment)?
     let outcome = try measured(mut child, mut state, trial, checked, start, watcher)
     child.abort()
     outcome?

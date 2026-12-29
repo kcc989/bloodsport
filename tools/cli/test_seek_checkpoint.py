@@ -5,40 +5,11 @@ import statistics
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
-
-import seek
 
 CLI = Path(__file__).with_name("bloodsport").resolve()
 
 
 class Branches(unittest.TestCase):
-    def test_ties_and_cache(self):
-        # Force a rank tie. Input order still matters for the explicit first policy.
-        with patch.object(seek.parity, "sha", return_value="same"):
-            for names in (["b", "a"], ["a", "b"]):
-                self.assertEqual(seek.order("breadth", 3, [], names), ["a", "b"])
-                self.assertEqual(seek.order("uniform", 3, [], names), ["a"])
-                self.assertEqual(seek.order("first", 3, [], names), names[:1])
-
-        def execute(path, prior, save):
-            return [{}], None, dict(data="opaque")
-
-        cache = seek.Trials(execute, True, "build1")
-        cache(["a"])
-        row, data, seal = cache.entries[("a",)]
-        for key, raw, build in [("b", data, "build1"), ("a", data+b" ", "build1"), ("a", data, "build2")]:
-            cache.entries[(key,)] = row, raw, seal
-            cache.identity = build
-            with self.assertRaisesRegex(ValueError, "changed branch checkpoint"):
-                cache([key, "c"])
-        cache.size = 16 * 1024**2
-        with self.assertRaisesRegex(ValueError, "oversized"):
-            cache(["c"])
-        huge = seek.Trials(lambda *x: ([{}], None, {"data": "x" * 2**21}), True, "build")
-        with self.assertRaisesRegex(ValueError, "oversized"):
-            huge(["a"])
-
     def test_external(self):
         with tempfile.TemporaryDirectory() as root:
             self.compare(Path(root))
