@@ -1,0 +1,45 @@
+/// Tests of the comparison of a browser host with a native host.
+namespace bs_cli
+
+priv fn is_refused(given: Vec<str>, config: std.json.Value) -> bool {
+    let streams: Vec<(str, std.json.Value)> = []
+    for (name, kind) in [("x", "number"), ("frame", "integer")] { streams.push((name.clone(), facts([("type", word(kind))]))) }
+    try { let _ = allowances(given, streams, [config.clone(), config.clone()])?; false } catch { Problem { .. } => true }
+}
+
+test "only registered coordinates can differ a little" {
+    let config = parse(r#"{"explorer":{"frame":"frame","tick":"tick","coordinates":["x","frame","y"]}}"#)?
+    assert !is_refused(["x=0.01"], config)
+    for given in ["x", "x=", "z=0", "x=-1", "x=NaN", "x=inf", "x=0.011", "frame=0.01", "y=0.01", "=0.01"] { assert is_refused([given.clone()], config) }
+    assert is_refused(["x=0", "x=0.01"], config)
+}
+
+test "a step breaks the rule of its counters before the rule of a range" {
+    let contract = parse(r#"{"frame":"frame","tick":"tick","ranges":{"x":[0,5]}}"#)?
+    assert broken_rule(contract, parse(r#"{"frame":2,"tick":3,"x":5}"#)?, 2, 3)?.is_null()
+    for (row, kind, stream) in [
+        (r#"{"frame":1,"tick":3,"x":9}"#, "progress", "frame"), (r#"{"frame":2,"x":1}"#, "progress", "tick"),
+        (r#"{"frame":2,"tick":3,"x":5.5}"#, "range", "x"), (r#"{"frame":2,"tick":3,"x":"1"}"#, "range", "x"), (r#"{"frame":2,"tick":3}"#, "range", "x"),
+    ] {
+        let found = broken_rule(contract, parse(row)?, 2, 3)?
+        assert text(found, "kind") == kind && text(found, "stream") == stream
+    }
+}
+
+test "a picture of a page must have the size of its surface and more than one color" {
+    let row = parse(r#"{"width":64,"height":1}"#)?
+    for (step, size, right) in [(1u8, 64u64, true), (0, 64, false), (1, 32, false)] {
+        let pixels: Vec<u8> = []
+        for i in 0..(size * 4) { pixels.push(if step > 0 && i == 0 { step } else { 0 }) }
+        let file = encode_png(size, 1, true, pixels)
+        let capture = facts([("image", word(std.enc.base64_str(file.view_of(), .Standard))), ("phases_ms", facts([])), ("record", .Null)])
+        assert (try { page_shot(capture, row)?.pixels == pixels } catch { Problem { .. } => false }) == right
+    }
+}
+
+test "a page shows both values of a difference that the tolerance allows" {
+    let rows: Vec<std.json.Value> = [parse(r#"{"tick":0,"baseline":{"x":[1.5]},"candidate":{"x":[1.501]},"changes":{}}"#)?]
+    let report = parse(r#"{"backend":"","first_divergence":null,"tolerances":{"x":0.01}}"#)?
+    let page = comparison_page(report, parse("[{}]")?, rows)?
+    assert page.contains("Within tolerance · [1.501]")
+}

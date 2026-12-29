@@ -25,29 +25,27 @@ The commands are moving from Python to Blood. The Blood program is in
 first use and after a source change. These commands need only Bash and Blood
 with its linker:
 
-| Command | In Blood | Still in Python 3.10+ |
-| --- | --- | --- |
-| `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play`, `seek`, `audit`, `rewind`, `live` | All | None |
-| `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`, `manifolds` | All | None |
+- `api`, `kit`, `new`, `describe`, `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`,
+  `fuzz`, `session`, `play`, `seek`, `audit`, `diagnose`, `rewind`, `live`
+- `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`,
+  `manifolds`
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
-same command line, exit codes and `--diagnostics` report. The launcher asks the
-Blood program (`--route`) which one has the command.
+same exit codes and `--diagnostics` report. The launcher starts the correct one.
 
 Native builds of controlled projects run in a separate process of the Blood
 program (`--host`, see [`native_host.blood`](app/native_host.blood)). The Python
 commands use it too, through [`native_host.py`](native_host.py).
 
-`audit --backend web`, `rewind --backend web` and `live` need Python 3.10+ with Playwright, because Playwright has
+`audit --backend web`, `rewind --backend web`, `live` and `diagnose` with a browser host need Python 3.10+ with Playwright, because Playwright has
 no Blood version. The small program [`browser_driver.py`](browser_driver.py) starts
 Chromium, sends the commands to the page and writes one line for each step. The
 Blood program checks each line, decides what a failure is and stops the driver
 (see [`controlled.blood`](app/controlled.blood)). The other commands that use a
 page can move with the same program.
 
-To move a form, change `is_moved` in `app/main.blood`, and delete the Python
-version when no other command uses it. Run `blood test tools/cli/app`,
+To move a command, add it to `Verb` in `app/main.blood` and to the list in
+`tools/cli/bloodsport`, and delete the Python version when no other command uses it. Run `blood test tools/cli/app`,
 `python3 tools/cli/test_api.py` and `python3 tools/cli/test_projects.py`.
 
 ## Report failures to an agent
