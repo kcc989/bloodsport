@@ -74,11 +74,6 @@ def prepare(args, tmp):
         return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
 
     web = config["protocol"] == portable.PROTOCOL
-    if args.command == "live":
-        if not web or "inspector" not in config or "reload" not in config:
-            raise unsupported("expected inspector and reload registrations")
-        import live
-        return live.run(args, folder, config, tmp)
     if args.command == "reproduce":
         if not web or "explorer" not in config:
             raise unsupported("project requires a browser explorer registration")

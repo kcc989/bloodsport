@@ -1,0 +1,236 @@
+/// `bloodsport live`: read and change the registered numbers of a running page with JSON lines.
+namespace bs_cli
+
+@derive(Copy)
+priv struct LiveOptions { tuning: bool, reload: bool }
+
+priv const INSPECTOR_FORMAT: str = "bloodsport.inspector.1"
+/// Most bytes of a request and of a content file.
+priv const LIVE_LIMIT: u64 = 65536
+/// The limit for one answer of the page. The page itself has 5 seconds to draw a changed state.
+priv const LIVE_MS: u64 = 10000
+
+/// What a page may show and change.
+priv struct Panel {
+    /// The registered content: its schema, its snapshot, and the type and the bounds of each field.
+    rule: std.json.Value,
+    observations: Vec<str>,
+    options: LiveOptions,
+    /// The only file that `reload` reads.
+    content: str,
+}
+
+/// The answer to one request.
+priv enum Reply { Shown(std.json.Value), Refused(str) }
+
+/// A number that a page keeps exactly.
+priv fn is_page_number(value: std.json.Value) -> bool {
+    if !value.is_number() { return false }
+    let size = (value.as_f64() ?? f64.INFINITY).abs()
+    size <= MAX_SAFE_INTEGER.to_f64()
+}
+
+/// The names of the members of an object, in order.
+priv fn member_names(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .Object { keys, .. } { for i in 0..keys.len() { out.push(keys[i].clone()) } }
+    out.sort()
+    out
+}
+
+/// 1 to 64 different field names. None can name a part of a JavaScript object.
+priv fn field_names(value: std.json.Value) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    let valid = value.is_array() && value.len() >= 1 && value.len() <= 64
+    for name in items_of(value) {
+        let label = name.as_str() ?? ""
+        valid = valid && is_action_name(label) && is_letter(label.byte(0)) && label != "constructor" && label != "prototype" && !out.contains(label)
+        out.push(label)
+    }
+    if !valid { fail problem("expected unique registered field names") }
+    out
+}
+
+priv fn open_panel(project: Project, options: LiveOptions) -> Panel fails { Problem } {
+    let config = project.config.clone()
+    if !(project.protocol is .Browser) || config.get_view("inspector").is_none() || config.get_view("reload").is_none() {
+        fail unsupported("expected inspector and reload registrations", config)
+    }
+    let (spec, rule) = (member(config, "inspector")?.to_owned(), member(config, "reload")?.to_owned())
+    if text(spec, "protocol") != INSPECTOR_FORMAT || text(rule, "schema") == "" || text(rule, "snapshot") == "" {
+        fail problem("invalid inspector version or content contract")
+    }
+    let tunables = field_names(member(spec, "tunables")?)?
+    let observations = field_names(member(spec, "observations")?)?
+    let (fields, bounds) = (member(rule, "fields")?, member(rule, "bounds")?)
+    let sorted = tunables.clone()
+    sorted.sort()
+    if sorted != member_names(fields) || sorted != member_names(bounds) { fail problem("inspector requires explicitly registered numeric content") }
+    for name in tunables {
+        let kind = text(fields, name)
+        let pair = items(bounds, name)
+        let valid = (kind == "integer" || kind == "number") && pair.len() == 2 && is_page_number(pair[0]) && is_page_number(pair[1])
+        if !valid || float_at(member(bounds, name)?, 0)? > float_at(member(bounds, name)?, 1)? { fail problem("expected finite tunable bounds") }
+    }
+    if options.reload && !is_true(spec, "reload") { fail problem("application did not register reload") }
+    Panel { rule, observations, options, content: std.path.join(project.folder, "web/content.json") }
+}
+
+/// Checks content for the page: its version, and the type and the bounds of all its fields.
+priv fn check_live_content(data: std.json.Value, rule: std.json.Value) fails { Problem } {
+    if member_names(data) != ["fields", "schema", "snapshot"] || text(data, "schema") != text(rule, "schema") || text(data, "snapshot") != text(rule, "snapshot") {
+        fail problem("incompatible content or snapshot schema")
+    }
+    let (fields, kinds) = (member(data, "fields")?, member(rule, "fields")?)
+    if member_names(fields) != member_names(kinds) { fail problem("unregistered content fields") }
+    for name in member_names(kinds) {
+        let value = member(fields, name)?
+        let limits = member(member(rule, "bounds")?, name)?
+        let size = value.as_f64() ?? 0.0
+        let whole_only = text(kinds, name) == "integer"
+        if !is_page_number(value.to_owned()) || size < float_at(limits, 0)? || size > float_at(limits, 1)? || whole_only && !is_integer(value) {
+            fail problem("invalid tunable type or bounds")
+        }
+    }
+}
+
+/// The registered part of what the page shows.
+priv fn public_state(panel: Panel, shown: std.json.Value) -> std.json.Value fails { Problem } {
+    let content: Vec<(str, std.json.Value)> = []
+    for key in ["schema", "snapshot", "fields"] { content.push((key.clone(), member(shown, key)?.to_owned())) }
+    check_live_content(facts(content), panel.rule)?
+    let revision = member(shown, "revision")?
+    let valid = is_integer(revision) && (revision.as_u64() ?? MAX_SAFE_INTEGER + 1) <= MAX_SAFE_INTEGER
+    let rows: Vec<(str, std.json.Value)> = []
+    let values = member(shown, "observations")?
+    for name in panel.observations {
+        let value = member(values, name)?
+        valid = valid && is_page_number(value.to_owned())
+        rows.push((name.clone(), value.to_owned()))
+    }
+    if !valid { fail problem("invalid host response") }
+    content.append_move([("revision", revision.to_owned()), ("observations", facts(rows))])
+    facts(content)
+}
+
+/// The content that a request asks for, or nothing when it only reads. All other requests fail.
+priv fn requested(panel: Panel, request: std.json.Value, state: std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs } fails { Problem } {
+    let op = text(request, "op")
+    let names = member_names(request)
+    if op == "get" && names == ["op"] { return .None }
+    let data: std.json.Value = .Null
+    if op == "set" && panel.options.tuning {
+        let patch: std.json.Value = if request.get_view("fields") is .Some(found) { found.to_owned() } else { .Null }
+        if names != ["fields", "op", "revision"] || !patch.is_object() { fail problem("expected a tunable patch and revision") }
+        let fields = member(state, "fields")?.to_owned()
+        for name in member_names(patch) {
+            if fields.get_view(name).is_none() { fail problem("unregistered tunable") }
+            fields = with_member(fields, name, member(patch, name)?.to_owned())
+        }
+        if patch.len() == 0 { fail problem("unregistered tunable") }
+        data = facts([("schema", member(panel.rule, "schema")?.to_owned()), ("snapshot", member(panel.rule, "snapshot")?.to_owned()), ("fields", fields)])
+    } else if op == "reload" && panel.options.reload {
+        if names != ["op", "revision"] { fail problem("reload takes only a revision") }
+        let refusal = "expected a regular local content file up to 64 KiB"
+        if resolve(panel.content)? != panel.content { fail problem(refusal) }
+        let bytes = try { std.sys.Fs.read_regular_bounded_nofollow(panel.content, LIVE_LIMIT)? } catch { std.sys.IoError { .. } => fail problem(refusal) }
+        data = parse(try { bytes.to_str()? } catch { std.Malformed { .. } => fail problem(refusal) })?
+    } else { fail problem("unsupported or disabled operation") }
+    let revision = member(request, "revision")?
+    if !is_integer(revision) || !same(revision, member(state, "revision")?) { fail problem("stale or invalid revision") }
+    check_live_content(data, panel.rule)?
+    .Some(data)
+}
+
+priv fn page_lost() -> Problem { problem("inspector unavailable or host disconnected, verify state before retry") }
+
+/// Sends one request to the page and waits for the member `key` of its answer.
+priv fn ask_live_page(mut child: std.sys.IoChild, mut state: Progress, request: std.json.Value, key: str, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    // A session can last for hours, so each answer has its own limits.
+    state.stdout = 0
+    ask_browser(mut child, mut state, canonical(request))?
+    let answer = try { browser_answer(mut child, mut state, watcher)? } catch { why => fail if why.signal.is_some() { why } else { page_lost() } }
+    let .Some(found) = answer.get_view(key) else { fail page_lost() }
+    found.to_owned()
+}
+
+priv fn read_live_page(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    ask_live_page(mut child, mut state, facts([("op", word("read"))]), "state", watcher)?
+}
+
+/// Runs the page until standard input ends. Fails without a message when it refused a request.
+priv fn live(path: str, options: LiveOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let writes = options.tuning || options.reload
+    let panel = open_panel(project, options)?
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let site = "${scratch.path()}/web"
+    build_browser(project, site, false, false, watcher)?
+    let poller = try { std.sys.Poll.open()? } catch { e => fail unusable(e) }
+    defer close_poller(mut poller)?
+    let state = browser_progress(LIVE_MS)
+    let child = start_live_browser(site, writes)?
+    let outcome = try inspect_page(mut child, mut state, panel, mut poller, watcher)
+    let clean = stop_browser(move child)
+    let refused = outcome?
+    if !clean { fail no_browser() }
+    if refused { fail negative() }
+}
+
+/// Answers the requests of standard input. True when it refused one of them.
+priv fn inspect_page(mut child: std.sys.IoChild, mut state: Progress, panel: Panel, mut poller: std.sys.Poller, watcher: std.sys.SignalWatcher) -> bool needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let _ = browser_version(mut child, mut state, watcher)?
+    let first = public_state(panel, read_live_page(mut child, mut state, watcher)?)?
+    say(canonical(facts([
+        ("ready", .Bool { value: true }), ("protocol", word(INSPECTOR_FORMAT)), ("state", first), ("bounds", member(panel.rule, "bounds")?.to_owned()),
+        ("tuning", .Bool { value: panel.options.tuning }), ("reload", .Bool { value: panel.options.reload }),
+    ])))?
+    let pending = std.bytes.Bytes.new()
+    let polls = watch_input(mut poller)
+    let refused = false
+    while true {
+        let .Some(line) = next_command(mut pending, mut poller, polls, watcher)? else { break }
+        match answer_live(mut child, mut state, panel, line, watcher)? {
+            .Shown(found) => say(canonical(facts([("ok", .Bool { value: true }), ("state", found.clone())])))?,
+            .Refused(why) => {
+                refused = true
+                say(canonical(facts([("ok", .Bool { value: false }), ("error", word(why))])))?
+            },
+        }
+    }
+    refused
+}
+
+/// Answers one request. A wrong request is refused. After any other failure the state of the page is
+/// unknown, so the session ends.
+priv fn answer_live(mut child: std.sys.IoChild, mut state: Progress, panel: Panel, line: str, watcher: std.sys.SignalWatcher) -> Reply needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    if line.len() >= LIVE_LIMIT { return .Refused("command exceeds 64 KiB") }
+    let request = try { parse(line)? } catch { why => return .Refused(why.message.clone()) }
+    let shown = read_live_page(mut child, mut state, watcher)?
+    let before = try { public_state(panel, shown)? } catch { why => return .Refused(why.message.clone()) }
+    let wanted = try { requested(panel, request, before)? } catch { why => return .Refused(why.message.clone()) }
+    let .Some(data) = wanted else { return .Shown(before) }
+    let revision = member(before, "revision")?.to_owned()
+    let edit = facts([("op", word("commit")), ("revision", revision.clone()), ("data", data.clone())])
+    if ask_live_page(mut child, mut state, edit, "committed", watcher)?.as_bool() != Option.Some(true) { return .Refused("host declined edit") }
+    let after = public_state(panel, read_live_page(mut child, mut state, watcher)?)?
+    let confirmed = whole(after, "revision") == Option.Some((revision.as_u64() ?? 0) + 1)
+    for name in member_names(member(data, "fields")?) {
+        confirmed = confirmed && same_number(member(member(after, "fields")?, name)?, member(member(data, "fields")?, name)?)
+    }
+    if !confirmed { fail problem("commit unconfirmed, stopping inspector") }
+    .Shown(after)
+}

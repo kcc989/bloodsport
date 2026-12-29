@@ -20,10 +20,6 @@ def main():
     kit.add_argument("--bundle", type=Path, required=True)
     kit.add_argument("--template", choices=["graphics", "physics"], required=True)
     kit.add_argument("--output", type=Path, required=True)
-    live = subs.add_parser("live", help="inspect a local browser app over standard input")
-    live.add_argument("--project", type=Path, required=True)
-    live.add_argument("--allow-tuning", action="store_true")
-    live.add_argument("--allow-reload", action="store_true")
     repro = subs.add_parser("reproduce", help="replay a reduced browser assertion on Linux")
     repro.add_argument("--project", type=Path, required=True)
     repro.add_argument("--bundle", type=Path, required=True)
@@ -34,16 +30,6 @@ def main():
     repro.add_argument("--pixels", type=Path, help="new directory for strict failure readback")
     repro.add_argument("--adapter", type=Path, help="explicit trusted native driver")
     repro.add_argument("--isolated", action="store_true", help="stage declared project sources")
-    rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
-    rewind.add_argument("--project", type=Path, required=True)
-    rewind.add_argument("--build", type=Path, required=True, help="trusted build output folder")
-    rewind.add_argument("--backend", choices=["native", "web"], required=True)
-    rewind.add_argument("--output", type=Path, required=True)
-    mode = rewind.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--inputs", type=Path)
-    mode.add_argument("--resume", type=Path, help="trusted local save directory")
-    rewind.add_argument("--at", type=int, help="zero-based first input to replay")
-    rewind.add_argument("--branch", type=Path, help="replacement suffix after exact verification")
     args = parser.parse_args()
     with diagnostics.report(args):
         return dispatch(args)
@@ -53,9 +39,6 @@ def dispatch(args):
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)
-    if args.command == "rewind":
-        import rewind
-        return rewind.run(args)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)

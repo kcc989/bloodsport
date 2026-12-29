@@ -61,9 +61,6 @@ def recovery(args, result):
     local = ["--project", project]
     if code == "unsupported_host":
         yield [CLI, "build", *local, "--target", info["supported"], "--output", args.output.absolute()]
-    elif code == "stale_artifact":
-        yield [CLI, "build", *local, "--target", info["backend"], "--output",
-               str(args.build.absolute()) + ".rebuilt"]
     elif code == "scenario_failed":
         yield [CLI, "test", *local, "--scenario=" + info["scenario"]]
     elif code == "compiler_failed":
