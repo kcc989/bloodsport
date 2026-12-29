@@ -9,15 +9,15 @@ if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
 blood=$(realpath "$blood")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sdk=$root/scripts/sdk.py
+sdk=$root/tools/cli/bloodsport
 src=$root/examples/animation/playback
-python3 "$sdk" "$tmp/sdk.tar.gz" --with-hosts
+"$sdk" kit "$tmp/sdk.tar.gz" --with-hosts
 mkdir "$tmp/consumer"
 cd "$tmp/consumer"
 args=(--package assets --package animation --package gfx)
 if [[ ${1:-} == --native ]]; then args+=(--gfx-adapter lit --gfx-adapter native); fi
-python3 "$sdk" ../sdk.tar.gz --install sdk "${args[@]}" > members.json
-python3 "$sdk" ../sdk.tar.gz --audit sdk "${args[@]}"
+"$sdk" kit ../sdk.tar.gz --install sdk "${args[@]}" > members.json
+"$sdk" kit ../sdk.tar.gz --audit sdk "${args[@]}"
 mkdir app web
 cp "$root"/examples/rig-view/*.blood app/
 cp "$src/live.blood.in" app/live.blood

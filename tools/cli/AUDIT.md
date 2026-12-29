@@ -447,7 +447,7 @@ Register the same public labels on both sides in `bloodsport.json` under
 From the SDK checkout run these commands with new destinations.
 
 ```sh
-python3 scripts/sdk.py /tmp/physics.tar.gz --with-hosts
+tools/cli/bloodsport kit /tmp/physics.tar.gz --with-hosts
 python3 tools/cli/phase_example/run_physics.py /tmp/physics.tar.gz /tmp/drop --web
 ```
 

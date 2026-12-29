@@ -8,7 +8,6 @@ import tempfile
 import unittest
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
-SDK = CLI.parents[2] / "scripts/sdk.py"
 
 
 class Diagnostics(unittest.TestCase):
@@ -38,7 +37,7 @@ class Diagnostics(unittest.TestCase):
             subprocess.run(command, cwd=self.root, check=True, stdout=subprocess.DEVNULL, timeout=600)
 
     def test_external(self):
-        subprocess.run([sys.executable, SDK, "core"], cwd=self.root, check=True)
+        subprocess.run([CLI, "kit", "core"], cwd=self.root, check=True)
         for name in ("minimal", "rail", "observable", "decisions", "graphics", "physics"):
             with self.subTest(template=name):
                 error = "invalid_kit" if name == "graphics" else "missing_package"

@@ -9,14 +9,14 @@ root=$PWD
 export PATH="$root/.tools/blood:$PATH"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-sdk=$root/scripts/sdk.py
+sdk=$root/tools/cli/bloodsport
 kit=$stage/host.tar.gz
-python3 "$sdk" "$kit" --with-hosts
+"$sdk" kit "$kit" --with-hosts
 for package in bloodsport.nav nav_web; do
     mkdir "$stage/$package"
     cd "$stage/$package"
-    python3 "$sdk" "$kit" --install sdk --package "$package" >members.json
-    python3 "$sdk" "$kit" --audit sdk --package "$package" >audit.json
+    "$sdk" kit "$kit" --install sdk --package "$package" >members.json
+    "$sdk" kit "$kit" --audit sdk --package "$package" >audit.json
     python3 - "$package" <<'PY'
 import json
 from pathlib import Path

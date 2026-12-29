@@ -32,14 +32,6 @@ def main():
     new.add_argument("--kit", type=Path, help="install and audit selected dependencies from a trusted kit")
     new.add_argument("--recorder", action="store_true", help="add focused controls to a minimal --kit project")
     new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
-    api = subs.add_parser("api", help="query Blood packages and public symbols")
-    api.add_argument("--guide", action="store_true", required=True, help="show package capabilities, checks and documented hosts")
-    api.add_argument("--workspace", type=Path, default=ROOT)
-    api.add_argument("--package")
-    api.add_argument("--symbol")
-    api.add_argument("--search", help="case-insensitive public symbol, signature or documentation text")
-    api.add_argument("--examples", action="store_true", help="list workspace examples and direct dependencies")
-    api.add_argument("--limit", type=int, default=25, help="maximum search results, 1..200")
     kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
     kit.add_argument("--bundle", type=Path, required=True)
     kit.add_argument("--template", choices=["graphics", "physics"], required=True)
@@ -141,10 +133,6 @@ def dispatch(args):
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)
-    if args.command == "api":
-        import discovery
-        print(json.dumps(discovery.guide(args)))
-        return
     if args.command == "rewind":
         import rewind
         return rewind.run(args)
@@ -154,9 +142,9 @@ def dispatch(args):
         if args.recorder and (not args.kit or args.template != "minimal"):
             raise diagnostics.failure("recorder_requires_minimal_kit",
                                       "Use new APP --kit KIT --recorder with the minimal template.")
-        if args.kit:
+        if args.recorder:
             import kit
-            return kit.create(args.directory, args.template, args.kit, args.recorder)
+            return kit.create(args.directory, args.kit)
         raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "describe" and not args.project:
         from recording.capabilities import inventory
@@ -170,7 +158,7 @@ def dispatch(args):
                     if name in registrations:
                         raise ValueError("duplicate recording player")
                     registrations[name] = path.name
-        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["guide", "search", "examples", "package", "symbol"],
+        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["guide", "graph", "search", "examples", "package", "symbol"],
                               browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",

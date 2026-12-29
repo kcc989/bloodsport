@@ -7,7 +7,7 @@ Playwright, Chromium at `/usr/bin/chromium` and sha256sum.
 
 ```sh
 examples/assets/import.sh --fetch
-# Or supply an archive built with scripts/sdk.py and cached GLBs.
+# Or supply an archive built with `tools/cli/bloodsport kit` and cached GLBs.
 examples/assets/import.sh /path/to/kit.tar.gz
 ```
 

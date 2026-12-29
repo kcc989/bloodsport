@@ -8,7 +8,6 @@ import tempfile
 import unittest
 
 CLI = Path(__file__).resolve().parents[1]/"bloodsport"
-SDK = CLI.parents[2]/"scripts/sdk.py"
 
 
 class Starter(unittest.TestCase):
@@ -31,6 +30,15 @@ class Starter(unittest.TestCase):
         self.assertEqual(guide["packages"][0]["symbols"][0]["name"],"bs_clock.advance")
         self.assertEqual(metadata["permissions"]["recording"],"inactive")
         self.assertFalse(metadata["local_probe"])
+        # The metadata file repeats the constants of the recorder.
+        sys.path.insert(0,str(CLI.parent))
+        try:
+            from recording import actions, observations, timelines
+        finally:
+            sys.path.pop(0)
+        self.assertEqual((metadata["format"],metadata["observations"]["format"]),(actions.FORMAT,observations.FORMAT))
+        self.assertEqual(metadata["observations"]["timeline"],timelines.FORMAT)
+        self.assertEqual(metadata["observations"]["max_window"],timelines.MAX_ROWS)
 
     def difference(self, before, first, after, second, last):
         return self.call(CLI,"inspect",before,"--timeline","--receipt",first["timeline_sha256"],
@@ -38,13 +46,13 @@ class Starter(unittest.TestCase):
                          "--select","level","--ticks",f"0:{last}","--compare-frames")
 
     def test_recovery(self):
-        subprocess.run([sys.executable,SDK,"partial","--with-extras"],cwd=self.root,check=True)
+        subprocess.run([CLI,"kit","partial","--with-extras"],cwd=self.root,check=True)
         self.call(CLI,"--diagnostics","err","new","source","--kit","partial","--recorder",status=1)
         self.assertFalse((self.root/"source").exists())
         failure = json.loads((self.root/"err").read_bytes())
         self.assertEqual(failure["code"],"invalid_kit")
         pack,create = failure["recovery"]
-        self.assertEqual(Path(pack[1]),SDK)
+        self.assertEqual((Path(pack[0]),pack[1]),(CLI,"kit"))
         self.assertEqual(Path(create[0]),CLI)
         subprocess.run(pack,cwd=self.root,check=True)
         result = self.call(*create)
@@ -91,7 +99,7 @@ class Starter(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("METER_WINDOWS")=="1","requires Xvfb, SDL2, Chromium")
     def test_windows(self):
         from window_test import exercise
-        subprocess.run([sys.executable,SDK,"kit","--with-hosts","--with-extras"],cwd=self.root,check=True)
+        subprocess.run([CLI,"kit","kit","--with-hosts","--with-extras"],cwd=self.root,check=True)
         self.call(CLI,"new","app","--kit","kit","--recorder")
         for host in ("native","browser"):
             dest = self.root/host

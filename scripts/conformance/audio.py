@@ -14,7 +14,7 @@ def build(project, archive):
     project.mkdir()
     project = project.resolve()
     sdk = project / "sdk"
-    installer = [sys.executable, root / "scripts/sdk.py"]
+    installer = [root / "tools/cli/bloodsport", "kit"]
     if archive is None:
         archive = project / "kit.tar.gz"
         subprocess.run([*installer, archive, "--with-hosts"], timeout=60, check=True)

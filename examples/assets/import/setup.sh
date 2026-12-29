@@ -16,12 +16,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [[ ! $archive ]]; then
     archive=$stage/sdk.tar.gz
-    python3 scripts/sdk.py "$archive" --with-hosts
+    tools/cli/bloodsport kit "$archive" --with-hosts
 fi
 mkdir "$dest"
 packages=(--package assets --package animation)
-python3 scripts/sdk.py "$archive" --install "$dest/sdk" "${packages[@]}" > "$dest/members.json"
-python3 scripts/sdk.py "$archive" --audit "$dest/sdk" "${packages[@]}" >/dev/null
+tools/cli/bloodsport kit "$archive" --install "$dest/sdk" "${packages[@]}" > "$dest/members.json"
+tools/cli/bloodsport kit "$archive" --audit "$dest/sdk" "${packages[@]}" >/dev/null
 if [[ ! -f $dest/sdk/packages/assets/cook_texture.py ]]; then
     echo "Rebuild the source kit using --with-hosts for offline texture decoding" >&2
     exit 1

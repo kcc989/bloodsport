@@ -14,7 +14,7 @@ python3 model.py /path/to/model.glb --clip 0 --select 2:0 --export character
 
 [Setup](setup.sh) builds a host kit from committed HEAD. To use an
 existing kit, pass its absolute path as the second argument. Use
-`python3 scripts/sdk.py /tmp/kit.tar.gz --with-hosts` to include the
+`tools/cli/bloodsport kit /tmp/kit.tar.gz --with-hosts` to include the
 offline image decoder. The resulting directory runs independently.
 The app uses only assets, animation,
 Bloodshot core and the offline texture cooker. No graphics device, network,

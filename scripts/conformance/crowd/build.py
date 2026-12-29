@@ -10,7 +10,7 @@ import sys
 here = Path(__file__).resolve().parent
 root = here.parents[2]
 rig = root / "examples/rig-view"
-sdk = root / "scripts/sdk.py"
+sdk = [root / "tools/cli/bloodsport", "kit"]
 wasm = "wasm32-unknown-unknown"
 
 
@@ -24,12 +24,12 @@ def build(out):
     app.mkdir()
     web.mkdir()
     archive = out / "sdk.tar.gz"
-    run(sys.executable, sdk, archive, "--with-hosts")
+    run(*sdk, archive, "--with-hosts")
     names = ["physics", "animation", "assets", "gfx"]
     args = [arg for name in names for arg in ("--package", name)]
     args.extend(["--gfx-adapter", "lit"])
-    run(sys.executable, sdk, archive, "--install", kit, *args)
-    run(sys.executable, sdk, archive, "--audit", kit, *args)
+    run(*sdk, archive, "--install", kit, *args)
+    run(*sdk, archive, "--audit", kit, *args)
     lock = json.loads((kit / "sdk.lock.json").read_text())
     if set(lock["packages"]) != {*names, "bloodshot", "bbox3d"} or set(lock["hosts"]) != {"gfx", "assets"}:
         raise ValueError("unexpected client dependencies")

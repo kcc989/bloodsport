@@ -11,15 +11,15 @@ For the interactive client use a WebGPU browser.
 scripts/bootstrap.sh
 export PATH="$PWD/.tools/blood:$PATH"
 cli="$PWD/tools/cli/bloodsport"
-installer="$PWD/scripts/sdk.py"
+installer="$PWD/tools/cli/bloodsport"
 lab="$(mktemp -d)"
-python3 "$installer" "$lab/hosts.tar.gz" --with-hosts
+"$installer" kit "$lab/hosts.tar.gz" --with-hosts
 cd "$lab"
 "$cli" new launch --template physics --kit hosts.tar.gz
 "$cli" doctor --project launch
 python3 launch/build.py --target native --test --output native
 python3 launch/build.py --target web --output web
-python3 "$installer" hosts.tar.gz --audit launch/sdk --package gfx --package input \
+"$installer" kit hosts.tar.gz --audit launch/sdk --package gfx --package input \
   --package physics --package platform_web --gfx-adapter triangle
 python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 ```

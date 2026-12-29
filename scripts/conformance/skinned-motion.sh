@@ -11,10 +11,10 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 kit=$out/kit.tar.gz
 selection=(--package gfx --gfx-adapter commands --gfx-adapter shaders --package assets --package animation)
-audit() { python3 "$root/scripts/sdk.py" "$kit" --audit "$out/sdk" "${selection[@]}"; }
+audit() { "$root/tools/cli/bloodsport" kit "$kit" --audit "$out/sdk" "${selection[@]}"; }
 python3 backends/bloodshot-core/verify.py
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$out/sdk" "${selection[@]}"
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$out/sdk" "${selection[@]}"
 audit > "$out/before.json"
 python3 examples/rig-view/knight.py
 demo=examples/draw/field/stride

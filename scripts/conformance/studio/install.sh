@@ -16,14 +16,14 @@ python3 -c 'import numpy' || fail 'Install NumPy in this Python environment.'
 source "$root/scripts/conformance/linux-host.sh"
 mkdir -- "$project"
 cd "$root"
-sdk=$PWD/scripts/sdk.py
+sdk=$PWD/tools/cli/bloodsport
 here=scripts/conformance/studio
 kit=$project/kit.tar.gz
 roots=(--package input --package physics --package assets --package animation --package bloodsport.audio
        --package gfx --gfx-adapter commands --gfx-adapter outline --gfx-adapter native)
-python3 "$sdk" "$kit" --with-hosts
-python3 "$sdk" "$kit" --install "$project/sdk" "${roots[@]}"
-python3 "$sdk" "$kit" --audit "$project/sdk" "${roots[@]}" > "$project/audit.json"
+"$sdk" kit "$kit" --with-hosts
+"$sdk" kit "$kit" --install "$project/sdk" "${roots[@]}"
+"$sdk" kit "$kit" --audit "$project/sdk" "${roots[@]}" > "$project/audit.json"
 mkdir "$project"/{app,web}
 cp -R "$here/native" "$project/"
 cp "$here"/*.blood "$project/app/"
@@ -43,7 +43,7 @@ Path("workspace.blood").write_text('Workspace {toolchain:"'+lock["toolchain"]+'"
 PY
 timeout 720s python3 rebuild.py
 timeout 180s python3 check.py
-python3 "$sdk" "$kit" --audit sdk "${roots[@]}" > after.json
+"$sdk" kit "$kit" --audit sdk "${roots[@]}" > after.json
 cmp audit.json after.json
 printf 'Verified %s\n' "$project"
 printf 'Serve the viewer with python3 -m http.server 8000 --bind 127.0.0.1 --directory %q\n' "$project/web"

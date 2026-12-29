@@ -24,7 +24,7 @@ def run(folder):
     def invoke(seconds, *args):
         subprocess.run(args, check=True, cwd=root, timeout=seconds)
 
-    invoke(60, python, root / "scripts/sdk.py", archive, "--with-hosts")
+    invoke(60, root / "tools/cli/bloodsport", "kit", archive, "--with-hosts")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     summary = dict(revision=revision, archive=digest(archive), clients={})
 

@@ -13,14 +13,14 @@ fi
 cd "$(dirname "$0")/../.."
 root=$PWD
 export PATH="$root/.tools/blood:$PATH"
-sdk=$root/scripts/sdk.py
+sdk=$root/tools/cli/bloodsport
 src=$root/examples/animation/gallery
 python3 scripts/conformance/gallery-assets.py --offline
 cd "$project"
 args=(--package assets --package animation --package gfx --gfx-adapter mesh --gfx-adapter native)
-python3 "$sdk" sdk.tar.gz --with-hosts
-python3 "$sdk" sdk.tar.gz --install sdk "${args[@]}" > members.json
-python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" > audit.json
+"$sdk" kit sdk.tar.gz --with-hosts
+"$sdk" kit sdk.tar.gz --install sdk "${args[@]}" > members.json
+"$sdk" kit sdk.tar.gz --audit sdk "${args[@]}" > audit.json
 mkdir app
 cp "$src/app.blood.in" app/app.blood
 cp "$src"/{index.html,gallery.js,run.py,native.py,build.sh} .
@@ -44,6 +44,6 @@ echo 'Package {name:"gallery",ffi:Ffi {symbols:["cook","sample","retain_clip","r
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"},Dep {name:"gfx"}]}' >app/package.blood
 export WGPU_HOME=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4}
 ./build.sh "$@"
-python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" | cmp - audit.json
+"$sdk" kit sdk.tar.gz --audit sdk "${args[@]}" | cmp - audit.json
 cp gallery.png "$root/target/gallery.png"
 if [[ ${1:-} == --native ]]; then cp gallery-native.png "$root/target/gallery-native.png"; fi

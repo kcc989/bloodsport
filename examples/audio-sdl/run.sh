@@ -13,9 +13,9 @@ if [ "$(uname -s)" = Darwin ]; then
     export BLOOD_CC="$work/clang" CC="$work/clang"
 fi
 if [ "${1:-}" = "--installed" ]; then
-    python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
+    tools/cli/bloodsport kit "$work/kit.tar.gz" --with-hosts
     for action in install audit; do
-        python3 scripts/sdk.py "$work/kit.tar.gz" "--$action" "$work/sdk" \
+        tools/cli/bloodsport kit "$work/kit.tar.gz" "--$action" "$work/sdk" \
             --package platform_native --package audio_sdl --package bloodsport.audio >"$work/$action.json"
     done
     mkdir "$work/demo"

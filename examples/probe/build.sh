@@ -6,8 +6,8 @@ output=$PWD/target/probe
 mkdir -p "$output/web"
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
-python3 scripts/sdk.py "$project/sdk.tar.gz"
-python3 scripts/sdk.py "$project/sdk.tar.gz" --install "$project/sdk" --package bs_math --package input
+tools/cli/bloodsport kit "$project/sdk.tar.gz"
+tools/cli/bloodsport kit "$project/sdk.tar.gz" --install "$project/sdk" --package bs_math --package input
 mkdir "$project/app"
 cp examples/probe/*.blood "$project/app"
 cp examples/probe/index.html "$output/web/"

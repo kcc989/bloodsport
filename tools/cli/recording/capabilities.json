@@ -1,0 +1,83 @@
+{
+  "format": "bloodsport.digital-actions.1",
+  "kind": "optional_python_companion",
+  "local_probe": false,
+  "guide": "tools/cli/recording/README.md",
+  "codec": "recording.actions.Map",
+  "observations": {
+    "format": "bloodsport.live-observations.1",
+    "api": "recording.observations.Observer",
+    "max_ticks": 256,
+    "max_fields": 16,
+    "rgb_bytes": 4194304,
+    "timeline": "bloodsport.timeline.1",
+    "max_window": 32,
+    "comparison": {
+      "mode": "exact",
+      "frames": "opt_in",
+      "pins": 2
+    }
+  },
+  "limits": {
+    "max_events": 64,
+    "max_bytes": 16384,
+    "max_ticks": 4096,
+    "max_hz": 240
+  },
+  "hosts": {
+    "native": "linux-x11-sdl2",
+    "browser": "linux-x11-chromium",
+    "other_windows": "unverified",
+    "replay": "no display required"
+  },
+  "permissions": {
+    "recording": "inactive",
+    "start": "explicit_enter",
+    "focus": "required",
+    "blur": "discard",
+    "desktop": false,
+    "raw_keys": false,
+    "text": false,
+    "browser_transport": "loopback"
+  },
+  "pack_flags": [
+    "--with-hosts",
+    "--with-extras"
+  ],
+  "starter": [
+    "tools/cli/bloodsport",
+    "new",
+    "APP",
+    "--kit",
+    "KIT",
+    "--recorder"
+  ],
+  "check": [
+    "python3",
+    "controls.py",
+    "--status"
+  ],
+  "walkthrough": {
+    "guide": "tools/cli/recording/README.md#compare-a-live-take-with-a-replay",
+    "live": [
+      "python3",
+      "controls.py",
+      "--host",
+      "native",
+      "--save",
+      "take.json",
+      "--evidence",
+      "frames"
+    ],
+    "replay": [
+      "python3",
+      "controls.py",
+      "--replay",
+      "take.json",
+      "--evidence",
+      "rebuilt"
+    ],
+    "replay_host": "offline_native",
+    "field": "level"
+  }
+}

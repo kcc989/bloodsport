@@ -42,7 +42,7 @@ The minimal and replay templates use optional helper packages, included
 by `--with-extras`. Neither needs a browser, SDL or GPU.
 
 ```sh
-python3 scripts/sdk.py "$lab/kit.tar.gz" --with-extras
+tools/cli/bloodsport kit "$lab/kit.tar.gz" --with-extras
 "$cli" new "$lab/clock" --template minimal --kit "$lab/kit.tar.gz"
 (
   cd "$lab/clock" || exit
@@ -58,7 +58,7 @@ time passed by `main` from 32 to 48 ms, keeping the tests intact.
 ```sh
 sed -i 's/ticks(32)}/ticks(48)}/' "$lab/clock/app/main.blood"
 (cd "$lab/clock" && blood test app && blood build starter.main -o revised && ./revised)
-python3 scripts/sdk.py "$lab/kit.tar.gz" --audit "$lab/clock/sdk" \
+tools/cli/bloodsport kit "$lab/kit.tar.gz" --audit "$lab/clock/sdk" \
   --package bs_clock > "$lab/clock-audit.json"
 ```
 
@@ -98,7 +98,7 @@ comparison and verify all three resumed ticks against the same trace.
 ```sh
 cp "$lab/original.blood" "$lab/queue/app/main.blood"
 "$cli" replay "$lab/trace.json" --project "$lab/queue" --isolated --from-tick 1
-python3 scripts/sdk.py "$lab/kit.tar.gz" --audit "$lab/queue/sdk" \
+tools/cli/bloodsport kit "$lab/kit.tar.gz" --audit "$lab/queue/sdk" \
   --package bs_replay --package bs_inspector > "$lab/queue-audit.json"
 ```
 

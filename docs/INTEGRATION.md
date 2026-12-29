@@ -12,7 +12,7 @@ Regenerate after merging concurrent additions. Include each new directory
 in [the reuse index](reuse.json) and run `python3 scripts/check-reuse.py`. Declare dependencies and
 minimum grants in each manifest. Add an independent consumer check and
 include portable tests in `scripts/check.sh`. Register new kit packages and
-their host source files in `scripts/sdk.py`. Run `scripts/check-sdk.sh`
+their host source files in `tools/cli/app/kit_sources.blood`. Run `scripts/check-sdk.sh`
 after committing. The combined archive is compared against the tracked
 capability manifests, including nested packages outside the root workspace.
 
@@ -30,9 +30,9 @@ capability manifests, including nested packages outside the root workspace.
 
 ## Resolve dependencies
 
-With the pinned compiler on PATH, run `python3 scripts/package_graph.py`
-for the registered Blood workspace or append one or more package names
-for their transitive dependencies. For example, `python3 scripts/package_graph.py courier`
+With the pinned compiler on PATH, run `tools/cli/bloodsport api --graph`
+for the registered Blood workspace, or add `--package` for one package and its
+transitive dependencies. For example, `tools/cli/bloodsport api --graph --package courier`
 lists the application and seven dependencies. Output includes the version,
 path, dependencies, capabilities and FFI flag that Blood reports. This
 uses the CLI's package discovery and excludes alternate host manifests,
@@ -114,11 +114,11 @@ Run this from the checkout root. It uses a new directory.
 work=$(mktemp -d)
 (
 set -eu
-sdk=$PWD/scripts/sdk.py
-python3 "$sdk" "$work/hosts.tar.gz" --with-hosts
+sdk=$PWD/tools/cli/bloodsport
+"$sdk" kit "$work/hosts.tar.gz" --with-hosts
 cd "$work"
-python3 "$sdk" hosts.tar.gz --install sdk --package character >members.json
-python3 "$sdk" hosts.tar.gz --audit sdk --package character >audit.json
+"$sdk" kit hosts.tar.gz --install sdk --package character >members.json
+"$sdk" kit hosts.tar.gz --audit sdk --package character >audit.json
 python3 - <<'PY'
 import json
 from pathlib import Path

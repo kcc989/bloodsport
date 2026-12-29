@@ -14,7 +14,7 @@ To use your own SDK archive, create an independent directory and run
 the install command from your checkout, replacing both paths.
 
 ```sh
-python3 scripts/sdk.py /path/to/kit.tar.gz --install /path/to/client/sdk \
+tools/cli/bloodsport kit /path/to/kit.tar.gz --install /path/to/client/sdk \
     --package bloodsport.audio --package bloodsport.nav
 ```
 

@@ -5,9 +5,9 @@ dir=$(mktemp -d)
 trap 'rm -rf -- "$dir"' EXIT
 kit="$dir/sdk.tar.gz"
 selection=(--package physics --package bloodsport.nav)
-python3 scripts/sdk.py --with-hosts "$kit"
-python3 scripts/sdk.py --install "$dir/sdk" "${selection[@]}" "$kit"
-python3 scripts/sdk.py --audit "$dir/sdk" "${selection[@]}" "$kit"
+tools/cli/bloodsport kit --with-hosts "$kit"
+tools/cli/bloodsport kit --install "$dir/sdk" "${selection[@]}" "$kit"
+tools/cli/bloodsport kit --audit "$dir/sdk" "${selection[@]}" "$kit"
 cp examples/physics/regions/*.{blood.in,py,mjs,c} "$dir/"
 cd "$dir"
 mkdir -p app

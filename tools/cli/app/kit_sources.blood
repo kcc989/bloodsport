@@ -1,0 +1,361 @@
+/// What a source kit can contain: its packages, and the host files that belong to them.
+namespace bs_cli
+
+/// One package that a kit can have.
+priv struct Offer { name: str, path: str, group: KitGroup }
+
+@derive(Copy)
+priv enum KitGroup {
+    /// In each kit.
+    Core,
+    /// Only a dependency of another package.
+    Internal,
+    /// `--with-extras`
+    Extra,
+    /// `--with-hosts`. These packages call foreign functions.
+    Host,
+}
+
+/// All packages, in the order of the workspace of a kit.
+priv fn offers() -> Vec<Offer> {
+    let rows: Vec<(str, str, KitGroup)> = [
+        ("animation", "packages/animation", .Core), ("assets", "packages/assets", .Core),
+        ("bloodsport.audio", "packages/audio", .Core), ("gfx", "packages/gfx", .Core),
+        ("input", "packages/input", .Core), ("platform", "packages/platform", .Core),
+        ("bloodshot", "backends/bloodshot-core", .Internal), ("audio", "vendor/blood/pkg/audio", .Internal),
+        ("bs_math", "packages/math", .Core), ("bs_scene", "packages/scene", .Core),
+        ("headless", "backends/headless", .Core), ("bbox3d", "packages/bbox3d", .Core),
+        ("bloodsport.nav", "packages/nav", .Core), ("bnav", "packages/bnav", .Internal),
+        ("physics", "packages/physics", .Core), ("character", "packages/physics/character", .Core),
+        ("physical_pose", "packages/physics/rig", .Core),
+        ("bs_clock", "extras/clock", .Extra), ("bs_action", "extras/action", .Extra),
+        ("bs_replay", "extras/replay", .Extra), ("bs_world", "extras/world", .Extra),
+        ("bs_inspector", "tools/inspector", .Extra), ("sensing", "packages/physics/sensing", .Extra),
+        ("platform_native", "backends/platform-native", .Host), ("audio_sdl", "backends/audio-sdl", .Host),
+        ("nav_web", "backends/nav-web", .Host), ("platform_web", "backends/platform-web", .Host),
+    ]
+    [Offer { name: row.0.clone(), path: row.1.clone(), group: row.2 } for row in rows]
+}
+
+/// The option that puts a package in a kit, or `.None` when nobody can select the package.
+priv fn pack_flags(name: str) -> Option<Vec<str>> {
+    for offer in offers() {
+        if offer.name != name { continue }
+        return match offer.group {
+            .Core => .Some([]),
+            .Internal => .None,
+            .Extra => .Some(["--with-extras"]),
+            .Host => .Some(["--with-hosts"]),
+        }
+    }
+    .None
+}
+
+priv fn offer_names(wanted: KitGroup) -> Vec<str> {
+    let out: Vec<str> = []
+    for offer in offers() { if pack_order(offer.group) == pack_order(wanted) { out.push(offer.name.clone()) } }
+    out.sort()
+    out
+}
+
+priv fn pack_order(group: KitGroup) -> u64 {
+    match group { .Core => 0, .Internal => 1, .Extra => 2, .Host => 3 }
+}
+
+priv const REPLAY_LICENSE: str = "extras/replay/LICENSE.bloodshot"
+priv const LINEAR: str = "packages/gfx/bloom_linear.wgsl"
+priv const SHADOW: str = "packages/gfx/shadow.wgsl"
+priv const EFFECT_RECORD: str = "packages/gfx/effects.sources.json"
+priv const READBACK: str = "backends/gfx-web/readback.js"
+priv const COOK_TEXTURE: str = "packages/assets/cook_texture.py"
+
+/// `names` in `folder`.
+priv fn below(folder: str, names: Vec<str>) -> Vec<str> { ["$folder/$name" for name in names] }
+
+priv fn joined(parts: Vec<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in parts { out.append_cloned(part) }
+    out
+}
+
+/// Licenses and records that each kit has. An installation gets those of its packages.
+priv fn notices() -> Vec<str> {
+    joined([
+        ["vendor/blood/LICENSE", "vendor/blood/THIRD-PARTY-NOTICES.md", "vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
+        ["vendor/bloodshot.lock", "vendor/patches/scalar.patch", "backends/bloodshot-core/sources.sha256"],
+        below("packages/audio", ["LICENSE", "reuse.json"]),
+        below("packages/bbox3d", ["LICENSE", "THIRD-PARTY-NOTICES.md", "reuse.json"]),
+        below("packages/bnav", ["LICENSE", "THIRD-PARTY-NOTICES.md", "reuse.json"]),
+        ["packages/nav/reuse.json"],
+    ])
+}
+
+/// The files of the host packages that are not Blood.
+priv fn package_adapters() -> Vec<(str, Vec<str>)> {
+    [
+        ("platform_native", below("backends/platform-native", [
+            "window.c", "window.h", "files.c", "files.h", "files_windows.h", "windows_path.h", "project_read.h", "replace_posix.h",
+            "BLOODSHOT-LICENSE",
+        ])),
+        ("audio_sdl", below("backends/audio-sdl", ["queue.c", "reuse.json"])),
+        ("platform_web", ["backends/platform-web/host.js"]),
+    ]
+}
+
+priv fn audio_web() -> Vec<str> {
+    below("backends/audio-web", ["output.mjs", "output.d.mts", "pcm16.mjs", "pcm16.d.mts", "queue-processor.mjs"])
+}
+
+priv fn triangle_files() -> Vec<str> { ["backends/gfx-web/triangle.js", "vendor/bloodshot/src/linux/geometry.wgsl.inc"] }
+
+/// The filters of the bloom effect. The output shader `LINEAR` came later.
+priv fn bloom_files() -> Vec<str> {
+    below("packages/gfx", ["bloom.wgsl", "bloom_extract.wgsl", "bloom_reduce.wgsl", "bloom_expand.wgsl", "bloom_grade.wgsl"])
+}
+
+/// The pinned sources from which extract_particles.py makes the particles of the effects.
+priv fn effect_inputs() -> Vec<str> {
+    below("vendor/bloodshot/src", [
+        "sim/particles/system.blood", "sim/particles/particles_tests.blood", "core/luma.blood", "mac/shaders/particle.metal.inc",
+    ])
+}
+
+priv fn effect_files() -> Vec<str> {
+    joined([below("packages/gfx", ["particles.wgsl", "decal.wgsl", "extract_particles.py"]), effect_inputs()])
+}
+
+/// A Blood package that needs the packages of bgpu beside it. It is not in the workspace here, and
+/// an installation gets it only when it names the adapter.
+priv fn native_files() -> Vec<str> {
+    below("backends/gfx-native", [
+        "package.blood", "capture.blood", "commands.blood", "list.blood", "lit.blood", "lit_packet.blood", "post.blood", "triangle.blood",
+        "build.sh",
+    ])
+}
+
+/// The same for programs with a window. It also needs the platform_native package.
+priv fn window_files() -> Vec<str> { below("backends/gfx-window", ["package.blood", "screen.blood"]) }
+
+/// The choices of `--gfx-adapter`, without `shaders`.
+priv fn gfx_adapters() -> Vec<(str, Vec<str>)> {
+    let web = "backends/gfx-web"
+    [
+        ("triangle", triangle_files()),
+        ("commands", below(web, ["commands.js", "readback.js"])),
+        ("native", native_files()),
+        ("window", joined([native_files(), window_files()])),
+        ("indexed", below(web, ["list.js", "list.wgsl"])),
+        ("lit", below(web, ["lit.js", "lit.wgsl"])),
+        ("mesh", below(web, ["mesh.js", "mesh.wgsl"])),
+        ("post", below(web, ["post.js", "readback.js"])),
+        ("bloom", joined([bloom_files(), [LINEAR.clone(), SHADOW.clone()]])),
+        ("outline", ["packages/gfx/outline.wgsl", SHADOW.clone()]),
+        ("effects", joined([effect_files(), [EFFECT_RECORD.clone(), SHADOW.clone()]])),
+    ]
+}
+
+/// The parts of the graphics host that a kit has completely or not at all.
+priv fn graphics_families() -> Vec<Vec<str>> {
+    let web = "backends/gfx-web"
+    [
+        below(web, ["list.js", "list.wgsl"]), below(web, ["commands.js"]), below(web, ["lit.js", "lit.wgsl"]),
+        below(web, ["mesh.js", "mesh.wgsl"]), below(web, ["post.js"]), native_files(), window_files(), [SHADOW.clone()], bloom_files(),
+    ]
+}
+
+priv fn is_shader_name(name: str) -> bool {
+    if name.is_empty() || !(name.byte(0) >= 'a' && name.byte(0) <= 'z') { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+/// The shaders in the public folder. Their names are flat, so that each system can store them.
+priv fn public_shaders(paths: Vec<str>) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    for path in paths {
+        if !path.starts_with("packages/gfx/") || !path.ends_with(".wgsl") { continue }
+        if !is_shader_name(path["packages/gfx/".len()..(path.len() - ".wgsl".len())]) { fail problem("invalid public shader path: $path") }
+        out.push(path.clone())
+    }
+    out.sort()
+    out
+}
+
+/// The shaders in the answer of `git ls-tree -rz`.
+priv fn shader_sources(tree: str) -> Vec<str> fails { Problem } {
+    let paths: Vec<str> = []
+    for entry in tree.split("\0") {
+        let tab = entry.find_from("\t", 0) ?? continue
+        let path = entry[(tab + 1)..entry.len()].clone()
+        if !path.ends_with(".wgsl") { continue }
+        if !entry.starts_with("100644 blob ") { fail problem("expected a regular shader source: $path") }
+        paths.push(path)
+    }
+    public_shaders(paths)?
+}
+
+/// The graphics adapters of a kit that has the host files `available`.
+priv fn adapters_for(available: Vec<str>) -> Vec<(str, Vec<str>)> fails { Problem } {
+    let shaders = public_shaders(available)?
+    let out: Vec<(str, Vec<str>)> = []
+    for (name, all) in gfx_adapters() {
+        let paths = all.clone()
+        // The first kits with bloom only had the graded output.
+        if name == "bloom" && !available.contains(LINEAR) { paths.retain { path => path != LINEAR } }
+        if name == "effects" && available.contains(EFFECT_RECORD) && !shaders.is_empty() { shaders.append_cloned(paths) }
+        out.push((name.clone(), paths))
+    }
+    if !shaders.is_empty() { out.push(("shaders", distinct(shaders))) }
+    out
+}
+
+/// `names` in order, each one time.
+priv fn distinct(names: Vec<str>) -> Vec<str> {
+    let out = names.clone()
+    out.sort()
+    out.dedup()
+    out
+}
+
+priv fn absent(files: Map<str, Vec<u8>>, paths: Vec<str>) -> Vec<str> {
+    [path.clone() for path in distinct(paths) if !files.contains(path)]
+}
+
+priv fn need_all(files: Map<str, Vec<u8>>, paths: Vec<str>, subject: str) fails { Problem } {
+    let missing = absent(files, paths)
+    if !missing.is_empty() { fail problem("incomplete $subject: ${std.text.join(missing, ", ")}") }
+}
+
+priv fn has_any(files: Map<str, Vec<u8>>, paths: Vec<str>) -> bool { paths.any { path => files.contains(path) } }
+
+priv fn kit_bytes(files: Map<str, Vec<u8>>, path: str) -> [u8] from { files } fails { Problem } {
+    let .Some(found) = files.get_view(path) else { fail problem("missing $path") }
+    found[0..found.len()]
+}
+
+priv fn kit_text(files: Map<str, Vec<u8>>, path: str) -> str fails { Problem } {
+    let content = kit_bytes(files, path)?
+    try { std.bytes.to_str(content)? } catch { std.Malformed { .. } => fail problem("$path is not UTF-8") }
+}
+
+/// The host files that belong to each package of a kit. An incomplete adapter is refused.
+priv fn host_files(files: Map<str, Vec<u8>>) -> Vec<(str, Vec<str>)> fails { Problem } {
+    let graphics = triangle_files()
+    for family in graphics_families() {
+        if !has_any(files, family) { continue }
+        need_all(files, family, "graphics host")?
+        graphics.append_cloned(family)
+    }
+    let bloom = bloom_files()
+    if files.contains(bloom[0]) && !files.contains(SHADOW) { fail problem("incomplete bloom host: missing shared shadow shader") }
+    if files.contains(LINEAR) {
+        if !files.contains(bloom[0]) { fail problem("incomplete linear bloom host: missing filter shaders") }
+        graphics.push(LINEAR.clone())
+    } else if files.contains("packages/gfx/bloom.blood") {
+        if kit_text(files, "packages/gfx/bloom.blood")?.contains("pub fn bloom_compose(") {
+            fail problem("incomplete linear bloom host: missing composition shader")
+        }
+    }
+    let effects = joined([effect_files(), [EFFECT_RECORD.clone()]])
+    if has_any(files, effects) {
+        need_all(files, joined([effects.clone(), [SHADOW.clone()]]), "effects host")?
+        check_effects(files)?
+        graphics.append_cloned(effects)
+    }
+    if has_any(files, ["packages/gfx/outline.blood", "packages/gfx/outline.wgsl"]) {
+        need_all(files, ["packages/gfx/outline.wgsl", SHADOW.clone()], "outline host")?
+    }
+    graphics.append_move(public_shaders(files.keys())?)
+    if files.contains(READBACK) { graphics.push(READBACK.clone()) }
+    graphics = distinct(graphics)
+    check_imports(files, graphics)?
+
+    let out: Vec<(str, Vec<str>)> = [("gfx", graphics)]
+    for (name, paths) in package_adapters() {
+        for offer in offers() {
+            if offer.name != name || !files.contains("${offer.path}/package.blood") { continue }
+            need_all(files, paths, "$name adapter")?
+            out.push((name.clone(), paths.clone()))
+        }
+    }
+    if files.contains(COOK_TEXTURE) { out.push(("assets", [COOK_TEXTURE.clone()])) }
+    if has_any(files, audio_web()) { out.push(("bloodsport.audio", audio_web())) }
+    out
+}
+
+/// The record of the effects must name the pinned revision and the digests of its inputs.
+priv fn check_effects(files: Map<str, Vec<u8>>) fails { Problem } {
+    let record = parse(kit_text(files, EFFECT_RECORD)?)?
+    let pins: Map<str, str> = Map.new()
+    for line in kit_text(files, "vendor/bloodshot.lock")?.split("\n") {
+        let cut = line.find_from("=", 0) ?? continue
+        pins.insert(line[0..cut].clone(), line[(cut + 1)..line.len()].clone())
+    }
+    let source = pins.lookup("source") ?? ""
+    if source.ends_with(".git") { source = source[0..(source.len() - 4)].clone() }
+    let named: Vec<str> = [item.as_str() ?? "" for item in items(record, "notices")]
+    let good = named == ["vendor/bloodshot/LICENSE", "vendor/bloodshot/${pins.lookup("notices") ?? ""}"]
+        && text(record, "revision") == (pins.lookup("revision") ?? "") && text(record, "license") == (pins.lookup("license") ?? "")
+        && text(record, "upstream") == source && absent(files, named).is_empty()
+    let digests: Map<str, str> = Map.new()
+    for item in items(record, "components") { digests.insert("vendor/bloodshot/${text(item, "path")}", text(item, "sha256")) }
+    good = good && digests.len() == effect_inputs().len()
+    for path in effect_inputs() { good = good && digests.lookup(path) == Option.Some(digest_of(kit_bytes(files, path)?)?) }
+    if !good { fail problem("effects provenance mismatch") }
+}
+
+/// Each script must find the scripts beside it that it imports.
+priv fn check_imports(files: Map<str, Vec<u8>>, graphics: Vec<str>) fails { Problem } {
+    for path in graphics {
+        if !path.ends_with(".js") { continue }
+        for name in local_imports(kit_text(files, path)?) {
+            if !graphics.contains("backends/gfx-web/$name") { fail problem("unpackaged graphics import: $path requires $name") }
+        }
+    }
+}
+
+/// The names after `./` that a script imports.
+priv fn local_imports(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 1
+    while true {
+        let start = source.find_from("./", from) ?? return out
+        from = start + 2
+        let quote = source.byte(start - 1)
+        if quote != '"' && quote != '\'' { continue }
+        let before = start - 1
+        while before > 0 && " \t\r\n".contains(source[(before - 1)..before]) { before -= 1 }
+        if !source[0..before].ends_with("from") && !source[0..before].ends_with("import") { continue }
+        let end = from
+        while end < source.len() && source.byte(end) != '"' && source.byte(end) != '\'' { end += 1 }
+        if end > from && end < source.len() { out.push(source[from..end].clone()) }
+    }
+    out
+}
+
+/// The host files as JSON: a digest for each path of each package.
+priv fn host_lock(files: Map<str, Vec<u8>>, hosts: Vec<(str, Vec<str>)>) -> std.json.Value fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = []
+    for (name, paths) in hosts {
+        let digests: Vec<(str, std.json.Value)> = []
+        for path in paths { digests.push((path.clone(), word(digest_of(kit_bytes(files, path)?)?))) }
+        rows.push((name.clone(), facts(digests)))
+    }
+    facts(rows)
+}
+
+/// The Blood sources of the packages in the folders `members`. A folder with its own manifest is
+/// another package.
+priv fn package_sources(files: Map<str, Vec<u8>>, members: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in files.keys() {
+        if !path.ends_with(".blood") { continue }
+        let folder = std.path.parent(path) ?? ""
+        while folder != "" && folder != "." && !files.contains("$folder/package.blood") { folder = std.path.parent(folder) ?? "" }
+        if members.contains(folder) { out.push(path.clone()) }
+    }
+    out
+}

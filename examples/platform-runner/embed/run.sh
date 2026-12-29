@@ -30,9 +30,9 @@ sdk=$root
 if [[ ${1:-} == --installed-check || ${1:-} == --installed-soak ]]; then
     sdk=$work/sdk
     selection=(--package platform_native --package platform_web --package audio_sdl --package bloodsport.audio --package gfx --gfx-adapter indexed)
-    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
-    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
-    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
+    "$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --with-hosts
+    "$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
+    "$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
 fi
 cp -R "$sdk"/packages/{input,platform} "$work/"
 cp -R "$base"/../external/{bridge,model} "$work/"

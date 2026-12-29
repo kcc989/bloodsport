@@ -13,7 +13,7 @@ Both recording paths use Chromium during verification.
 lab=$(mktemp -d)
 cli=tools/cli/bloodsport
 rail=tools/cli/rail
-python3 scripts/sdk.py "$lab/sdk.tar.gz" --with-extras
+tools/cli/bloodsport kit "$lab/sdk.tar.gz" --with-extras
 "$cli" new "$lab/app" --template rail --kit "$lab/sdk.tar.gz"
 "$cli" test --project "$lab/app" --isolated
 python3 "$rail/console.py" "$lab/app" "$lab/take" --host native

@@ -10,9 +10,9 @@ trap 'rm -rf "$stage"' EXIT
 kit=$stage/kit.tar.gz
 export RIG_SDK="$stage/install"
 selection=(--package gfx --package animation --package assets --gfx-adapter lit --gfx-adapter native)
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$RIG_SDK" "${selection[@]}"
-python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/before"
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$RIG_SDK" "${selection[@]}"
+tools/cli/bloodsport kit "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/before"
 mkdir -p "$stage/project/examples/skin"
 cp -R examples/rig-view "$stage/project/examples/"
 cp examples/skin/fixture.py "$stage/project/examples/skin/"
@@ -41,5 +41,5 @@ fi
     RIG_CPU=1 RIG_LOW=1 examples/rig-view/native.sh
     python3 examples/rig-view/check_web.py --compare --cpu --low
 )
-python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/after"
+tools/cli/bloodsport kit "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/after"
 cmp "$stage/before" "$stage/after"

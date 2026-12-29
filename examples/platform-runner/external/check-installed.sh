@@ -7,7 +7,7 @@ root=$(cd "$base/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/Pulse app"
-python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
+"$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --with-hosts
 "$base/stage.sh" "$app" --kit "$work/kit.tar.gz"
 printf J6 >"$app/pulse.cfg"
 CHROMIUM="${CHROMIUM:-/usr/bin/chromium}" "$app/run.sh" check
@@ -21,6 +21,6 @@ CHROMIUM="${CHROMIUM:-/usr/bin/chromium}" "$app/run.sh" check
 )
 printf J6 | cmp - "$app/pulse.cfg"
 cmp "$app/sdk/backends/platform-web/host.js" "$app/public/host.js"
-python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$app/sdk" \
+"$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --audit "$app/sdk" \
     --package headless --package platform_native --package platform_web
 echo 'Installed Pulse passed with the remap intact and SDK unchanged'

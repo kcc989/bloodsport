@@ -74,9 +74,9 @@ stage=$(mktemp -d)
 kit="$stage/bloodsport.tar.gz"
 export FIELD_SDK="$stage/field"
 selection=(--package gfx --gfx-adapter commands --gfx-adapter shaders)
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$FIELD_SDK" "${selection[@]}"
-python3 scripts/sdk.py "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/before"
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$FIELD_SDK" "${selection[@]}"
+tools/cli/bloodsport kit "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/before"
 mkdir -p "$stage/project/examples/draw"
 cp -R examples/draw/field "$stage/project/examples/draw/"
 (
@@ -86,7 +86,7 @@ cp -R examples/draw/field "$stage/project/examples/draw/"
   python3 examples/draw/field/helios_report.py target/helios.log
   python3 examples/draw/field/check.py --helios
 )
-python3 scripts/sdk.py "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/after"
+tools/cli/bloodsport kit "$kit" --audit "$FIELD_SDK" "${selection[@]}" >"$stage/after"
 cmp "$stage/before" "$stage/after"
 python3 -m http.server 8765 --bind 127.0.0.1 --directory "$stage/project/target/field/web"
 ```

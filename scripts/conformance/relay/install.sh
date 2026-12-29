@@ -15,8 +15,8 @@ args=()
 for package in gfx assets animation physics bloodsport.nav platform_web bloodsport.audio; do
     args+=(--package "$package")
 done
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$project/sdk" "${args[@]}"
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$project/sdk" "${args[@]}"
 mkdir -p "$project/app" "$project/examples/relay"
 cp examples/relay/package.web "$project/app/package.blood"
 cp scripts/conformance/relay/{support,pressure}.blood examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$project/app"
@@ -43,7 +43,7 @@ members = ["app", *("sdk/" + pkg["path"] for pkg in packages.values())]
     'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
 PY
 "$project/build.sh"
-python3 scripts/sdk.py "$kit" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
+tools/cli/bloodsport kit "$kit" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
 python3 "$project/examples/relay/check_web.py"
 if [[ ${2:-} == --pressure ]]; then
     python3 "$project/examples/relay/pressure.py"

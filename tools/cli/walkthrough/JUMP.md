@@ -25,7 +25,7 @@ cd "$lab"
 cat summary.json
 ```
 
-The runner packs the host sources with `scripts/sdk.py --with-hosts`, runs
+The runner packs the host sources with `tools/cli/bloodsport kit --with-hosts`, runs
 `bloodsport new reference --template physics --kit hosts.tar.gz` and copies
 the installation to `working/`. It keeps both editable projects. Diagnosis
 uses the checkout CLI, a temporary loopback server, a controlled Chromium

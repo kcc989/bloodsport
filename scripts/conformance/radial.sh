@@ -15,9 +15,9 @@ export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}
 python3 -c 'from playwright.sync_api import sync_playwright'
 mkdir -- "$out"
 kit=$out/kit.tar.gz
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$out/sdk" --package physics
-audit() { python3 scripts/sdk.py "$kit" --audit "$out/sdk" --package physics; }
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$out/sdk" --package physics
+audit() { tools/cli/bloodsport kit "$kit" --audit "$out/sdk" --package physics; }
 audit > "$out/before.json"
 mkdir "$out/app" "$out/web"
 cp examples/physics/{rope,spring,radial,rig}.blood "$out/app/"

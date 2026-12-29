@@ -41,7 +41,7 @@ BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh
 lab=$(mktemp -d)
 scripts/conformance/causeway/install.sh "$lab/trip" --web
 python3 "$lab/trip/browser.py" --overlap 400 > "$lab/trip/paired.json"
-python3 scripts/sdk.py "$lab/trip/kit.tar.gz" --audit "$lab/trip/sdk" \
+tools/cli/bloodsport kit "$lab/trip/kit.tar.gz" --audit "$lab/trip/sdk" \
   --package physics --package bloodsport.nav --package assets \
   | cmp - "$lab/trip/after.json"
 ```

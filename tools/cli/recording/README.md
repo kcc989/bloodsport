@@ -12,7 +12,7 @@ cli="$PWD/tools/cli/bloodsport"
 "$cli" describe
 "$cli" api --guide --package bs_clock --symbol bs_clock.advance
 lab=$(mktemp -d)
-python3 scripts/sdk.py "$lab/sdk.tar.gz" --with-hosts --with-extras
+tools/cli/bloodsport kit "$lab/sdk.tar.gz" --with-hosts --with-extras
 "$cli" --diagnostics "$lab/create.json" new "$lab/meter" --kit "$lab/sdk.tar.gz" --recorder
 cd "$lab/meter"
 blood test
@@ -143,7 +143,7 @@ adapters and leaves the application workspace and SDK lock untouched.
 
 ```sh
 lab=$(mktemp -d)
-python3 scripts/sdk.py "$lab/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$lab/kit.tar.gz" --with-hosts
 python3 tools/cli/recording/install.py "$lab/kit.tar.gz" "$lab/input"
 python3 "$lab/input/tools/cli/recording/verify.py"
 ```
@@ -197,7 +197,7 @@ adapters. Use the checkout for general CLI commands.
 
 ```sh
 lab=$(mktemp -d)
-python3 scripts/sdk.py "$lab/sdk.tar.gz" --with-hosts --with-extras
+tools/cli/bloodsport kit "$lab/sdk.tar.gz" --with-hosts --with-extras
 tools/cli/bloodsport new "$lab/rail" --template rail --kit "$lab/sdk.tar.gz"
 scripts/conformance/studio/install.sh "$lab/studio"
 python3 tools/cli/recording/install.py "$lab/sdk.tar.gz" "$lab/input" \

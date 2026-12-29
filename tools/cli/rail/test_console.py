@@ -27,7 +27,7 @@ class Console(unittest.TestCase):
                 return subprocess.run(list(map(str, args)), cwd=tmp, check=True, timeout=300,
                                       stdout=subprocess.PIPE, text=True).stdout
 
-            run(sys.executable, CLI.parents[1]/"scripts/sdk.py", "sdk.tar.gz", "--with-hosts", "--with-extras")
+            run(CLI/"bloodsport", "kit", "sdk.tar.gz", "--with-hosts", "--with-extras")
             run(CLI/"bloodsport", "new", "app", "--template", "rail", "--kit", "sdk.tar.gz")
             run(sys.executable, CLI/"recording/install.py", "sdk.tar.gz", "input", "--example", "rail")
             installed = Path(tmp)/"input/tools/cli"

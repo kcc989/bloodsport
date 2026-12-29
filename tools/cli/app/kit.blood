@@ -1,0 +1,410 @@
+/// `bloodsport kit`: source kits of committed SDK packages, and installations from them.
+namespace bs_cli
+
+priv const KIT_FOLDER: str = "bloodsport/"
+priv const KIT_TOOLCHAIN: str = "0.0.25"
+priv const KIT_LIMIT: u64 = 33_554_432
+
+/// The packages and graphics adapters of one installation.
+priv struct Selection { packages: Vec<str>, adapters: Vec<str> }
+
+/// A checked kit.
+priv struct Kit {
+    /// By path, without the folder of the archive.
+    files: Map<str, Vec<u8>>,
+    lock: std.json.Value,
+    graph: Map<str, Node>,
+    /// Empty for a kit without `--with-hosts`.
+    hosts: Vec<(str, Vec<str>)>,
+    /// The digest of the archive.
+    digest: str,
+}
+
+/// The files of one installation, and the folders of its packages.
+priv struct Installation { files: Map<str, Vec<u8>>, members: Vec<str> }
+
+priv fn check_choices(selection: Selection) fails { Problem } {
+    let names: Vec<str> = joined([offer_names(.Core), offer_names(.Extra), offer_names(.Host)])
+    names.sort()
+    for name in selection.packages {
+        if !names.contains(name) { fail misuse("unknown package $name: use ${std.text.join(names, ", ")}") }
+    }
+    let adapters: Vec<str> = [adapter.0.clone() for adapter in gfx_adapters()]
+    adapters.push("shaders")
+    adapters.sort()
+    for name in selection.adapters {
+        if !adapters.contains(name) { fail misuse("unknown graphics adapter $name: use ${std.text.join(adapters, ", ")}") }
+    }
+}
+
+/// Runs Git in `root` and returns its output.
+priv fn git(root: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command("git")
+    for arg in args { std.sys.arg(mut command, arg) }
+    std.sys.in_dir(mut command, root)
+    command.stderr = .Inherit
+    let out = try { std.sys.Process.run_status(command)? } catch { e => fail unusable(e) }
+    if exit_number(out.status) != 0 { fail problem("git ${args[0]} failed") }
+    out.stdout.clone()
+}
+
+/// The packages `chosen` as the compiler sees the sources in `files`.
+priv fn describe_sources(files: Map<str, Vec<u8>>, chosen: Vec<Offer>) -> Map<str, Node> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let stage = scratch.path().clone()
+    for path in files.keys() {
+        if path.ends_with(".blood") { save_bytes("$stage/$path", kit_bytes(files, path)?)? }
+    }
+    if !answer_of("blood", ["--version"], stage)?.starts_with(TOOLCHAIN) { fail problem("expected Blood $KIT_TOOLCHAIN") }
+    let packages: Vec<Package> = []
+    for offer in chosen { packages.push(package_info(stage, offer.name)?) }
+    let graph = package_graph(packages)?
+    check_graph(graph)?
+    for offer in chosen {
+        let .Some(node) = graph.get_view(offer.name) else { fail problem("missing ${offer.name}") }
+        if node.path != offer.path || node.allow_ffi != (offer.group is .Host) {
+            fail problem("unexpected source or FFI requirement for ${offer.name}")
+        }
+    }
+    graph
+}
+
+/// Writes a new file and the folders above it.
+priv fn save_bytes(path: str, content: [u8]) needs { std.sys.Fs } fails { Problem } {
+    make_folder(std.path.parent(path) ?? ".")?
+    save_new_bytes(path, content)?
+}
+
+/// The checksums of `files` in the format of sha256sum.
+priv fn checksums(files: Map<str, Vec<u8>>) -> str fails { Problem } {
+    let out = ""
+    for path in distinct(files.keys()) { out.push("${digest_of(kit_bytes(files, path)?)?}  $path\n") }
+    out
+}
+
+/// JSON with sorted keys and indentation.
+priv fn sorted_json(value: std.json.Value) -> str fails { Problem } { pretty(parse(canonical(value))?)? }
+
+priv fn is_kit_path(path: str) -> bool {
+    if path.is_empty() || path.byte(0) == '.' { return false }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if !is_name_byte(c) && c != '.' && c != '-' && c != '/' { return false }
+    }
+    for part in path.split("/") { if part == "" || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn is_lower_hex(content: str, size: u64) -> bool {
+    if content.len() != size { return false }
+    for i in 0..size {
+        let c = content.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+/// The files of an archive. A path that could leave the folder of an installation is refused.
+priv fn unpack_kit(archive: [u8]) -> Map<str, Vec<u8>> fails { Problem } {
+    let content = try { std.compress.gzip.decompress(archive, 2 * KIT_LIMIT)? } catch { _ => fail problem("invalid kit archive") }
+    let files: Map<str, Vec<u8>> = Map.new()
+    let total: u64 = 0
+    for entry in read_tar(content)? {
+        total += entry.data.len()
+        let path = if entry.name.starts_with(KIT_FOLDER) { entry.name[KIT_FOLDER.len()..entry.name.len()].clone() } else { "" }
+        if !entry.regular || !is_kit_path(path) || files.contains(path) || total > KIT_LIMIT || files.len() >= 4096 {
+            fail problem("invalid kit member: ${entry.name}")
+        }
+        files.insert(path, entry.data.clone())
+    }
+    files
+}
+
+/// The packages that the sources of a kit must have.
+priv fn offered_by(files: Map<str, Vec<u8>>, with_hosts: bool) -> Vec<Offer> fails { Problem } {
+    // The first kits did not have these packages.
+    let later: Vec<str> = ["bs_math", "bs_scene", "headless", "bbox3d", "bloodsport.nav", "bnav", "physics", "character", "physical_pose",
+        "bs_inspector", "sensing"]
+    let extras = offers().any { offer => offer.group is .Extra && files.contains("${offer.path}/package.blood") }
+    if extras && !files.contains(REPLAY_LICENSE) { fail problem("missing replay license") }
+    let out: Vec<Offer> = []
+    for offer in offers() {
+        let present = files.contains("${offer.path}/package.blood")
+        let expected = match offer.group {
+            .Core | .Internal => present || !later.contains(offer.name),
+            .Extra => extras && (present || !later.contains(offer.name)),
+            .Host => with_hosts && present,
+        }
+        if expected { out.push(offer.clone()) }
+    }
+    out
+}
+
+/// Reads a kit and checks its checksums, its host files and its packages.
+priv fn open_kit(path: str) -> Kit needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let archive = try { std.sys.Fs.read(path)? } catch { e => fail unusable(e) }
+    let files = unpack_kit(archive)?
+    let sums = kit_text(files, "SHA256SUMS")?
+    let _ = files.remove("SHA256SUMS")
+    if sums != checksums(files)? { fail problem("kit checksum mismatch") }
+    let lock = parse(kit_text(files, "sdk.lock.json")?)?
+    let format = whole(lock, "format") ?? 0
+    if format != 1 && format != 2 { fail problem("incompatible kit format") }
+    let hosts: Vec<(str, Vec<str>)> = []
+    let chosen = offered_by(files, format == 2)?
+    if format == 2 {
+        hosts = host_files(files)?
+        if canonical(host_lock(files, hosts)?) != canonical(member(lock, "hosts")?) { fail problem("host source lock mismatch") }
+    }
+    if text(lock, "toolchain") != KIT_TOOLCHAIN || kit_text(files, "workspace.blood")? != workspace_manifest([offer.path.clone() for offer in chosen])
+        || !is_lower_hex(text(lock, "revision"), 40) {
+        fail problem("incompatible kit format or Blood version")
+    }
+    let graph = describe_sources(files, chosen)?
+    if canonical(graph_json(graph, distinct(graph.keys()))) != canonical(member(lock, "packages")?) {
+        fail problem("kit graph differs from compiler metadata")
+    }
+    Kit { files, lock, graph, hosts, digest: digest_of(archive)? }
+}
+
+/// The host files of `package`.
+priv fn hosts_of(kit: Kit, package: str) -> Vec<str> {
+    for (name, paths) in kit.hosts { if name == package { return paths.clone() } }
+    []
+}
+
+/// `bloodsport kit KIT --inventory`
+priv fn kit_inventory(path: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let kit = open_kit(path)?
+    let graphics = hosts_of(kit, "gfx")
+    let selectable: Vec<str> = []
+    for name in distinct(kit.graph.keys()) { if pack_flags(name).is_some() { selectable.push(name.clone()) } }
+    let adapters: Vec<str> = []
+    for (name, paths) in adapters_for(graphics)? { if paths.all({ path => graphics.contains(path) }) { adapters.push(name.clone()) } }
+    sorted_json(facts([
+        ("format", member(kit.lock, "format")?.to_owned()), ("revision", word(text(kit.lock, "revision"))),
+        ("toolchain", word(text(kit.lock, "toolchain"))), ("packages", graph_json(kit.graph, kit.graph.keys())),
+        ("selectable", words(selectable)), ("hosts", words(distinct([host.0.clone() for host in kit.hosts]))),
+        ("gfx_adapters", words(distinct(adapters))),
+    ]))?.trim().clone()
+}
+
+/// Packages that the kit does not have. The report names the options that put them in a kit.
+priv fn unavailable(missing: Vec<str>) -> Problem {
+    let flags: Vec<str> = []
+    for name in missing { flags.append_move(pack_flags(name) ?? []) }
+    flags = distinct(flags)
+    let advice = if flags.is_empty() { "from a newer checkout" } else { "with ${std.text.join(flags, " ")}" }
+    Problem {
+        message: "package unavailable in this kit: ${std.text.join(missing, ", ")}. Repack $advice", code: "missing_package",
+        details: facts([("missing", words(missing)), ("pack_flags", words(flags))]),
+    }
+}
+
+/// The files that `selection` installs from a kit.
+priv fn select_from(kit: Kit, selection: Selection) -> Installation fails { Problem } {
+    let with_hosts = !kit.hosts.is_empty()
+    let roots = distinct(selection.packages)
+    if roots.is_empty() {
+        if with_hosts { fail problem("host kits require explicit --package selection") }
+        roots = [name.clone() for name in offer_names(.Core) if kit.graph.contains(name)]
+    }
+    let missing: Vec<str> = [name.clone() for name in roots if !kit.graph.contains(name)]
+    if !missing.is_empty() { fail unavailable(missing) }
+    let chosen = closure(kit.graph, roots)?
+    let members: Vec<str> = []
+    for name in chosen { if kit.graph.get_view(name) is .Some(node) { members.push(node.path.clone()) } }
+
+    let paths = package_sources(kit.files, members)
+    paths.push("SOURCE.txt")
+    for notice in notices() {
+        let shared = !notice.starts_with("packages/") && !notice.starts_with("backends/")
+        if shared || members.any({ folder => notice.starts_with("$folder/") }) { paths.push(notice.clone()) }
+    }
+    if chosen.contains("bs_replay") { paths.push(REPLAY_LICENSE.clone()) }
+    let lock = kit.lock.clone()
+    let hosts: Vec<(str, Vec<str>)> = []
+    for (name, all) in kit.hosts {
+        if !chosen.contains(name) { continue }
+        let sources = all.clone()
+        if name == "gfx" {
+            let native = joined([native_files(), window_files()])
+            // Without the packages of bgpu, these stop the workspace of the caller from compiling.
+            if selection.adapters.is_empty() { sources.retain { path => !native.contains(path) } } else { sources = adapter_files(kit, selection.adapters)? }
+        }
+        paths.append_cloned(sources)
+        hosts.push((name.clone(), sources))
+    }
+    if !selection.adapters.is_empty() {
+        if !with_hosts || !roots.contains("gfx") { fail problem("--gfx-adapter requires --package gfx and a --with-hosts archive") }
+        lock = with_member(lock, "gfx_adapters", words(distinct(selection.adapters)))
+    }
+    if with_hosts { lock = with_member(lock, "hosts", host_lock(kit.files, hosts)?) }
+    lock = with_member(lock, "packages", graph_json(kit.graph, chosen))
+    lock = with_member(lock, "requested", words(roots))
+    lock = with_member(lock, "archive_sha256", word(kit.digest))
+
+    let files: Map<str, Vec<u8>> = Map.new()
+    for path in distinct(paths) { files.insert(path.clone(), kit_bytes(kit.files, path)?.to_vec()) }
+    seal(mut files, lock)?
+    Installation { files, members }
+}
+
+/// Adds the lock and the checksums.
+priv fn seal(mut files: Map<str, Vec<u8>>, lock: std.json.Value) fails { Problem } {
+    files.insert("sdk.lock.json", std.bytes.of_str(sorted_json(lock)?))
+    let sums = checksums(files)?
+    files.insert("SHA256SUMS", std.bytes.of_str(sums))
+}
+
+/// The host files of the graphics adapters `names`.
+priv fn adapter_files(kit: Kit, names: Vec<str>) -> Vec<str> fails { Problem } {
+    let available = hosts_of(kit, "gfx")
+    let known = adapters_for(available)?
+    let paths: Vec<str> = []
+    for name in names {
+        let found = false
+        for (adapter, sources) in known {
+            if adapter != name { continue }
+            found = true
+            paths.append_cloned(sources)
+        }
+        if !found { fail problem("graphics shaders unavailable in this kit") }
+    }
+    paths = distinct(paths)
+    let missing: Vec<str> = [path.clone() for path in paths if !available.contains(path)]
+    if !missing.is_empty() { fail problem("graphics sources unavailable in this kit: ${std.text.join(missing, ", ")}") }
+    check_imports(kit.files, paths)?
+    paths
+}
+
+/// Installs `selection` in the new folder `target`, and returns the folders of its packages.
+priv fn install(kit: Kit, target: str, selection: Selection) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    refuse_existing(target)?
+    let chosen = select_from(kit, selection)?
+    let place = settled(target)?
+    let stage = open_stage(place)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/sdk"
+    for path in chosen.files.keys() { save_bytes("$staged/$path", kit_bytes(chosen.files, path)?)? }
+    publish(staged, place)?
+    let folder = std.path.file_name(place) ?? ""
+    ["$folder/$path" for path in chosen.members]
+}
+
+/// Fails when `path` exists, also when it is a link to nothing.
+priv fn refuse_existing(path: str) needs { std.sys.Fs } fails { Problem } {
+    if try { let _ = std.sys.Fs.stat(path)?; true } catch { std.sys.IoError { .. } => false } { fail problem("destination already exists: $path") }
+}
+
+/// Compares the installation in `folder` with a new selection from the kit. Returns its lock.
+priv fn check_installation(kit: Kit, folder: str, selection: Selection) -> str needs { std.sys.Fs } fails { Problem } {
+    let kind = try { std.sys.Fs.stat(folder)?.kind } catch { e => fail unusable(e) }
+    if !(kind is .Dir) { fail problem("expected an installed SDK directory") }
+    let chosen = select_from(kit, selection)?
+    let found = files_below(folder, "unexpected installation entry: a link or a special file")?
+    for path in found { if !chosen.files.contains(path) { fail problem("unexpected installation entry: $path") } }
+    for path in distinct(chosen.files.keys()) {
+        let good = found.contains(path)
+        if good {
+            let content = try { std.sys.Fs.read("$folder/$path")? } catch { e => fail unusable(e) }
+            good = std.bytes.eq(content, kit_bytes(chosen.files, path)?)
+        }
+        if !good { fail problem("installed source or lock differs: $path") }
+    }
+    kit_text(chosen.files, "sdk.lock.json")?.trim().clone()
+}
+
+/// Packs the committed sources of this checkout in the new file `output`.
+priv fn pack_kit(root: str, output: str, with_hosts: bool, with_extras: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    refuse_existing(output)?
+    let revision = git(root, ["rev-parse", "HEAD"])?.trim().clone()
+    let chosen: Vec<Offer> = []
+    for offer in offers() {
+        let wanted = match offer.group { .Core | .Internal => true, .Extra => with_extras, .Host => with_hosts }
+        if wanted { chosen.push(offer.clone()) }
+    }
+    let members: Vec<str> = [offer.path.clone() for offer in chosen]
+    let others = notices()
+    if with_extras { others.push(REPLAY_LICENSE.clone()) }
+    let shaders: Vec<str> = []
+    if with_hosts {
+        shaders = shader_sources(git(root, ["ls-tree", "-rz", revision.clone(), "packages/gfx"])?)?
+        others.append_move(committed_hosts(root, revision, shaders)?)
+    }
+    let files = snapshot(root, revision, members, distinct(others))?
+    for path in notices() { let _ = kit_bytes(files, path)? }
+    for folder in members { let _ = kit_bytes(files, "$folder/package.blood")? }
+    if with_hosts {
+        if public_shaders(files.keys())? != shaders { fail problem("public shaders missing from source snapshot") }
+        files.insert(EFFECT_RECORD.clone(), std.bytes.of_str(effect_record(git(root, ["show", "$revision:examples/draw/reuse.json"])?)?))
+    }
+    files.insert("workspace.blood", std.bytes.of_str(workspace_manifest(members)))
+    files.insert("SOURCE.txt", std.bytes.of_str("""
+        https://github.com/kcc989/bloodsport/tree/$revision
+        Local evaluation only. No project-wide redistribution license has been selected.
+        Upstream licenses and notices in vendor/ apply to the corresponding sources.
+        Requires Blood $KIT_TOOLCHAIN. Run blood check from the workspace root.
+
+        """))
+    let graph = describe_sources(files, chosen)?
+    let lock = facts([
+        ("format", count(if with_hosts { 2 } else { 1 })), ("toolchain", word(KIT_TOOLCHAIN)), ("revision", word(revision)),
+        ("packages", graph_json(graph, graph.keys())),
+    ])
+    if with_hosts { lock = with_member(lock, "hosts", host_lock(files, host_files(files)?)?) }
+    seal(mut files, lock)?
+    let archive: Vec<u8> = []
+    for path in distinct(files.keys()) { add_to_tar(mut archive, "$KIT_FOLDER$path", kit_bytes(files, path)?)? }
+    end_tar(mut archive)
+    let packed = std.compress.gzip.compress(archive)
+    save_new_bytes(output, packed)?
+    "$revision ${digest_of(packed)?} $output"
+}
+
+/// The host files of `--with-hosts`. Each shader of the browser host must belong to an adapter.
+priv fn committed_hosts(root: str, revision: str, shaders: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    let out = joined([shaders.clone(), audio_web(), effect_files(), [COOK_TEXTURE.clone()]])
+    for (_, paths) in package_adapters() { out.append_cloned(paths) }
+    for (_, paths) in gfx_adapters() { out.append_cloned(paths) }
+    // The packer writes this record itself.
+    out.retain { path => path != EFFECT_RECORD }
+    let unknown: Vec<str> = []
+    for path in git(root, ["ls-tree", "-r", "--name-only", revision.clone(), "backends/gfx-web"])?.split("\n") {
+        if path.ends_with(".wgsl") && !out.contains(path) { unknown.push(path.clone()) }
+    }
+    if !unknown.is_empty() { fail problem("register browser shaders with their adapters: ${std.text.join(unknown, ", ")}") }
+    out
+}
+
+/// The committed Blood sources of the packages in `members`, and the files `others`.
+priv fn snapshot(root: str, revision: str, members: Vec<str>, others: Vec<str>) -> Map<str, Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let place = "${scratch.path()}/snapshot.tar"
+    let args: Vec<str> = ["archive", "--format=tar", "--output=$place", revision.clone()]
+    args.append_cloned(members)
+    args.append_cloned(others)
+    let _ = git(root, args)?
+    let files: Map<str, Vec<u8>> = Map.new()
+    for entry in read_tar(try { std.sys.Fs.read(place)? } catch { e => fail unusable(e) })? {
+        if entry.regular && (entry.name.ends_with(".blood") || others.contains(entry.name)) { files.insert(entry.name.clone(), entry.data.clone()) }
+    }
+    // A package that is not in the table stays out of the kit.
+    let wanted = package_sources(files, members)
+    files.retain { path, _ => wanted.contains(path) || others.contains(path) }
+    files
+}
+
+/// The part of the sources record of the draw example that belongs to the effects.
+priv fn effect_record(source: str) -> str fails { Problem } {
+    let record = parse(source)?
+    let inputs = effect_inputs()
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in ["upstream", "revision", "license", "notices"] { rows.push((key.clone(), member(record, key)?.to_owned())) }
+    let components = items(record, "components")
+    components.retain { item => inputs.contains("vendor/bloodshot/${text(item, "path")}") }
+    rows.push(("components", array(components)))
+    sorted_json(facts(rows))?
+}

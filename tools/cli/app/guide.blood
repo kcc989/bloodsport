@@ -1,0 +1,142 @@
+/// `bloodsport api --guide` and `--graph`: what an agent needs to select packages.
+namespace bs_cli
+
+/// Each selected package with all packages that it needs.
+priv fn show_graph(root: str, query: Query) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if query.symbol.is_some() || query.search.is_some() || query.examples { fail problem("use --graph with optional --package") }
+    let graph = package_graph(packages(root)?)?
+    check_graph(graph)?
+    let roots: Vec<str> = if query.package is .Some(name) { [name.clone()] } else { graph.keys() }
+    sorted_json(graph_json(graph, closure(graph, roots)?))?.trim().clone()
+}
+
+/// Runs `blood --json ARGS` in `root` also when the compiler refuses, and returns its answer.
+priv fn ask_anyway(root: str, args: Vec<str>) -> (bool, std.json.Value) needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command("blood")
+    std.sys.arg(mut command, "--json")
+    for arg in args { std.sys.arg(mut command, arg) }
+    std.sys.in_dir(mut command, root)
+    let out = try { std.sys.Process.run_status(command)? } catch { e => fail unusable(e) }
+    (exit_number(out.status) == 0, std.json.Value.parse(out.stdout) ?? .Null)
+}
+
+/// The number of tests of the package in the folder `path`, or `.None` when Blood cannot list them.
+priv fn listed_tests(root: str, path: str) -> Option<u64> needs { std.sys.Process } fails { Problem } {
+    let (good, answer) = ask_anyway(root, ["test", "./$path", "--list"])?
+    if good && is_true(answer, "ok") { return whole(answer, "listed") }
+    let refusals = items(answer, "refusals")
+    if refusals.len() == 1 && text(refusals[0], "why") == "no matching tests" { return .Some(0) }
+    .None
+}
+
+/// The table of tested hosts in the documentation of this checkout. It is not a probe.
+priv fn host_matrix(checkout: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let path = "docs/VALIDATION.md"
+    let rows: Vec<std.json.Value> = []
+    let inside = false
+    for line in read_text("$checkout/$path")?.split("\n") {
+        if line.starts_with("## ") { inside = line == "## Platform compatibility" }
+        if !inside || !line.starts_with("| ") { continue }
+        let cells: Vec<str> = [cell.trim().clone() for cell in line.split("|")]
+        if cells.len() != 6 { fail problem("invalid platform compatibility table") }
+        if cells[1] == "Host" || cells[1] == "---" { continue }
+        rows.push(facts([("host", word(cells[1])), ("exercised", word(cells[2])), ("repeat", word(cells[3])), ("limit", word(cells[4]))]))
+    }
+    if rows.is_empty() { fail problem("empty platform compatibility table") }
+    facts([("source", word("$path#platform-compatibility")), ("local_probe", .Bool { value: false }), ("rows", array(rows))])
+}
+
+/// The public symbols of each package: functions first, then by name.
+priv fn public_symbols(root: str, inventory: Vec<Package>, wanted: Option<str>) -> Map<str, Vec<std.json.Value>> needs { std.sys.Process } fails { Problem } {
+    let paths: Map<str, str> = Map.new()
+    let out: Map<str, Vec<std.json.Value>> = Map.new()
+    for item in inventory {
+        paths.insert(item.path.clone(), item.name.clone())
+        out.insert(item.name.clone(), [])
+    }
+    for entry in items(ask_map(root, ["--sig", "--docs"], "signature inventory")?, "sigs") {
+        if text(entry, "visibility") != "pub" { continue }
+        let .Some(package) = owner(paths, text(entry, "module")) else { continue }
+        if wanted is .Some(name) { if text(entry, "name") != name { continue } }
+        out.push_entry(package, facts([(key.clone(), word(text(entry, key))) for key in ["name", "kind", "sig", "file"]]))
+    }
+    for name in out.keys() {
+        let rows = out.remove(name) ?? []
+        rows.sort_by { a, b => symbol_order(a).cmp(symbol_order(b)) }
+        out.insert(name.clone(), rows)
+    }
+    out
+}
+
+priv fn symbol_order(symbol: std.json.Value) -> str {
+    "${if text(symbol, "kind") == "fn" { "0" } else { "1" }}${text(symbol, "name")}\0${text(symbol, "file")}"
+}
+
+/// `checkout` is the folder of this program, the only workspace that can pack a kit.
+priv fn show_guide(root: str, checkout: str, query: Query) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if query.examples || query.search.is_some() || query.limit < 1 || query.limit > 200 {
+        fail problem("use --guide with optional --package, --symbol and --limit 1..200")
+    }
+    if query.symbol.is_some() && query.package.is_none() { fail problem("use --symbol with --package") }
+    let inventory = packages(root)?
+    let users = examples(root, inventory)?
+    let graph = package_graph(inventory)?
+    let symbols = public_symbols(root, inventory, query.symbol)?
+    let own = root == checkout
+    let rows: Vec<std.json.Value> = []
+    for item in inventory {
+        let flags = pack_flags(item.name)
+        if query.package is .Some(wanted) { if item.name != wanted { continue } } else if own && flags.is_none() { continue }
+        let found = symbols.lookup(item.name) ?? []
+        if query.symbol is .Some(wanted) { if found.is_empty() { fail problem("no public symbol $wanted in ${item.name}") } }
+        let total = found.len()
+        found.truncate(if query.package.is_some() { query.limit } else { 1 })
+        let row = package_row(root, item, graph)?
+        row = with_member(with_member(row, "matches", count(total)), "symbols", array(found))
+        row = with_member(row, "examples", parse(std.json.encode([user.clone() for user in users if user.deps.contains(item.name)]))?)
+        if exists("$root/${item.path}/README.md")? { row = with_member(row, "guide", word("${item.path}/README.md")) }
+        if own && flags is .Some(options) {
+            row = with_member(row, "pack_flags", words(options))
+            if item.name == "gfx" { row = with_member(row, "host_adapters", words(distinct([adapter.0.clone() for adapter in gfx_adapters()]))) }
+        }
+        rows.push(row)
+    }
+    if rows.is_empty() && query.package.is_some() { fail problem("unknown workspace package") }
+    let report = facts([
+        ("compiler", word(answer_of("blood", ["--version"], root)?.trim())), ("packages", array(rows)), ("host_matrix", host_matrix(checkout)?),
+    ])
+    if own {
+        report = with_member(report, "recorder", read_json("$checkout/tools/cli/recording/capabilities.json")?)
+        let others = [name.clone() for name in offer_names(.Host) if !graph.contains(name)]
+        report = with_member(report, "kit_only", array([
+            facts([("package", word(name)), ("pack_flags", words(["--with-hosts"]))]) for name in others
+        ]))
+    }
+    report.encode()
+}
+
+/// What the package needs, and the commands that check it.
+priv fn package_row(root: str, item: Package, graph: Map<str, Node>) -> std.json.Value needs { std.sys.Process } fails { Problem } {
+    let .Some(node) = graph.get_view(item.name) else { fail problem("missing ${item.name}") }
+    let listed = listed_tests(root, item.path)?
+    // External dependencies can be absent from a workspace.
+    let foreign: Option<Vec<str>> = try {
+        let names = closure(graph, [item.name.clone()])?
+        .Some([name.clone() for name in names if calls_out(graph, name)])
+    } catch { Problem { .. } => .None }
+    let checks: Vec<std.json.Value> = [words(["blood", "check", "./${item.path}"])]
+    if (listed ?? 0) > 0 {
+        checks.push(words(["blood", "test", "./${item.path}", "--list"]))
+        if foreign is .Some(names) { if names.is_empty() { checks.push(words(["blood", "test", "./${item.path}"])) } }
+    }
+    let ffi: std.json.Value = if foreign is .Some(names) { words(names) } else { .Null }
+    let tests: std.json.Value = if listed is .Some(number) { count(number) } else { .Null }
+    facts([
+        ("package", word(item.name)), ("path", word(item.path)), ("deps", words(node.deps)), ("caps", words(node.caps)),
+        ("allow_ffi", .Bool { value: node.allow_ffi }), ("ffi_packages", ffi), ("listed_tests", tests), ("checks", array(checks)),
+    ])
+}
+
+priv fn calls_out(graph: Map<str, Node>, name: str) -> bool {
+    if graph.get_view(name) is .Some(node) { node.allow_ffi } else { false }
+}

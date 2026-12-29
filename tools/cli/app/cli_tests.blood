@@ -119,7 +119,7 @@ test "Python keeps the forms that did not move" {
         write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
         write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
         for line in [
-            "api", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
+            "api", "api --guide", "api --graph", "new app --kit k", "kit k", "kit k --install d --package a --package b", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
             "test --project /traced --scenario s --record r", "run --project /native", "run --project /native --timeout-ms 500", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
@@ -136,10 +136,9 @@ test "Python keeps the forms that did not move" {
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "api --guide", "new app --kit k", "describe",
+            "new app --kit k --recorder", "describe",
             "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o",
             "audit --project /web --output o", "audit --project /traced --output o --runtime",
-            
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -1052,4 +1051,124 @@ test "an installed kit must match its checksums" {
         let message = try { check_kit(project)?; "" } catch { why => why.message.clone() }
         assert message == "unexpected or changed SDK source: extra"
     }
+}
+
+/// A kit with all host files. The content of most files does not matter.
+priv fn full_kit() -> Map<str, Vec<u8>> fails { Problem } {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let paths = joined([["packages/gfx/bloom.blood", "packages/gfx/outline.blood", COOK_TEXTURE.clone()], notices(), audio_web(), triangle_files()])
+    for (_, sources) in gfx_adapters() { paths.append_cloned(sources) }
+    for (_, sources) in package_adapters() { paths.append_cloned(sources) }
+    for offer in offers() { paths.push("${offer.path}/package.blood") }
+    for path in paths { files.insert(path.clone(), std.bytes.of_str("// $path\n")) }
+    files.insert("backends/gfx-web/post.js", std.bytes.of_str("import {read} from \"./readback.js\";"))
+    files.insert("vendor/bloodshot.lock", std.bytes.of_str("source=https://host/b.git\nrevision=r\nlicense=L\nnotices=THIRD-PARTY-NOTICES.md\n"))
+    let components: Vec<std.json.Value> = []
+    for path in effect_inputs() {
+        components.push(facts([("path", word(path["vendor/bloodshot/".len()..path.len()].clone())), ("sha256", word(digest_of(kit_bytes(files, path)?)?))]))
+    }
+    let record = facts([
+        ("upstream", word("https://host/b")), ("revision", word("r")), ("license", word("L")), ("components", array(components)),
+        ("notices", words(["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"])),
+    ])
+    files.insert(EFFECT_RECORD.clone(), std.bytes.of_str(sorted_json(record)?))
+    files
+}
+
+/// Why a kit without the files `gone` and with `changes` is refused. Empty: it is not.
+priv fn host_refusal(gone: Vec<str>, changes: Vec<(str, str)>) -> str fails { Problem } {
+    let files = full_kit()?
+    for path in gone { let _ = files.remove(path) }
+    for (path, content) in changes { files.insert(path.clone(), std.bytes.of_str(content)) }
+    try { let _ = host_files(files)?; "" } catch { why => why.message.clone() }
+}
+
+test "a kit has each host adapter completely or not at all" {
+    let hosts = host_files(full_kit()?)?
+    let names: Vec<str> = [host.0.clone() for host in hosts]
+    assert names == ["gfx", "platform_native", "audio_sdl", "platform_web", "assets", "bloodsport.audio"]
+    for (name, paths) in gfx_adapters() {
+        for path in paths {
+            assert hosts[0].1.contains(path)
+            // Some scripts are complete on their own, and older kits do not have them or the linear shader.
+            let optional = name == "triangle" || name == "commands" || name == "post" || path == LINEAR
+            if !optional { assert host_refusal([path.clone()], [])? != "" }
+        }
+    }
+    for (name, paths) in package_adapters() { for path in paths { assert host_refusal([path.clone()], [])?.starts_with("incomplete $name adapter: $path") } }
+    assert host_refusal(["packages/gfx/outline.wgsl"], [])?.starts_with("incomplete outline")
+    assert host_refusal(["backends/gfx-web/lit.js"], [])?.starts_with("incomplete graphics host")
+    assert host_refusal(["backends/gfx-web/lit.js", "backends/gfx-web/lit.wgsl"], [])? == ""
+    assert host_refusal([READBACK.clone()], [])? == "unpackaged graphics import: backends/gfx-web/post.js requires readback.js"
+    for path in effect_inputs() { assert host_refusal([], [(path.clone(), "changed")])? == "effects provenance mismatch" }
+    // The first kits had bloom without the shader for linear output, or no bloom at all.
+    assert host_refusal([LINEAR.clone()], [])? == ""
+    assert host_refusal([LINEAR.clone()], [("packages/gfx/bloom.blood", "pub fn bloom_compose(")])?.starts_with("incomplete linear bloom")
+    assert host_refusal(bloom_files(), [])?.starts_with("incomplete linear bloom")
+    assert host_refusal(joined([bloom_files(), [LINEAR.clone()]]), [])? == ""
+    assert host_refusal([], [("packages/gfx/a/b.wgsl", "")])? == "invalid public shader path: packages/gfx/a/b.wgsl"
+}
+
+test "a new public shader needs no registration" {
+    let added = "packages/gfx/test_pass.wgsl"
+    assert shader_sources("100644 blob x\t$added\0")? == [added.clone()]
+    let all = adapters_for(joined([host_files(full_kit()?)?[0].1.clone(), [added.clone()]]))?
+    for (name, paths) in all { assert paths.contains(added) == (name == "shaders") }
+    for entry in [
+        "120000 blob x\tpackages/gfx/link.wgsl", "100644 blob x\tpackages/gfx/a/b.wgsl", "100644 blob x\tpackages/gfx/../escape.wgsl",
+        "100644 blob x\tpackages/gfx/Bad.wgsl",
+    ] { assert try { let _ = shader_sources(entry)?; false } catch { Problem { .. } => true } }
+    assert local_imports("import {a} from './a.js'; import \"./b.js\"\nlet c = \"./c.js\"") == ["a.js", "b.js"]
+}
+
+test "a tar archive keeps its files and refuses a changed header" {
+    let files: Vec<(str, str)> = [("bloodsport/a", ""), ("bloodsport/b/c.blood", std.text.repeat("x", 1025))]
+    let archive: Vec<u8> = []
+    for (name, content) in files { add_to_tar(mut archive, name, std.bytes.of_str(content))? }
+    end_tar(mut archive)
+    assert archive.len() == 10_240
+    let entries = read_tar(archive)?
+    assert entries.len() == 2 && entries[1].regular && entries[1].name == "bloodsport/b/c.blood" && entries[1].data.len() == 1025
+    let files = unpack_kit(std.compress.gzip.compress(archive))?
+    assert distinct(files.keys()) == ["a", "b/c.blood"]
+    archive[0] = 'B'
+    assert try { let _ = read_tar(archive)?; false } catch { Problem { .. } => true }
+    for name in ["bloodsport/../x", "x", "bloodsport//x", "bloodsport/.x", "bloodsport/a b"] {
+        let other: Vec<u8> = []
+        add_to_tar(mut other, name, [])?
+        end_tar(mut other)
+        assert try { let _ = unpack_kit(std.compress.gzip.compress(other))?; "" } catch { why => why.message.clone() } == "invalid kit member: $name"
+    }
+}
+
+priv fn node(path: str, deps: Vec<str>) -> Node { Node { version: "1", deps: deps.clone(), caps: [], allow_ffi: false, path: path.clone() } }
+
+test "an SDK package cannot need an optional helper" {
+    let graph: Map<str, Node> = Map.new()
+    for (name, value) in [
+        ("input", node("packages/input", [])), ("bs_action", node("extras/action", [])), ("physics", node("packages/physics", ["input"])),
+        ("sensing", node("packages/physics/sensing", ["physics", "bs_action"])),
+    ] { graph.insert(name.clone(), value.clone()) }
+    check_graph(graph)?
+    assert closure(graph, ["sensing"])? == ["bs_action", "input", "physics", "sensing"]
+    for (dep, message) in [("bs_action", "physics requires optional component bs_action"), ("sensing", "dependency cycle through physics"),
+        ("none", "unavailable package none")] {
+        graph.insert("physics", node("packages/physics", [dep.clone()]))
+        assert try { check_graph(graph)?; "" } catch { why => why.message.clone() } == message
+    }
+}
+
+test "a nested manifest starts another package" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    for path in ["root/package.blood", "root/core/x.blood", "root/other/package.blood", "root/other/deep/x.blood"] { files.insert(path.clone(), []) }
+    assert distinct(package_sources(files, ["root"])) == ["root/core/x.blood", "root/package.blood"]
+    assert distinct(package_sources(files, ["root/other"])) == ["root/other/deep/x.blood", "root/other/package.blood"]
+}
+
+test "a kit project names the commands that pack a kit for it" {
+    let wanted = Selection { packages: ["gfx", "platform_web"], adapters: ["triangle"] }
+    let why = repack(unavailable(["platform_web"]), wanted, "/app", "physics")
+    assert why.code == "missing_package" && why.next[0] == ["kit", "/app.repacked.tar.gz", "--with-hosts"]
+    assert why.next[1] == ["new", "/app", "--template", "physics", "--kit", "/app.repacked.tar.gz"]
+    assert repack(problem("kit checksum mismatch"), wanted, "/app", "physics").code == "invalid_kit"
 }

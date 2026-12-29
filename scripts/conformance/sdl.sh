@@ -7,14 +7,14 @@ export BLOOD=${BLOOD:-$(command -v blood)}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
-python3 scripts/sdk.py "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --with-hosts
 check_client() {
     local sample=$1
     shift
     local project=$stage/$sample
     mkdir -p "$project/examples"
-    python3 scripts/sdk.py "$kit" --install "$project/sdk" "$@"
-    python3 scripts/sdk.py "$kit" --audit "$project/sdk" "$@" >"$project/lock.json"
+    tools/cli/bloodsport kit "$kit" --install "$project/sdk" "$@"
+    tools/cli/bloodsport kit "$kit" --audit "$project/sdk" "$@" >"$project/lock.json"
     cp -R "examples/$sample" "$project/examples/"
     (
         cd "$project"

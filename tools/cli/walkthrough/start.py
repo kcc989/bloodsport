@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import time
 
 
@@ -39,7 +38,7 @@ def main(args):
     call("bootstrap", sdk / "scripts/bootstrap.sh", cwd=sdk)
     env["PATH"] = str(sdk / ".tools/blood") + os.pathsep + env["PATH"]
     cli = sdk / "tools/cli/bloodsport"
-    pack = [sys.executable, sdk / "scripts/sdk.py"]
+    pack = [sdk / "tools/cli/bloodsport", "kit"]
     guide = json.loads(call("discover", cli, "api", "--guide"))
     report["compiler"] = guide["compiler"]
     packages = {item["package"]: item for item in guide["packages"]}

@@ -22,11 +22,11 @@ export PATH="$root/.tools/blood:$PATH"
 export BLOOD="$root/.tools/blood/blood"
 mkdir -- "$out"
 cd "$out"
-sdk=$root/scripts/sdk.py
+sdk=$root/tools/cli/bloodsport
 selection=(--package assets --package gfx --gfx-adapter lit)
-python3 "$sdk" kit.tar.gz --with-hosts
-python3 "$sdk" kit.tar.gz --install sdk "${selection[@]}"
-python3 "$sdk" kit.tar.gz --audit sdk "${selection[@]}" > before.json
+"$sdk" kit kit.tar.gz --with-hosts
+"$sdk" kit kit.tar.gz --install sdk "${selection[@]}"
+"$sdk" kit kit.tar.gz --audit sdk "${selection[@]}" > before.json
 if [[ ${2:-} == --mask ]]; then
     fixture=mask
     cache=mask
@@ -85,6 +85,6 @@ done < "examples/assets/$fixture/samples.sha256"
 BUILD
 chmod +x build.sh
 timeout 360s ./build.sh
-python3 "$sdk" kit.tar.gz --audit sdk "${selection[@]}" > after.json
+"$sdk" kit kit.tar.gz --audit sdk "${selection[@]}" > after.json
 cmp before.json after.json
 printf 'Verified %s/target/%s\n' "$out" "$capture"

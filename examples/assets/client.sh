@@ -18,10 +18,10 @@ root=$PWD
 blood=${BLOOD:-$root/.tools/blood/blood}
 if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
 export BLOOD=$(realpath "$blood")
-if [[ $# == 0 ]]; then python3 scripts/sdk.py "$archive"; fi
+if [[ $# == 0 ]]; then tools/cli/bloodsport kit "$archive"; fi
 mkdir "$stage/client"
-python3 scripts/sdk.py "$archive" --install "$stage/client/sdk" --package assets --package animation > "$stage/members.json"
-python3 scripts/sdk.py "$archive" --audit "$stage/client/sdk" --package assets --package animation > /dev/null
+tools/cli/bloodsport kit "$archive" --install "$stage/client/sdk" --package assets --package animation > "$stage/members.json"
+tools/cli/bloodsport kit "$archive" --audit "$stage/client/sdk" --package assets --package animation > /dev/null
 cp -R examples/assets/client/{reader,native} "$stage/client"
 python3 examples/skin/fixture.py "$stage/input.glb"
 python3 examples/assets/cook.py "$stage/input.glb" "$stage/client/web" --node 0 --clip 0 --zlib

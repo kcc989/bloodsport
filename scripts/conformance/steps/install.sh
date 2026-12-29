@@ -11,8 +11,8 @@ export PATH="$PWD/.tools/blood:$PATH"
 here=scripts/conformance/steps
 kit=$project/kit.tar.gz
 args=(--package input --package animation --package assets --package physics --package gfx --gfx-adapter lit --gfx-adapter native)
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$project/sdk" "${args[@]}"
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$project/sdk" "${args[@]}"
 mkdir "$project"/{app,web}
 cp -R "$here/native" "$project/"
 cp examples/rig-view/native/kit.blood "$project/native/"
@@ -24,4 +24,4 @@ python3 "$here/cook.py" "$project"
 cd "$project"
 timeout 720s python3 rebuild.py
 timeout 240s python3 check.py
-python3 "$root/scripts/sdk.py" "$kit" --audit sdk "${args[@]}" >audit.json
+"$root/tools/cli/bloodsport" kit "$kit" --audit sdk "${args[@]}" >audit.json

@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 from rebuild import compile_targets, run
 
@@ -56,7 +55,7 @@ def build(app, project, archive):
     web.mkdir()
     shutil.copyfile(app / "conformance.json", web / "conformance.json")
     sdk = project / "sdk"
-    installer = [sys.executable, root / "scripts/sdk.py"]
+    installer = [root / "tools/cli/bloodsport", "kit"]
     if not archive:
         archive = project / "kit.tar.gz"
         run(*installer, archive, "--with-hosts")

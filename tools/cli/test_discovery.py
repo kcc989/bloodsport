@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -40,7 +39,7 @@ class Discovery(unittest.TestCase):
 
     def test_kit(self):
         archive = self.root / "kit.tar.gz"
-        subprocess.run([sys.executable, ROOT / "scripts/sdk.py", archive], check=True)
+        subprocess.run([CLI, "kit", archive], check=True)
         subprocess.run(["tar", "xzf", archive], cwd=self.root, check=True)
         kit = ["api", "--workspace", "bloodsport"]
         names = {p["name"] for p in self.command(*kit)["packages"]}

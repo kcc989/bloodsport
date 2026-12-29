@@ -15,11 +15,11 @@ cd "$stage"
 (cd web && grep -E '  (CesiumMan|RiggedFigure|Fox)\.glb$' "$root/examples/assets/rigs/samples.sha256" | sha256sum -c -)
 python3 "$root/examples/animation/inspector/split.py"
 if [[ ${1:-} == --installed || ${1:-} == --mapping || ${1:-} == --serve-mapping ]]; then
-    sdk=$root/scripts/sdk.py
+    sdk=$root/tools/cli/bloodsport
     args=(--package assets --package animation)
-    (cd "$root" && python3 "$sdk" "$stage/sdk.tar.gz")
-    python3 "$sdk" sdk.tar.gz --install sdk "${args[@]}" >members.json
-    python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}"
+    (cd "$root" && "$sdk" kit "$stage/sdk.tar.gz")
+    "$sdk" kit sdk.tar.gz --install sdk "${args[@]}" >members.json
+    "$sdk" kit sdk.tar.gz --audit sdk "${args[@]}"
     python3 - <<'PYTHON'
 import json
 members = ["app"] + json.load(open("members.json"))

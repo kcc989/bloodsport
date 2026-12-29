@@ -264,10 +264,10 @@ against the source kit.
 stage=$(mktemp -d)
 kit="$stage/bloodsport.tar.gz"
 export RIG_SDK="$stage/sdk"
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$RIG_SDK" \
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$RIG_SDK" \
   --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
-python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" \
+tools/cli/bloodsport kit "$kit" --audit "$RIG_SDK" \
   --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
 examples/rig-view/build.sh
 examples/rig-view/native.sh
