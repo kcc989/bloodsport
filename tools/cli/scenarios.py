@@ -1,6 +1,4 @@
-"""Optional application-declared stream contracts and reproducible input cases."""
-import adapters
-
+"""Optional stream contracts that an application declares."""
 TYPES = {"integer": (int,), "number": (int, float), "boolean": (bool,),
          "string": (str,), "array": (list,), "object": (dict,), "null": (type(None),)}
 
@@ -32,37 +30,3 @@ def validate_tick(schema, tick):
     for name, rule in schema["streams"].items():
         if rule.get("per_tick") and name not in seen:
             raise ValueError(f"missing stream {name} at tick {tick['tick']}")
-
-
-def validate_assertion(row, case, contract):
-    if (not isinstance(row, dict) or set(row) not in ({"tick", "stream", "values"}, {"tick", "stream", "within"})
-            or type(row["tick"]) is not int or not 0 <= row["tick"] < len(case["inputs"])
-            or row["stream"] not in contract["streams"]):
-        raise ValueError("invalid scenario assertion")
-    if "within" in row:
-        bounds = row["within"]
-        if (not isinstance(bounds, list) or len(bounds) != 2
-                or not all(type(x) in (int, float) for x in bounds)
-                or bounds[0] > bounds[1]):
-            raise ValueError("invalid assertion range")
-    elif not isinstance(row["values"], list):
-        raise ValueError("expected ordered assertion values")
-    adapters.canonical(row)
-
-
-def evaluate(case, contract, trace):
-    checks = []
-    for row in case["expect"]:
-        validate_assertion(row, case, contract)
-        i, stream = row["tick"], row["stream"]
-        actual = [obs["value"] for obs in trace["ticks"][i]["streams"] if obs["stream"] == stream]
-        rule = "within" if "within" in row else "values"
-        expected = row[rule]
-        if rule == "within":
-            ok = (len(actual) == 1 and type(actual[0]) in (int, float)
-                  and expected[0] <= actual[0] <= expected[1])
-        else:
-            ok = adapters.canonical(actual) == adapters.canonical(expected)
-        checks.append({"tick":i, "stream":stream, "rule":rule,
-                       "expected":expected, "actual":actual, "pass":ok})
-    return checks
