@@ -15,7 +15,8 @@ voice.stop(t + 0.15);
 ```
 
 Use absolute context seconds and nonnegative linear gain. The optional fifth
-argument routes to an application bus. Stop follows AudioBufferSourceNode
+argument routes to an application bus. The sixth is the pitch, from 0.25 to 4:
+2 plays the clip twice as fast and one octave up. Stop follows AudioBufferSourceNode
 semantics, so a later call replaces a pending stop. On the ended event the
 adapter disconnects both nodes and future updates return false. Release voice
 references after use. Discard all outstanding voices on context shutdown.

@@ -70,7 +70,7 @@ priv fn Scene.show(mut s: Scene, window: platform_native.Handle, mut screen: gfx
         expect(pass.resize(screen.gpu.device, width, height), "the size was refused")?
         match move try { screen.next(width, height)? } {
             .Ok(frame) => {
-                let output = screen.gpu.device.create_view(frame.texture())
+                let output = screen.view(frame)
                 let is_drawn = s.draw(mut history, mut pass, screen.gpu.device, output, width, height)
                 screen.show(move frame)
                 expect(is_drawn, "the frame was refused")?

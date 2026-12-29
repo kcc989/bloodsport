@@ -1,0 +1,31 @@
+namespace gfx
+
+// The function of the guide in README.md. Change both together.
+priv fn guide_plan(is_first: bool, time: f32, width: u32, height: u32, mut ops: [Command], mut data: [u32]) -> u32 {
+    if ops.len() < 8 || data.len() < 4 || width == 0 || height == 0 { return 0 }
+    let n = 0u64
+    if is_first {
+        ops[0] = buffer(1, BufferDesc { bytes: 16, uniform: true })
+        ops[1] = pass_pipeline(2, PassPipeline { shader: 0 })
+        ops[2] = typed_group(3, BindDesc { pipeline: 2, resources: [1, 0, 0, 0] }, [.Uniform, .Empty, .Empty, .Empty])
+        n = 3
+    }
+    data[0] = width.to_f32().to_bits()
+    data[1] = height.to_f32().to_bits()
+    data[2] = time.to_bits()
+    ops[n] = upload(1, 0, 0, 16)
+    ops[n + 1] = render(Render { group: 3, vertices: 3 })
+    ops[n + 2] = finish_at(width, height)
+    (n + 3).to_u32()
+}
+
+test "the first picture of the guide has valid commands" {
+    let table = [Command {}; 64]
+    let ops = [Command {}; 8]
+    let data = [0u32; 4]
+    let n = guide_plan(true, 0.0, 640, 400, mut ops, mut data).to_u64()
+    assert n == 6 && validate_commands(mut table, ops[0..n], 16, 1)
+    n = guide_plan(false, 0.5, 320, 200, mut ops, mut data).to_u64()
+    assert n == 3 && validate_commands(mut table, ops[0..n], 16, 1)
+    assert guide_plan(false, 0.5, 0, 200, mut ops, mut data) == 0
+}

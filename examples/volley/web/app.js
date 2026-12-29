@@ -1,12 +1,11 @@
 import {attach, Kind} from "./host.js";
-import {commandDevice} from "./commands.js";
+import {bloomShaders, commandDevice} from "./commands.js";
 import {play} from "./output.mjs";
 
 const EVENT = {hit:1, returned:2, wall:4, scored:8, conceded:16, served:32, won:64, lost:128, ready:256};
 const FAILED = 0x80000000;
 const PHASE = {serve:0, play:1, point:2, won:3, lost:4};
 const RIVALS = ["Pip", "Moss", "Rook", "Vesper", "Halo"];
-const SHADERS = ["court", "sparks", "bloom_extract", "bloom_reduce", "bloom_expand", "bloom_grade"];
 const canvas = document.querySelector("canvas");
 const el = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -68,7 +67,7 @@ function sound(flag, rally) {
   const pan = audio.createStereoPanner();
   pan.pan.value = Math.max(-0.8, Math.min(0.8, app.volley_side(game)));
   pan.connect(audio.destination);
-  play(audio, clips[clip - 1], audio.currentTime, app.volley_cue_gain(flag, rally), pan);
+  play(audio, clips[clip - 1], audio.currentTime, app.volley_cue_gain(flag, rally), pan, app.volley_cue_pitch(flag, rally));
 }
 
 let best = Number(store.get("best")) || 0, highest = Number(store.get("level")) || 0;
@@ -99,17 +98,19 @@ function show(events) {
   Object.assign(canvas.dataset, {mine, its, level, phase, rally});
 }
 
+async function read(file) {
+  const reply = await fetch("./" + file);
+  check(reply.ok, `The file ${file} is missing.`);
+  return reply.text();
+}
+
 async function start() {
   const adapter = await navigator.gpu?.requestAdapter();
   check(adapter, "This game needs a browser with WebGPU.");
   device = await adapter.requestDevice();
   const [{instance}, shaders] = await Promise.all([
     WebAssembly.instantiateStreaming(fetch("./volley.wasm")),
-    Promise.all(SHADERS.map(async name => {
-      const reply = await fetch(`./${name}.wgsl`);
-      check(reply.ok, `The file ${name}.wgsl is missing.`);
-      return reply.text();
-    })),
+    Promise.all([read("court.wgsl"), read("sparks.wgsl"), bloomShaders(read), read("text.wgsl")]),
   ]);
   app = instance.exports;
   app.__wasm_call_ctors?.();
@@ -118,7 +119,7 @@ async function start() {
   const ops = alloc(opsMax*32), data = alloc(bytes);
   const context = canvas.getContext("webgpu"), format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({device, format});
-  graphics = commandDevice(device, format, app, app.volley_validate, shaders);
+  graphics = commandDevice(device, format, app, app.volley_validate, shaders.flat());
   listen(device, "uncapturederror", e => close(Error(e.error.message)));
   device.lost.then(info => close(Error("The graphics device stopped: " + info.reason)));
   const seed = query.has("seed") ? Number(query.get("seed")) >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];

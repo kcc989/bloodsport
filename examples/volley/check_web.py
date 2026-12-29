@@ -38,7 +38,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(out / "w
             AudioBufferSourceNode.prototype.start = function(...args) { window.cues++; return start.apply(this, args); };
         }""")
         page.goto(f"http://127.0.0.1:{server.server_port}/?seed=5")
-        page.wait_for_function(DATA + ".tick > 10")
+        page.wait_for_function(DATA + ".tick > 10 || document.querySelector('#message').textContent.startsWith('Volley stopped')")
+        assert not errors, errors
         digest = page.evaluate("""async () => {
             const {instance} = await WebAssembly.instantiateStreaming(fetch("./volley.wasm"));
             const app = instance.exports;

@@ -9,8 +9,7 @@ gfx=packages/gfx
 out=$root/target/volley/web
 mkdir -p "$out/bbox3d"
 cp $game/shaders/*.wgsl "$out/"
-for stage in extract reduce expand; do cat $gfx/bloom.wgsl $gfx/bloom_$stage.wgsl > "$out/bloom_$stage.wgsl"; done
-cat $gfx/shadow.wgsl $gfx/bloom.wgsl $gfx/bloom_grade.wgsl > "$out/bloom_grade.wgsl"
+cp $gfx/{bloom,shadow,bloom_extract,bloom_reduce,bloom_expand,bloom_grade,text}.wgsl "$out/"
 # The game and its web and native parts are three packages. Keep them apart in the build workspace.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

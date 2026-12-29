@@ -68,6 +68,10 @@ while older voice handles could still exist.
 - play reserves a slot immediately, even for a future start. A full pool
   rejects requests and leaves existing voices playing. available includes
   only free slots. Voices expire at their natural end or exclusive stop frame.
+- pitch plays a new voice at 0.25 to 4 times its rate, so one clip can give many
+  notes. Call it before the first mixed frame, stop or automate. It reads
+  between samples in a straight line and does not filter: at high rates a
+  clip with much treble can alias.
 - automate accepts linear amplitude in [0,16], an absolute start frame and
   duration in frames. Schedule up to eight non-overlapping changes per voice
   in chronological order. Step or zero duration applies at the first frame.

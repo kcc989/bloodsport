@@ -85,7 +85,7 @@ priv fn Map.show(mut m: Map, window: platform_native.Handle, mut screen: gfx_win
         }
         match move try { screen.next(width, height)? } {
             .Ok(frame) => {
-                let output = screen.gpu.device.create_view(frame.texture())
+                let output = screen.view(frame)
                 let drawn = try { m.draw(screen.gpu.device, output, state.progress, state.orbit, state.debug)? }
                 screen.show(move frame)
                 drawn?

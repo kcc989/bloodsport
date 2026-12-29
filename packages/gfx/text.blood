@@ -1,0 +1,91 @@
+namespace gfx
+
+/// The bytes that write_text uses for each character that is not a space.
+pub const GLYPH_BYTES:u32 = 32
+
+/// Where text goes. x and y are the top left corner in pixels from the top left
+/// of the view. size is the height of a line in pixels: from 8, and sharpest at
+/// multiples of 8.
+@derive(Copy)
+pub struct TextStyle {
+    pub x:f32
+    pub y:f32
+    pub size:f32 = 16.0
+    /// Red, green, blue and coverage in the encoding of the target.
+    pub color:[f32;4] = [1.0;4]
+}
+
+/// The uniform buffer at binding zero of text.wgsl.
+pub fn text_view(width:u32,height:u32) -> [u32;4] {
+    [width.to_f32().to_bits(),height.to_f32().to_bits(),0,0]
+}
+
+/// The width in pixels of the longest line.
+pub fn text_width(text:str,size:f32) -> f32 {
+    let most=0u32
+    let now=0u32
+    for i in 0..text.len() {
+        let c=text.byte(i)
+        if c=='\n' { now=0 } else if first_byte(c.to_u32()) { now+=1 }
+        most=std.num.max(most,now)
+    }
+    // The last character has no gap after it.
+    if most==0 { 0.0 } else { (6*most-1).to_f32()*size/8.0 }
+}
+
+// UTF-8 continues a character with bytes 0x80 to 0xbf.
+priv fn first_byte(c:u32) -> bool { (c&0xc0)!=0x80 }
+
+/// Writes the glyphs of a text after the first `count` glyphs in `glyphs`, for the
+/// storage buffer at binding one. Gives the new number of glyphs. Draw 6 vertices
+/// for each of them. A newline starts a line. The font has ASCII: another
+/// character becomes a box. None if there is no room or a number is not usable,
+/// and then nothing changes.
+pub fn write_text(mut glyphs:[u32],count:u32,text:str,style:TextStyle) -> Option<u32> {
+    let is_right=std.f32.is_finite(style.x) && std.f32.is_finite(style.y) && style.size>=8.0 && style.size<=2048.0
+    if !is_right { return .None }
+    for c in style.color { if !(c>=0.0 && c<=1.0) { return .None } }
+    let need=count.to_u64()
+    for i in 0..text.len() { if is_drawn(text.byte(i).to_u32()) { need+=1 } }
+    if need*8>glyphs.len || need>0xffffffff { return .None }
+    let at=count.to_u64()*8
+    let column=0u32
+    let line=0u32
+    for i in 0..text.len() {
+        let c=text.byte(i).to_u32()
+        if c==10 {
+            line+=1
+            column=0
+            continue
+        }
+        if is_drawn(c) {
+            glyphs[at]=(style.x+(6*column).to_f32()*style.size/8.0).to_bits()
+            glyphs[at+1]=(style.y+(10*line).to_f32()*style.size/8.0).to_bits()
+            glyphs[at+2]=style.size.to_bits()
+            glyphs[at+3]=if c<127 {c-33} else {94}
+            for j in 0..4 { glyphs[at+4+j]=style.color[j].to_bits() }
+            at+=8
+        }
+        if first_byte(c) { column+=1 }
+    }
+    .Some(need.to_u32())
+}
+
+priv fn is_drawn(c:u32) -> bool { c>32 && first_byte(c) }
+
+test "text keeps its place, its lines and its limits" {
+    let glyphs=[0u32;40]
+    let style=TextStyle {x:10.0,y:20.0,size:16.0}
+    assert write_text(mut glyphs,1,"A b\n~é",style)==.Some(5)
+    assert glyphs[0]==0 && glyphs[8]==10.0f32.to_bits() && glyphs[9]==20.0f32.to_bits() && glyphs[11]==32
+    assert glyphs[16]==34.0f32.to_bits() && glyphs[19]==65
+    assert glyphs[24]==10.0f32.to_bits() && glyphs[25]==40.0f32.to_bits() && glyphs[27]==93
+    assert glyphs[32]==22.0f32.to_bits() && glyphs[35]==94
+    let before=glyphs
+    assert write_text(mut glyphs,1,"12345",style) is .None
+    assert write_text(mut glyphs,0,"1",TextStyle {x:std.f32.NAN,y:0.0}) is .None
+    assert write_text(mut glyphs,0,"1",TextStyle {x:0.0,y:0.0,size:7.0}) is .None
+    assert write_text(mut glyphs,0,"1",TextStyle {x:0.0,y:0.0,color:[2.0,0.0,0.0,1.0]}) is .None
+    assert glyphs==before
+    assert text_width("ab\nabc",16.0)==34.0 && text_width("",16.0)==0.0
+}

@@ -250,9 +250,12 @@ Host kits include browser mesh and post-processing sources under
 `sdk/backends/gfx-web`, native Blood renderers under
 `sdk/backends/gfx-native` and shared shaders under `sdk/packages/gfx`.
 For [Orbit](../examples/draw/field/ORBIT.md#integrating-a-different-scene),
-select `commands` and `bloom`. Assemble each stage by prepending
-`bloom.wgsl` to the extract, reduce, expand and grade files. Put
-`shadow.wgsl` first for the grade. The scene shader stays in the app.
+select `commands` and `bloom`. The scene shader stays in the app.
+`gfx.bloom_shaders` in Blood and `bloomShaders` in `commands.js` join
+the bloom files to the four shaders. [Draw with your own shaders](../packages/gfx/README.md)
+is the guide for own shaders, bloom, text and window sizes. To join the
+files by hand, prepend `bloom.wgsl` to the extract, reduce, expand and
+grade files, and put `shadow.wgsl` first for the grade.
 For [Glow](../examples/draw/field/GLOW.md), replace the last stage with
 `bloom.wgsl` followed by `bloom_linear.wgsl` for HDR output. Check for
 `packages/gfx/bloom_linear.wgsl` in the installed lock under `hosts.gfx`.

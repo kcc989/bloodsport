@@ -24,8 +24,9 @@ function level(value) {
   return value;
 }
 
-export function play(context, buffer, at, gain = 1, destination = context.destination) {
+export function play(context, buffer, at, gain = 1, destination = context.destination, pitch = 1) {
   time(at);
+  if (!(pitch >= 0.25 && pitch <= 4)) throw new RangeError("Invalid pitch");
   if (!buffer || !Number.isFinite(buffer.duration) || buffer.duration <= 0)
     throw new TypeError("Expected a nonempty AudioBuffer");
   level(gain);
@@ -41,6 +42,7 @@ export function play(context, buffer, at, gain = 1, destination = context.destin
   }
   try {
     source.buffer = buffer;
+    source.playbackRate.value = pitch;
     bus.gain.setValueAtTime(gain, at);
     source.connect(bus);
     bus.connect(destination);
