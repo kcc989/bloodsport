@@ -72,7 +72,7 @@ adapter. Animation pulls in Bloodshot. Glider also declares Bloodshot
 directly for its bone and pose types. It checks both app manifests and returns a standalone project with
 `libtrace.so`, `trace.h`, `capture`, `sdk/sdk.lock.json` and the web bundle.
 Only serve the web subdirectory. The project is for trusted local evaluation.
-Original SDK distribution terms remain undecided.
+Bloodsport is under the [MIT license](../../LICENSE).
 
 ## Change the relaunch
 

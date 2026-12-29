@@ -7,6 +7,8 @@ ECS or host framework.
 This is an early feasibility build. The [specification](docs/SPEC.md) describes
 the intended SDK. See the [integration contract](docs/INTEGRATION.md) for package paths, host ABI rules and independent checks. The [reuse ledger](docs/REUSE.md) records upstream sources.
 
+**Only want to use it?** [Install a release](docs/SDK.md#install-a-release). It needs no checkout.
+
 **Building your own project?** Follow the [independent quickstart](docs/QUICKSTART.md)
 to edit a one-package clock app, find a replay mismatch or build a lit,
 animated scene with physics and audio. The commands below run in this checkout.
@@ -120,3 +122,8 @@ native and Chromium suite, including GPU, audio and physics requirements.
 - The development package `bloodshot` exposes extracted scalar, geometry and rig helpers.
   Its namespace is internal to the adapter layer. The hello fixture exercises
   it directly while SDK public interfaces are under development.
+
+## License
+
+Bloodsport is under the [MIT license](LICENSE). Code from other projects keeps its
+own license. The [reuse ledger](docs/REUSE.md) lists it.

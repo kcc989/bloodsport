@@ -3,6 +3,9 @@ namespace bs_cli
 
 priv const KIT_FOLDER: str = "bloodsport/"
 priv const KIT_TOOLCHAIN: str = "0.0.25"
+/// scripts/release.sh puts a complete kit here. Only a release has this file.
+priv const RELEASE_KIT: str = "kit.tar.gz"
+priv const PUBLIC_SOURCE: str = "https://github.com/kcc989/bloodsport"
 priv const KIT_LIMIT: u64 = 33_554_432
 
 /// The packages and graphics adapters of one installation.
@@ -219,6 +222,7 @@ priv fn select_from(kit: Kit, selection: Selection) -> Installation fails { Prob
     let paths = package_sources(kit.files, members)
     paths.push("SOURCE.txt")
     for notice in notices() {
+        if notice == SDK_LICENSE && !kit.files.contains(notice) { continue }
         let shared = !notice.starts_with("packages/") && !notice.starts_with("backends/")
         if shared || members.any({ folder => notice.starts_with("$folder/") }) { paths.push(notice.clone()) }
     }
@@ -316,9 +320,17 @@ priv fn check_installation(kit: Kit, folder: str, selection: Selection) -> str n
     kit_text(chosen.files, "sdk.lock.json")?.trim().clone()
 }
 
+/// A release has no Git history, so its complete kit is the answer for each selection.
+priv fn copy_release_kit(from: str, output: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let kit = open_kit(from)?
+    save_new_bytes(output, try { std.sys.Fs.read(from)? } catch { e => fail unusable(e) })?
+    "${text(kit.lock, "revision")} ${kit.digest} $output"
+}
+
 /// Packs the committed sources of this checkout in the new file `output`.
 priv fn pack_kit(root: str, output: str, with_hosts: bool, with_extras: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     refuse_existing(output)?
+    if exists("$root/$RELEASE_KIT")? { return copy_release_kit("$root/$RELEASE_KIT", output)? }
     let revision = git(root, ["rev-parse", "HEAD"])?.trim().clone()
     let chosen: Vec<Offer> = []
     for offer in offers() {
@@ -343,8 +355,8 @@ priv fn pack_kit(root: str, output: str, with_hosts: bool, with_extras: bool) ->
     files.insert("workspace.blood", std.bytes.of_str(workspace_manifest(members)))
     files.insert("SOURCE.txt", std.bytes.of_str("""
         https://github.com/kcc989/bloodsport/tree/$revision
-        Local evaluation only. No project-wide redistribution license has been selected.
-        Upstream licenses and notices in vendor/ apply to the corresponding sources.
+        Bloodsport is under the MIT license in LICENSE. Keep that file with copies of the sources.
+        Sources from other projects keep the licenses and notices in vendor/ and in their packages.
         Requires Blood $KIT_TOOLCHAIN. Run blood check from the workspace root.
 
         """))

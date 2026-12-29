@@ -1,5 +1,41 @@
 # Use Bloodsport from another workspace
 
+## Install a release
+
+You do not need Git or a checkout. A [release](https://github.com/kcc989/bloodsport/releases)
+has one archive for Linux x86-64, Linux arm64 and macOS on Apple silicon. It
+contains source code, the `bloodsport` command and a complete kit, `kit.tar.gz`.
+You need Bash, curl, tar, shasum, Clang and LLD.
+
+```sh
+version=0.1.0
+shasum -a 256 -c "bloodsport-sdk-$version.tar.gz.sha256"
+tar xzf "bloodsport-sdk-$version.tar.gz"
+sdk="$PWD/bloodsport-sdk-$version"
+"$sdk/scripts/bootstrap.sh"
+export PATH="$sdk/.tools/blood:$sdk/tools/cli:$PATH"
+bloodsport new my-game --template minimal --kit "$sdk/kit.tar.gz"
+cd my-game
+blood run starter.main
+```
+
+`bootstrap.sh` downloads Blood and checks it. The first `bloodsport` command
+builds the tool, which takes some seconds. The program prints `ticks=2`.
+See the [templates](../tools/cli/README.md#portable-application-starters) for
+graphics and physics. To add packages to your own workspace, use
+`bloodsport kit "$sdk/kit.tar.gz" --install my-app/sdk --package physics`.
+
+In a release, `bloodsport kit OUTPUT` copies the complete kit, because there is no
+Git history to pack. `export-repro` needs a checkout. The tests, the measurement
+records and most of the vendored Bloodshot source are only in the repository.
+
+To make a release, run the [Release workflow](../.github/workflows/release.yml) on
+GitHub with the new version. It tests the archive and creates a draft. When you
+publish the draft, GitHub creates the tag. `scripts/release.sh VERSION FOLDER`
+builds the same archive from the current commit.
+
+## Work from a checkout
+
 For an editable project, use the [quickstart](QUICKSTART.md). It includes
 a minimal native app, replay debugging, [streaming](QUICKSTART.md#stream-a-route)
 and two graphics builds.
@@ -47,8 +83,8 @@ install use the [package matrix](#select-packages).
 
 The [platform matrix](VALIDATION.md#platform-compatibility) links to the
 tested versions and identifies what each check exercises. These local
-projects use trusted code. Preserve upstream licenses and notices. Terms
-for distributing original SDK code remain undecided.
+projects use trusted code. Preserve upstream licenses and notices. Bloodsport
+itself is under the [MIT license](../LICENSE).
 
 ## Start with an interactive project
 
@@ -381,9 +417,9 @@ revision in SOURCE.txt and the payload hashes in SHA256SUMS. Use a fresh
 output path. The checksums detect accidental changes and do not authenticate
 a third-party archive. The default kit omits examples, optional extras, compiled
 libraries, system drivers, tools and compiler. Format 2 includes selected
-adapter sources only. It is a local evaluation
-proof. No project-wide license for redistribution has been selected.
-See [upstream notices](REUSE.md) before copying sources.
+adapter sources only. Bloodsport is under the [MIT license](../LICENSE),
+which each kit and installation contains. Keep it and the
+[upstream notices](REUSE.md) with copies of the sources.
 
 For larger examples compare the [fixed-step headless grid](../examples/custom-world/main.blood),
 [scripted courier](../examples/courier/main.blood) and [interactive Relay](../examples/relay/README.md).
