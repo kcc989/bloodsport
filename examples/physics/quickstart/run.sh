@@ -4,8 +4,8 @@ cd "$(dirname "$0")/../../.."
 out="$PWD/target/physics-workshop"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-python3 scripts/sdk.py --with-hosts "$work/source.tar.gz"
-python3 scripts/sdk.py --install "$work/sdk" --package physics --package character "$work/source.tar.gz"
+tools/cli/bloodsport kit --with-hosts "$work/source.tar.gz"
+tools/cli/bloodsport kit --install "$work/sdk" --package physics --package character "$work/source.tar.gz"
 mkdir "$work/app"
 cp examples/physics/quickstart/demo.blood.in "$work/app/demo.blood"
 cp examples/physics/quickstart/tune.blood.in "$work/app/tune.blood"

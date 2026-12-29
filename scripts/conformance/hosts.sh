@@ -13,9 +13,9 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 args=()
 for name in "${roots[@]}"; do args+=(--package "$name"); done
-python3 scripts/sdk.py "$stage/kit.tar.gz" --with-hosts
-python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/sdk" "${args[@]}"
-python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" "${args[@]}" > "$stage/install.json"
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --install "$stage/sdk" "${args[@]}"
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --audit "$stage/sdk" "${args[@]}" > "$stage/install.json"
 if [[ $1 == lockgate ]]; then
     # Lockgate generates binaries next to its sources. Use a disposable copy.
     mkdir -p "$stage/project/examples"
@@ -41,5 +41,5 @@ PY
         timeout 240s ./run.sh check
     )
 fi
-python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" "${args[@]}" > "$stage/after.json"
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --audit "$stage/sdk" "${args[@]}" > "$stage/after.json"
 cmp "$stage/install.json" "$stage/after.json"

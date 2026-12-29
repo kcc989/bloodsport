@@ -90,3 +90,72 @@ priv fn packages(root: str) -> Vec<Package> needs { std.sys.Fs, std.sys.Process 
     found.sort_by { a, b => a.name.cmp(b.name) }
     found
 }
+
+/// What a dependency check has to know about a package.
+priv struct Node {
+    version: str,
+    deps: Vec<str>,
+    caps: Vec<str>,
+    allow_ffi: bool,
+    path: str,
+}
+
+priv fn package_graph(packages: Vec<Package>) -> Map<str, Node> fails { Problem } {
+    let out: Map<str, Node> = Map.new()
+    for package in packages {
+        if out.contains(package.name) { fail problem("expected one local definition of ${package.name}") }
+        out.insert(package.name.clone(), Node {
+            version: text(package.info, "version"), deps: [dep.as_str() ?? "" for dep in items(package.info, "deps")],
+            caps: [cap.as_str() ?? "" for cap in items(package.info, "caps")], allow_ffi: is_true(package.info, "allow_ffi"),
+            path: package.path.clone(),
+        })
+    }
+    out
+}
+
+/// The packages `names` as JSON.
+priv fn graph_json(graph: Map<str, Node>, names: Vec<str>) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = []
+    for name in names {
+        let .Some(node) = graph.get_view(name) else { continue }
+        rows.push((name.clone(), facts([
+            ("version", word(node.version)), ("deps", words(node.deps)), ("caps", words(node.caps)),
+            ("allow_ffi", .Bool { value: node.allow_ffi }), ("path", word(node.path)),
+        ])))
+    }
+    facts(rows)
+}
+
+/// `roots` and all packages that they need, in order.
+priv fn closure(graph: Map<str, Node>, roots: Vec<str>) -> Vec<str> fails { Problem } {
+    let found: Vec<str> = []
+    for root in roots { visit(graph, root, [], mut found)? }
+    found.sort()
+    found
+}
+
+priv fn visit(graph: Map<str, Node>, name: str, above: Vec<str>, mut found: Vec<str>) fails { Problem } {
+    if above.contains(name) { fail problem("dependency cycle through $name") }
+    if found.contains(name) { return }
+    let .Some(node) = graph.get_view(name) else { fail problem("unavailable package $name") }
+    let path = above.clone()
+    path.push(name.clone())
+    for dep in node.deps.clone() { visit(graph, dep, path, mut found)? }
+    found.push(name.clone())
+}
+
+/// The SDK packages must not need an example, an optional helper or a tool.
+priv fn check_graph(graph: Map<str, Node>) fails { Problem } {
+    for name in graph.keys() {
+        let .Some(package) = graph.get_view(name) else { continue }
+        let core = ["packages/", "backends/", "vendor/"].any { folder => package.path.starts_with(folder) }
+        for dep in closure(graph, [name.clone()])? {
+            let .Some(node) = graph.get_view(dep) else { continue }
+            // The sensing package combines physics and action windows. A core package that needs it still fails.
+            if package.path == "packages/physics/sensing" && node.path == "extras/action" { continue }
+            if core && ["examples/", "extras/", "tools/"].any({ folder => node.path.starts_with(folder) }) {
+                fail problem("$name requires optional component $dep")
+            }
+        }
+    }
+}

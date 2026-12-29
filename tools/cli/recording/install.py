@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 if __package__:
@@ -13,9 +12,9 @@ else:
     from verify import FORMAT, verify, inventory
 
 CLI = Path(__file__).resolve().parents[1]
-SDK = CLI.parents[1]/"scripts/sdk.py"
+SDK = [CLI/"bloodsport", "kit"]
 CORE = ["recording/" + s for s in ("actions.py", "activation.py", "surfaces.py", "__init__.py",
-                                    "verify.py", "capabilities.py", "observations.py", "timelines.py", "README.md")]
+                                    "verify.py", "capabilities.py", "capabilities.json", "observations.py", "timelines.py", "README.md")]
 TEST = ["players/private_display.py", "recording/window_test.py"]
 # Only the run/replay dependency closure is used by the rail adapter.
 RAIL = ["bloodsport", "players/transport.py", *[m+".py" for m in (
@@ -38,7 +37,7 @@ def install(archive, dest, examples):
         root.mkdir()
         # Delegate dependency resolution, license selection and auditing to the SDK.
         for mode in ("--install", "--audit"):
-            raw = subprocess.check_output([sys.executable, SDK, archive, mode, root/"sdk",
+            raw = subprocess.check_output([*SDK, archive, mode, root/"sdk",
                                            "--package", "platform_native", "--package", "platform_web"])
         host = json.loads(raw)
         paths = set(CORE)

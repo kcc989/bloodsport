@@ -91,7 +91,7 @@ def main(folder):
     archive = folder / "kit.tar.gz"
     start = time.monotonic()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    subprocess.run([sys.executable, root / "scripts/sdk.py", archive, "--with-hosts"],
+    subprocess.run([root / "tools/cli/bloodsport", "kit", archive, "--with-hosts"],
                    check=True, timeout=60)
     digest = sha(archive)
     for name, (application, _) in fixtures.items():

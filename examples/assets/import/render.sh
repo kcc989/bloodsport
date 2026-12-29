@@ -25,11 +25,11 @@ case "${1:-}" in
     *) echo "Usage: $0 [--lit-base-level|--authored|--full-rig|--groups [2,0,1]]" >&2; exit 2 ;;
 esac
 src=$root/examples/assets/import
-python3 scripts/sdk.py "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --with-hosts
 args=(--package assets --package animation --package gfx --gfx-adapter mesh --gfx-adapter native)
 if ((LIT_BASE_LEVEL)); then args+=(--gfx-adapter lit); fi
-python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${args[@]}" > "$stage/members.json"
-python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${args[@]}" > "$stage/audit.json"
+tools/cli/bloodsport kit "$kit" --install "$stage/sdk" "${args[@]}" > "$stage/members.json"
+tools/cli/bloodsport kit "$kit" --audit "$stage/sdk" "${args[@]}" > "$stage/audit.json"
 cp -R "$src"/{native,reader,render,model.py} "$stage/"
 cd "$stage"
 if ((GROUPS_VIEW)); then
@@ -71,5 +71,5 @@ export PYTHONPATH="$root/examples/assets/native${PYTHONPATH:+:$PYTHONPATH}"
 "$blood" build reader --emit cdylib -o reader.so
 "$blood" build reader --target wasm32-unknown-unknown --emit cdylib -o web/reader.wasm
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/sdk/packages/assets:${PYTHONPATH:-}" python3 render/render.py
-python3 "$root/scripts/sdk.py" "$kit" --audit sdk "${args[@]}" | cmp - audit.json
+"$root/tools/cli/bloodsport" kit "$kit" --audit sdk "${args[@]}" | cmp - audit.json
 cp import-*.png "$root/target/"

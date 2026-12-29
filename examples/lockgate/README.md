@@ -577,11 +577,11 @@ still apply. Set `BLOOD` to an absolute compiler path for the new tree.
 
 ```sh
 stage=$(mktemp -d)
-python3 scripts/sdk.py "$stage/kit.tar.gz" --with-hosts
-python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/sdk" \
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --install "$stage/sdk" \
     --package bloodsport.audio --package bloodsport.nav --package physics \
     --package audio_sdl --package platform_native
-python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" \
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --audit "$stage/sdk" \
     --package bloodsport.audio --package bloodsport.nav --package physics \
     --package audio_sdl --package platform_native
 mkdir -p "$stage/sdk/examples"

@@ -25,9 +25,9 @@ sdk=$root
 if [[ $mode == installed-check || $mode == render-check ]]; then
     sdk=$work/sdk
     selection=(--package assets --package platform_native --package platform_web --package gfx --gfx-adapter indexed --gfx-adapter window --package animation)
-    python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
-    python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$sdk" "${selection[@]}"
-    python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$sdk" "${selection[@]}"
+    tools/cli/bloodsport kit "$work/hosts.tar.gz" --with-hosts
+    tools/cli/bloodsport kit "$work/hosts.tar.gz" --install "$sdk" "${selection[@]}"
+    tools/cli/bloodsport kit "$work/hosts.tar.gz" --audit "$sdk" "${selection[@]}"
 fi
 cp -R "$sdk"/packages/{assets,platform,input,gfx,animation} "$sdk/backends/bloodshot-core" \
     "$sdk/backends/platform-native" examples/platform-cooked/{session,native,web} "$work/"

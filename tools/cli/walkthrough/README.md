@@ -48,13 +48,13 @@ workspace and exercise your target.
 
 ```sh
 work="$(mktemp -d)"
-python3 scripts/sdk.py "$work/kit.tar.gz" --with-extras
+tools/cli/bloodsport kit "$work/kit.tar.gz" --with-extras
 "$cli" new "$work/jobs" --template observable --kit "$work/kit.tar.gz"
 "$cli" api --guide --workspace "$work/jobs" --package bs_replay --symbol bs_replay.record_json
 "$cli" check --project "$work/jobs" --isolated
 "$cli" test --project "$work/jobs" --isolated
 "$cli" run --project "$work/jobs" --record "$work/trace.json"
-python3 scripts/sdk.py "$work/kit.tar.gz" --audit "$work/jobs/sdk" \
+tools/cli/bloodsport kit "$work/kit.tar.gz" --audit "$work/jobs/sdk" \
   --package bs_replay --package bs_inspector
 ```
 

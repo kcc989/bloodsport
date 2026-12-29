@@ -39,7 +39,7 @@ class RecorderPackage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archive = root/"kit.tar.gz"
-            subprocess.run([sys.executable, SDK, archive, "--with-hosts"], check=True)
+            subprocess.run([*SDK, archive, "--with-hosts"], check=True)
             package = root/"package"
             report = install(archive, package, [])
             self.assertEqual(report["examples"], [])

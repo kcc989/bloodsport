@@ -27,20 +27,41 @@ priv enum Verb {
         examples: bool,
         @cli.Command(help: "Maximum search results, 1..200", default: "25")
         limit: u64,
-        @cli.Command(help: "Show package capabilities, checks and documented hosts (Python)")
+        @cli.Command(help: "Show package capabilities, checks and documented hosts")
         guide: bool,
+        @cli.Command(help: "Show one --package or all, with every package that they need, by name")
+        graph: bool,
     },
     /// Create an independent Blood workspace
     New {
         @cli.Command(positional: true, help: "New project directory")
         directory: str,
-        @cli.Command(help: "minimal, observable, decisions, rail, graphics (Python) or physics (Python)",
+        @cli.Command(help: "minimal, observable, decisions, rail, graphics or physics",
             default: "minimal", value_name: "NAME")
         template: str,
-        @cli.Command(help: "Install selected dependencies from a trusted source kit (Python)")
+        @cli.Command(help: "Install selected dependencies from a trusted source kit")
         kit: Option<str>,
         @cli.Command(help: "Add focused controls to a minimal --kit project (Python)")
         recorder: bool,
+    },
+    /// Pack committed SDK packages in a source kit, or install packages from one
+    Kit {
+        @cli.Command(positional: true, help: "Source kit, a .tar.gz file. A new file without the options below")
+        archive: str,
+        @cli.Command(help: "Verify a kit and list its packages as JSON")
+        inventory: bool,
+        @cli.Command(help: "Install packages of a kit in a new folder", value_name: "NEW")
+        install: Option<str>,
+        @cli.Command(help: "Verify an installation against the kit and the same selection", value_name: "DIR")
+        audit: Option<str>,
+        @cli.Command(help: "Package to install with its dependencies, repeatable", value_name: "NAME")
+        package: Vec<str>,
+        @cli.Command(help: "Graphics host files to install with --package gfx, repeatable", value_name: "NAME")
+        gfx_adapter: Vec<str>,
+        @cli.Command(help: "Pack the browser, window, sound and graphics host files too")
+        with_hosts: bool,
+        @cli.Command(help: "Pack the clock, action, replay, inspector, world and sensing helpers too")
+        with_extras: bool,
     },
     /// Check the built-in examples or an independent project
     Check {
@@ -496,9 +517,8 @@ priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 /// Whether this program answers `verb`. Python still has the other forms.
 priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
     match verb {
-        .Api { guide, .. } => !guide,
-        .New { kit, recorder, .. } => kit.is_none() && !recorder,
-        .Check { .. } => true,
+        .New { recorder, .. } => !recorder,
+        .Api { .. } | .Kit { .. } | .Check { .. } => true,
         .Test { .. } | .Run { .. } | .Doctor { .. } | .Build { .. } | .Bench { .. } => true,
         .Replay { .. } => true,
         .Describe { project } => project.is_some(),
@@ -514,6 +534,7 @@ priv fn name(verb: Verb) -> str {
     match verb {
         .Api { .. } => "api",
         .New { .. } => "new",
+        .Kit { .. } => "kit",
         .Check { .. } => "check",
         .Test { .. } => "test",
         .Run { .. } => "run",
@@ -558,7 +579,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Session { project, .. } => .Some(project.clone()),
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
-        .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
+        .Api { .. } | .New { .. } | .Kit { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
             | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => .None,
     }
@@ -575,7 +596,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Bench { isolated, .. } => isolated,
         .Fuzz { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
-        .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
+        .Api { .. } | .New { .. } | .Kit { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
     }
@@ -655,7 +676,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             out.append_move(["--adapter", absolute(adapter)?, "--suite", absolute(suite)?, "--scenario=$scenario"])
             add_path(mut out, "--assertions", assertions)?
         },
-        .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
+        .Api { .. } | .New { .. } | .Kit { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
@@ -688,15 +709,33 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     match verb {
-        .Api { workspace, package, symbol, search, examples, limit, .. } => {
+        .Api { workspace, package, symbol, search, examples, limit, guide, graph } => {
             let chosen = open_workspace(workspace.clone() ?? root.clone())?
-            .Some(api(chosen, Query {
-                package: package.clone(), symbol: symbol.clone(), search: search.clone(), examples, limit,
-            })?)
+            let query = Query { package: package.clone(), symbol: symbol.clone(), search: search.clone(), examples, limit }
+            if guide && graph { fail misuse("use --guide or --graph") }
+            if graph { return .Some(show_graph(chosen, query)?) }
+            .Some(if guide { show_guide(chosen, resolve(root)?, query)? } else { api(chosen, query)? })
         },
-        .New { directory, template, .. } => {
+        .New { directory, template, kit, .. } => {
             let .Some(kind) = template_named(template) else { fail problem("unknown template $template") }
+            if kit is .Some(archive) { return .Some(create_from_kit(root, directory, kind, template, archive)?) }
             .Some(create(root, directory, kind)?)
+        },
+        .Kit { archive, inventory, install: target, audit: installed, package, gfx_adapter, with_hosts, with_extras } => {
+            if count_true([inventory, target.is_some(), installed.is_some()]) > 1 { fail misuse("use one of --inventory, --install and --audit") }
+            let chosen = Selection { packages: package.clone(), adapters: gfx_adapter.clone() }
+            let selects = target.is_some() || installed.is_some()
+            if (with_hosts || with_extras) && (selects || inventory) { fail misuse("--with-hosts and --with-extras are packing options") }
+            if !gfx_adapter.is_empty() && !selects { fail misuse("--gfx-adapter requires --install or --audit") }
+            if !package.is_empty() && !selects { fail misuse("--package requires --install or --audit") }
+            check_choices(chosen)?
+            if inventory { return .Some(kit_inventory(archive)?) }
+            if target is .Some(folder) {
+                refuse_existing(folder)?
+                return .Some(std.json.encode(install(open_kit(archive)?, folder, chosen)?))
+            }
+            if installed is .Some(folder) { return .Some(check_installation(open_kit(archive)?, folder, chosen)?) }
+            .Some(pack_kit(root, archive, with_hosts, with_extras)?)
         },
         .Check { .. } => {
             verify(root, "check", project)?

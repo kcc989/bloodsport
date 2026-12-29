@@ -7,9 +7,9 @@ export PATH="$root/.tools/blood:$PATH"
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
 args=(--package gfx --gfx-adapter lit --gfx-adapter native --package assets --package animation)
-python3 scripts/sdk.py "$project/kit.tar.gz" --with-hosts
-python3 scripts/sdk.py "$project/kit.tar.gz" --install "$project/sdk" "${args[@]}" > "$project/installed.json"
-python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
+tools/cli/bloodsport kit "$project/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$project/kit.tar.gz" --install "$project/sdk" "${args[@]}" > "$project/installed.json"
+tools/cli/bloodsport kit "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"

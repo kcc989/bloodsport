@@ -2,14 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.tools/blood:$PATH"
-sdk=$PWD/scripts/sdk.py
+sdk=$PWD/tools/cli/bloodsport
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-python3 scripts/sdk.py "$stage/kit.tar.gz"
-python3 scripts/sdk.py "$stage/repeat.tar.gz"
-python3 scripts/package_graph.py > "$stage/graph.json"
+tools/cli/bloodsport kit "$stage/kit.tar.gz"
+tools/cli/bloodsport kit "$stage/repeat.tar.gz"
+tools/cli/bloodsport api --graph > "$stage/graph.json"
 mkdir -p "$stage/consumer/app"
-python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/consumer/sdk" --package platform
+tools/cli/bloodsport kit "$stage/kit.tar.gz" --install "$stage/consumer/sdk" --package platform
 python3 scripts/test-sdk.py "$stage"
 cd "$stage"
 cmp kit.tar.gz repeat.tar.gz
@@ -39,7 +39,7 @@ echo 'Standalone platform consumer passed'
 # Exercise an independently selected pair of helpers on both targets.
 cd "$stage"
 mkdir -p buffer/app
-python3 "$sdk" extras.tar.gz --install buffer/sdk --package bs_clock --package bs_action
+"$sdk" kit extras.tar.gz --install buffer/sdk --package bs_clock --package bs_action
 cd buffer
 test ! -e sdk/extras/world
 echo 'Workspace { toolchain: "0.0.25", members: ["app", "sdk/extras/clock", "sdk/extras/action"] }' > workspace.blood

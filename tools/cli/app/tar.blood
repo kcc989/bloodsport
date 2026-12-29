@@ -1,0 +1,87 @@
+/// Tar archives of regular files, as `git archive` writes them and `tar` reads them.
+namespace bs_cli
+
+priv const TAR_BLOCK: u64 = 512
+
+priv struct TarEntry {
+    name: str,
+    regular: bool,
+    data: Vec<u8>,
+}
+
+/// The text of a header field, which ends at the first zero byte.
+priv fn tar_text(block: [u8], from: u64, size: u64) -> str fails { Problem } {
+    let end = from
+    while end < from + size && block[end] != 0 { end += 1 }
+    try { std.bytes.to_str(block[from..end])? } catch { std.Malformed { .. } => fail problem("invalid tar header") }
+}
+
+priv fn tar_number(block: [u8], from: u64, size: u64) -> u64 fails { Problem } {
+    let digits = tar_text(block, from, size)?
+    try { std.num.parse_u64_radix(digits.trim(), 8)? } catch { _ => fail problem("invalid tar header") }
+}
+
+/// The sum of the bytes of a header, with spaces in place of the sum itself.
+priv fn tar_sum(block: [u8]) -> u64 {
+    let sum: u64 = 0
+    for i in 0..TAR_BLOCK { sum += if i >= 148 && i < 156 { 32 } else { block[i].to_u64() } }
+    sum
+}
+
+/// The entries of an archive, without the comments that Git adds.
+priv fn read_tar(source: [u8]) -> Vec<TarEntry> fails { Problem } {
+    let out: Vec<TarEntry> = []
+    let at: u64 = 0
+    while at + TAR_BLOCK <= source.len() {
+        let block = source[at..(at + TAR_BLOCK)]
+        if block[0] == 0 { return out }
+        if tar_number(block, 148, 8)? != tar_sum(block) { fail problem("invalid tar header") }
+        let size = tar_number(block, 124, 12)?
+        let start = at + TAR_BLOCK
+        if size > source.len() - start { fail problem("the tar archive ends too early") }
+        let kind = block[156]
+        if kind != 'g' {
+            let folder = tar_text(block, 345, 155)?
+            let short = tar_text(block, 0, 100)?
+            out.push(TarEntry {
+                name: if folder == "" { short } else { "$folder/$short" }, regular: kind == '0' || kind == 0, data: source[start..(start + size)].to_vec(),
+            })
+        }
+        at = start + (size + TAR_BLOCK - 1) / TAR_BLOCK * TAR_BLOCK
+    }
+    fail problem("the tar archive ends too early")
+}
+
+priv fn put_field(mut block: Vec<u8>, at: u64, content: str) {
+    for i in 0..content.len() { block[at + i] = content.byte(i) }
+}
+
+/// Eleven octal digits.
+priv fn octal(number: u64) -> str {
+    let out = ""
+    for i in 0u64..11 { out.push("${(number >> (3 * (10 - i))) & 7}") }
+    out
+}
+
+/// Adds a file that anyone can read. Equal content always gives equal bytes.
+priv fn add_to_tar(mut out: Vec<u8>, name: str, data: [u8]) fails { Problem } {
+    if name.len() > 100 { fail problem("the path is too long for a tar archive: $name") }
+    let block: Vec<u8> = Vec.filled(TAR_BLOCK, 0u8)
+    for (at, content) in [
+        (0u64, name.clone()), (100, "0000644"), (108, "0000000"), (116, "0000000"), (124, octal(data.len())), (136, octal(0)),
+        (156, "0"), (257, "ustar"), (263, "00"),
+    ] { put_field(mut block, at, content) }
+    put_field(mut block, 148, "${octal(tar_sum(block))[5..11]}")
+    block[155] = 32
+    out.push_bytes(block)
+    out.push_bytes(data)
+    pad_tar(mut out, TAR_BLOCK)
+}
+
+priv fn pad_tar(mut out: Vec<u8>, size: u64) { while out.len() % size != 0 { out.push(0) } }
+
+/// Ends an archive: two empty blocks, and then full records.
+priv fn end_tar(mut out: Vec<u8>) {
+    for _ in 0..(2 * TAR_BLOCK) { out.push(0) }
+    pad_tar(mut out, 20 * TAR_BLOCK)
+}

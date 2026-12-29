@@ -56,7 +56,7 @@ export PATH="$PWD/.tools/blood:$PATH"
 export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 work=$(mktemp -d)
 project="$work/glider"
-python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/kit.tar.gz" --with-hosts
 timeout 420s python3 scripts/conformance/build.py examples/glider "$work/glider" --archive "$work/kit.tar.gz"
 (cd "$project" && blood test app && timeout 120s python3 check.py .)
 python3 -m http.server 8000 --bind 127.0.0.1 --directory "$work/glider/web"

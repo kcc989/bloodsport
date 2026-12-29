@@ -7,7 +7,6 @@ import tempfile
 import unittest
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
-SDK = CLI.parents[2] / "scripts/sdk.py"
 
 
 class Guide(unittest.TestCase):
@@ -51,7 +50,7 @@ class Guide(unittest.TestCase):
 
     def test_install(self):
         def pack(name, *args):
-            subprocess.run([sys.executable, SDK, name, *args], cwd=self.root, check=True)
+            subprocess.run([CLI, "kit", name, *args], cwd=self.root, check=True)
         pack("core")
         pack("all", "--with-extras", "--with-hosts")
         subprocess.run(["tar", "xzf", "all"], cwd=self.root, check=True)
@@ -77,7 +76,7 @@ class Guide(unittest.TestCase):
         self.assertEqual(set(lock["requested"]), {"input", "gfx", "physics", "platform_web"})
         self.assertEqual(lock["gfx_adapters"], ["triangle"])
         self.assertFalse((project / "solver").exists())
-        command = [sys.executable, SDK, "all", "--audit", project / "sdk",
+        command = [CLI, "kit", "all", "--audit", project / "sdk",
                    "--gfx-adapter", "triangle", *(a for k in lock["requested"] for a in ("--package", k))]
         engine = project / "sdk/packages/bbox3d/lib.blood"
         engine.rename(self.root / "saved.blood")

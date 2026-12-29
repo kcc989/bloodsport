@@ -1,0 +1,101 @@
+/// `bloodsport new --kit`: a project with its packages from a source kit.
+namespace bs_cli
+
+/// Creates the project in `folder` and returns its registration as one JSON document.
+priv fn create_from_kit(root: str, folder: str, template: Template, name: str, archive: str) -> str needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process
+} fails { Problem } {
+    if is_link(folder) || exists(folder)? { fail problem("choose a new project directory") }
+    let source = resolve(archive)?
+    let place = settled(folder)?
+    let stage = open_stage(place)?
+    defer stage.close_quiet()
+    let project = "${stage.path()}/project"
+    let starter = starter(root, template)?
+    let _ = create(root, "${stage.path()}/starter", template)?
+    make_folder(project)?
+    for part in ["app", "web", "content.json"] {
+        let from = "${stage.path()}/starter/$part"
+        if exists(from)? { publish(from, "$project/$part")? }
+    }
+
+    let web = template is .Graphics | .Physics
+    let selection = Selection { packages: kit_packages(starter, template is .Physics), adapters: if web { ["triangle"] } else { [] } }
+    let made = try {
+        let kit = open_kit(source)?
+        (install(kit, "$project/sdk", selection)?, kit)
+    } catch { why => fail repack(why, selection, place, name) }
+    let lock = read_json("$project/sdk/sdk.lock.json")?
+    let kept = facts([
+        ("revision", word(text(lock, "revision"))), ("archive_sha256", word(made.1.digest)), ("requested", words(distinct(selection.packages))),
+    ])
+    if template is .Physics { kept = with_member(kept, "selection_sha256", word(file_digest("$project/sdk/SHA256SUMS")?)) }
+    if web { add_kit_files(root, project, template is .Physics)? }
+
+    let members: Vec<str> = ["app"]
+    members.append_cloned(made.0)
+    write_text("$project/workspace.blood", workspace_manifest(members))?
+    let config = with_member(starter.config, "isolated_sources", words(files_below(project, "unexpected link in the project")?))
+    config = with_member(config, "kit", kept)
+    write_text("$project/bloodsport.json", "${std.json.encode_pretty(config)}\n")?
+    write_text("$project/.gitignore", ".blood/\ntarget/\n")?
+    publish(project, place)?
+    config.encode()
+}
+
+priv fn is_link(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+}
+
+/// The packages that the program of a starter names. The kit adds what these need.
+priv fn kit_packages(starter: Starter, physics: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for offer in offers() {
+        // The physics package brings its solver.
+        if starter.packages.contains(offer.path) && offer.name != "bbox3d" { out.push(offer.name.clone()) }
+    }
+    if physics { out.push("platform_web") }
+    out
+}
+
+/// The same failure with the commands that pack a kit for the project and try again.
+priv fn repack(why: Problem, selection: Selection, folder: str, template: str) -> Problem {
+    let out = Problem { message: why.message.clone(), code: why.code.clone(), details: why.details.clone() }
+    if out.code != "missing_package" && out.code != "invalid_request" { return out }
+    if out.code == "invalid_request" { out.code = "invalid_kit" }
+    let flags: Vec<str> = if selection.adapters.is_empty() { [] } else { ["--with-hosts"] }
+    for name in selection.packages { flags.append_move(pack_flags(name) ?? []) }
+    flags = distinct(flags)
+    out.details = with_member(with_member(out.details, "requested", words(selection.packages)), "pack_flags", words(flags))
+    let archive = "$folder.repacked.tar.gz"
+    out.next = [joined([["kit", archive.clone()], flags]), ["new", folder.clone(), "--template", template.clone(), "--kit", archive.clone()]]
+    out
+}
+
+/// Takes the browser files of a project from its kit, not from this checkout.
+priv fn add_kit_files(root: str, project: str, physics: bool) needs { std.sys.Fs } fails { Problem } {
+    let sources: Vec<str> = [
+        "backends/gfx-web/triangle.js", "vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md",
+        "vendor/bloodshot/src/linux/geometry.wgsl.inc",
+    ]
+    if physics {
+        sources.push("backends/platform-web/host.js")
+        replace_file("$project/sdk/packages/bbox3d/reuse.json", "$project/web/solver-reuse.json")?
+        copy_bytes("$root/tools/cli/portable_build.py", "$project/build.py")?
+    } else {
+        let manifest = "$project/app/package.blood"
+        replace_text(manifest, std.text.replace(read_text(manifest)?, "../packages/", "../sdk/packages/"))?
+    }
+    for path in sources { replace_file("$project/sdk/$path", "$project/web/${std.path.file_name(path) ?? ""}")? }
+    let revision = ""
+    for line in read_text("$project/sdk/vendor/bloodshot.lock")?.split("\n") {
+        if line.starts_with("revision=") { revision = line["revision=".len()..line.len()].clone() }
+    }
+    replace_text("$project/web/SOURCE.txt", "geometry.wgsl.inc from Bloodshot src/linux at $revision\n")?
+}
+
+priv fn replace_file(from: str, to: str) needs { std.sys.Fs } fails { Problem } { replace_text(to, read_text(from)?)? }
+
+priv fn replace_text(path: str, content: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(content))? } catch { e => fail unusable(e) }
+}

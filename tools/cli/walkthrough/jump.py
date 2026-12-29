@@ -65,7 +65,7 @@ def exercise(root):
         return report
 
     try:
-        call("pack", sys.executable, SDK / "scripts/sdk.py", "hosts.tar.gz", "--with-hosts")
+        call("pack", CLI, "kit", "hosts.tar.gz", "--with-hosts")
         config = json.loads(call("install", CLI, "new", "reference", "--template", "physics",
                                  "--kit", "hosts.tar.gz"))
         summary["kit"] = config["kit"]

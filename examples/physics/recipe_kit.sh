@@ -5,9 +5,9 @@ cd "$(dirname "$0")/../.."
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 kit="$stage/source.tar.gz"
-python3 scripts/sdk.py --with-hosts "$kit"
-python3 scripts/sdk.py --install "$stage/sdk" --package physics "$kit"
-python3 scripts/sdk.py --audit "$stage/sdk" --package physics "$kit"
+tools/cli/bloodsport kit --with-hosts "$kit"
+tools/cli/bloodsport kit --install "$stage/sdk" --package physics "$kit"
+tools/cli/bloodsport kit --audit "$stage/sdk" --package physics "$kit"
 mkdir "$stage/app"
 cp examples/physics/{recipe,stream}.blood "$stage/app/"
 cp examples/physics/{recipe,stream}.py "$stage/"

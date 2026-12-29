@@ -20,7 +20,7 @@ Python Playwright and Chromium. This check needs no WebGPU or SDL.
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
 work=$(mktemp -d)
-python3 scripts/sdk.py "$work/host.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/host.tar.gz" --with-hosts
 timeout 480s python3 scripts/conformance/build.py scripts/conformance/pilot "$work/client" --archive "$work/host.tar.gz"
 timeout 60s python3 scripts/conformance/pilot/check.py "$work/client"
 python3 -m http.server 8000 --bind 127.0.0.1 --directory "$work/client/web"
@@ -35,7 +35,7 @@ directory. The native library and generated C header are there too.
 The installer selects both packages explicitly, audits the archive and
 writes the application's workspace. Inspect the installed `sdk.lock.json`
 for adapter paths and hashes. For manual builds pass
-`--package bloodsport.nav --package physics` to `scripts/sdk.py --install`
+`--package bloodsport.nav --package physics` to `tools/cli/bloodsport kit KIT --install`
 with the archive path and a fresh destination.
 
 Navigation and physics are Blood code and need no build step of their own.

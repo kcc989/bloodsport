@@ -11,7 +11,7 @@ npm download is needed for this path.
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
 dest=$(mktemp -d)
-python3 scripts/sdk.py "$dest/kit.tar.gz"
+tools/cli/bloodsport kit "$dest/kit.tar.gz"
 tar xzf "$dest/kit.tar.gz" -C "$dest"
 (cd "$dest/bloodsport" && sha256sum -c SHA256SUMS && blood check)
 scripts/check-sdk.sh
@@ -80,7 +80,7 @@ directly under the application workspace. For an existing project set
 
 ```sh
 project=$(mktemp -d)
-python3 scripts/sdk.py "$dest/kit.tar.gz" --install "$project/sdk" \
+tools/cli/bloodsport kit "$dest/kit.tar.gz" --install "$project/sdk" \
   --package animation --package assets
 (cd "$project/sdk" && sha256sum -c SHA256SUMS)
 ```
@@ -120,8 +120,8 @@ action windows and clock arithmetic.
 
 ```sh
 work=$(mktemp -d)
-python3 scripts/sdk.py "$work/kit.tar.gz" --with-extras
-python3 scripts/sdk.py "$work/kit.tar.gz" --install "$work/sdk" \
+tools/cli/bloodsport kit "$work/kit.tar.gz" --with-extras
+tools/cli/bloodsport kit "$work/kit.tar.gz" --install "$work/sdk" \
   --package bs_clock --package bs_action
 ```
 
@@ -157,10 +157,10 @@ This narrows the host files only. The Blood package remains intact.
 
 ```sh
 work=$(mktemp -d)
-python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
-python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$work/sdk" \
+tools/cli/bloodsport kit "$work/hosts.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/hosts.tar.gz" --install "$work/sdk" \
   --package gfx --gfx-adapter commands --gfx-adapter shaders
-python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
+tools/cli/bloodsport kit "$work/hosts.tar.gz" --audit "$work/sdk" \
   --package gfx --gfx-adapter shaders --gfx-adapter commands
 ```
 
@@ -234,7 +234,7 @@ cannot authenticate its publisher.
 
 Keep application shaders in examples. Browser-specific shaders in
 `backends/gfx-web` still require explicit registration with their JS
-adapter in [`scripts/sdk.py`](../scripts/sdk.py).
+adapter in [`kit_sources.blood`](../tools/cli/app/kit_sources.blood).
 
 For [Silk](../examples/draw/field/SILK.md), the same `--package gfx`
 host install contains `particles.wgsl`, `decal.wgsl` and `shadow.wgsl`.
@@ -262,10 +262,10 @@ SDL2. This produces a format 2 source archive. It requires explicit package sele
 
 ```sh
 external=$(mktemp -d)
-python3 scripts/sdk.py "$external/hosts.tar.gz" --with-hosts
-python3 scripts/sdk.py "$external/hosts.tar.gz" --install "$external/sdk" \
+tools/cli/bloodsport kit "$external/hosts.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$external/hosts.tar.gz" --install "$external/sdk" \
   --package physics --package animation --package gfx
-python3 scripts/sdk.py "$external/hosts.tar.gz" --audit "$external/sdk" \
+tools/cli/bloodsport kit "$external/hosts.tar.gz" --audit "$external/sdk" \
   --package physics --package animation --package gfx
 ```
 
@@ -330,8 +330,8 @@ This also works with older archives that lack recent packages.
 
 ```sh
 dest=$(mktemp -d)
-python3 scripts/sdk.py "$dest/all.tar.gz" --with-hosts --with-extras
-python3 scripts/sdk.py "$dest/all.tar.gz" --inventory
+tools/cli/bloodsport kit "$dest/all.tar.gz" --with-hosts --with-extras
+tools/cli/bloodsport kit "$dest/all.tar.gz" --inventory
 ```
 
 The JSON report verifies the archive checksums, host lock and package

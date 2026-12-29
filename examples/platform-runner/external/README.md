@@ -77,7 +77,7 @@ sources still come from this example. Choose an unused app directory.
 
 ```sh
 work=$(mktemp -d)
-python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/hosts.tar.gz" --with-hosts
 examples/platform-runner/external/stage.sh "$work/Pulse app" --kit "$work/hosts.tar.gz"
 cd "$work/Pulse app"
 ./run.sh live

@@ -6,13 +6,13 @@ export PATH="$PWD/.tools/blood:$PATH"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
-python3 scripts/sdk.py "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --with-hosts
 select_sources() {
     local project=$1
     shift
     mkdir -p "$stage/$project/examples"
-    python3 scripts/sdk.py "$kit" --install "$stage/$project/sdk" "$@" >"$stage/$project/members.json"
-    python3 scripts/sdk.py "$kit" --audit "$stage/$project/sdk" "$@" >"$stage/$project/lock.json"
+    tools/cli/bloodsport kit "$kit" --install "$stage/$project/sdk" "$@" >"$stage/$project/members.json"
+    tools/cli/bloodsport kit "$kit" --audit "$stage/$project/sdk" "$@" >"$stage/$project/lock.json"
 }
 select_sources motion --package physical_pose --package character
 select_sources pose --package animation --package assets --package gfx --gfx-adapter lit

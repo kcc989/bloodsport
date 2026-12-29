@@ -8,14 +8,14 @@ if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
 blood=$(realpath "$blood")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sdk=$root/scripts/sdk.py
+sdk=$root/tools/cli/bloodsport
 src=$root/examples/animation/interrupt
-python3 "$sdk" "$tmp/sdk.tar.gz"
+"$sdk" kit "$tmp/sdk.tar.gz"
 mkdir "$tmp/consumer"
 cd "$tmp/consumer"
 args=(--package assets --package animation)
-python3 "$sdk" ../sdk.tar.gz --install sdk "${args[@]}" > members.json
-python3 "$sdk" ../sdk.tar.gz --audit sdk "${args[@]}"
+"$sdk" kit ../sdk.tar.gz --install sdk "${args[@]}" > members.json
+"$sdk" kit ../sdk.tar.gz --audit sdk "${args[@]}"
 mkdir app web
 cp "$src/sample.blood.in" app/main.blood
 cp "$src"/{play.js,index.html} "$root/target/assets/Fox.glb" web/

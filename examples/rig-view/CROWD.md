@@ -15,7 +15,7 @@ NumPy and Pillow, and shasum on PATH. Build the native graphics library with
 
 From a committed checkout, create an isolated application directory.
 If you already have the lit hosts, animation, assets and gfx installed,
-set RIG_SDK to that absolute directory and omit both sdk.py commands.
+set RIG_SDK to that absolute directory and omit both `kit` commands.
 
 ```bash
 set -e
@@ -23,8 +23,8 @@ work=$(mktemp -d)
 export RIG_SDK="$work/kit"
 scripts/bgpu.sh
 export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
-python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
-python3 scripts/sdk.py "$work/kit.tar.gz" --install "$RIG_SDK" \
+tools/cli/bloodsport kit "$work/kit.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/kit.tar.gz" --install "$RIG_SDK" \
   --package gfx --package animation --package assets --gfx-adapter lit --gfx-adapter native
 mkdir -p "$work/app/examples/skin"
 cp -R examples/rig-view "$work/app/examples/"

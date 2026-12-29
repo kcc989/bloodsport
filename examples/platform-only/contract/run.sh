@@ -9,9 +9,9 @@ trap 'rm -rf "$work"' EXIT
 
 sdk=$work/sdk
 selection=(--package platform_native --package platform_web)
-python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
-python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
-python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
+"$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --with-hosts
+"$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
+"$root/tools/cli/bloodsport" kit "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
 cp -R "$sdk"/packages/{input,platform} "$sdk"/backends/{platform-native,platform-web} "$base/app" "$work/"
 cd "$work"
 echo 'Workspace {toolchain:"0.0.25",members:["input","platform","platform-native","platform-web","app"]}' >workspace.blood

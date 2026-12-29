@@ -17,9 +17,9 @@ selection=(--package physics --package bloodsport.nav --package assets)
 if [[ ${2:-} == --web ]]; then
     cp scripts/conformance/causeway/{browser.py,browser.blood.in,trip.mjs,build-web.sh} "$out/"
 fi
-python3 scripts/sdk.py "$kit" --with-hosts
-python3 scripts/sdk.py "$kit" --install "$out/sdk" "${selection[@]}"
-audit() { python3 "$root/scripts/sdk.py" "$kit" --audit "$out/sdk" "${selection[@]}"; }
+tools/cli/bloodsport kit "$kit" --with-hosts
+tools/cli/bloodsport kit "$kit" --install "$out/sdk" "${selection[@]}"
+audit() { "$root/tools/cli/bloodsport" kit "$kit" --audit "$out/sdk" "${selection[@]}"; }
 audit > "$out/before.json"
 mkdir "$out/app"
 cp scripts/conformance/causeway/*.blood "$out/app/"

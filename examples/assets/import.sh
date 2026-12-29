@@ -12,10 +12,10 @@ fetch=0
 for arg in "$@"; do
     if [[ $arg == --fetch ]]; then fetch=1; else archive=$(realpath -e "$arg"); fi
 done
-if [[ ! -e $archive ]]; then python3 scripts/sdk.py "$archive"; fi
+if [[ ! -e $archive ]]; then tools/cli/bloodsport kit "$archive"; fi
 mkdir "$stage/app"
-python3 scripts/sdk.py "$archive" --install "$stage/app/sdk" --package assets --package animation > "$stage/members.json"
-python3 scripts/sdk.py "$archive" --audit "$stage/app/sdk" --package assets --package animation >/dev/null
+tools/cli/bloodsport kit "$archive" --install "$stage/app/sdk" --package assets --package animation > "$stage/members.json"
+tools/cli/bloodsport kit "$archive" --audit "$stage/app/sdk" --package assets --package animation >/dev/null
 cp -R examples/assets/import/{native,reader,check.py,samples.sha256} "$stage/app/"
 cd "$stage/app"
 python3 - <<'PY'

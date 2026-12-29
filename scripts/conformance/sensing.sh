@@ -6,9 +6,9 @@ cd "$(dirname "$0")/../.."
 mkdir "$1"
 out=$(cd "$1" && pwd)
 export PATH="$PWD/.tools/blood:$PATH"
-python3 scripts/sdk.py "$out/kit.tar.gz" --with-hosts --with-extras
-python3 scripts/sdk.py "$out/kit.tar.gz" --install "$out/project" --package sensing
-python3 scripts/sdk.py "$out/kit.tar.gz" --audit "$out/project" --package sensing
+tools/cli/bloodsport kit "$out/kit.tar.gz" --with-hosts --with-extras
+tools/cli/bloodsport kit "$out/kit.tar.gz" --install "$out/project" --package sensing
+tools/cli/bloodsport kit "$out/kit.tar.gz" --audit "$out/project" --package sensing
 test ! -e "$out/project/extras/world"
 test ! -e "$out/project/packages/physics/character"
 mkdir -p "$out/project/examples/physics"

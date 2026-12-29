@@ -28,7 +28,7 @@ Only trusted local archives and applications are supported.
 
 ```sh
 work=$(mktemp -d)
-python3 scripts/sdk.py "$work/host.tar.gz" --with-hosts
+tools/cli/bloodsport kit "$work/host.tar.gz" --with-hosts
 examples/assets/client.sh "$work/host.tar.gz" "$work/cooked"
 python3 scripts/conformance/audio.py "$work/audio" --archive "$work/host.tar.gz"
 ```

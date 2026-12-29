@@ -10,9 +10,9 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
 selection=(--package gfx --gfx-adapter commands --gfx-adapter native --gfx-adapter shaders)
-timeout 60s python3 scripts/sdk.py "$kit" --with-hosts
-timeout 60s python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${selection[@]}"
-timeout 60s python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/lock.json"
+timeout 60s tools/cli/bloodsport kit "$kit" --with-hosts
+timeout 60s tools/cli/bloodsport kit "$kit" --install "$stage/sdk" "${selection[@]}"
+timeout 60s tools/cli/bloodsport kit "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/lock.json"
 python3 - "$stage/lock.json" <<'PY'
 import json, sys
 from pathlib import Path
@@ -34,5 +34,5 @@ timeout 120s examples/draw/field/build.sh
 timeout 300s examples/draw/field/native.sh
 # Flight adds 42 cross-host frames plus paired motion and history checks.
 timeout 300s python3 examples/draw/field/check.py
-timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"
+timeout 60s "$root/tools/cli/bloodsport" kit "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"
 cmp "$stage/lock.json" "$stage/after.json"

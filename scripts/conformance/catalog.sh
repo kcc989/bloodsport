@@ -8,13 +8,13 @@ export PATH="$root/.tools/blood:$PATH"
 mkdir "$1"
 out=$(cd "$1" && pwd)
 kit="$out/sdk.tar.gz"
-python3 scripts/sdk.py "$kit" --with-hosts --with-extras
+tools/cli/bloodsport kit "$kit" --with-hosts --with-extras
 install_client() {
     local folder=$1
     shift
     mkdir "$folder"
-    python3 scripts/sdk.py "$kit" --install "$folder/sdk" "$@"
-    python3 scripts/sdk.py "$kit" --audit "$folder/sdk" "$@" >"$folder/audit.json"
+    tools/cli/bloodsport kit "$kit" --install "$folder/sdk" "$@"
+    tools/cli/bloodsport kit "$kit" --audit "$folder/sdk" "$@" >"$folder/audit.json"
 }
 
 # Use the platformer's existing storage, buffered action and trace logic.
@@ -78,4 +78,4 @@ blood build mesh_demo --emit cdylib --emit-header target/mesh/mesh.h -o target/m
 clang -std=c17 -Wall -Itarget/mesh examples/mesh/check.c -Ltarget/mesh -lmesh -o target/mesh/check
 (cd target/mesh && LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./check)
 python3 examples/mesh/check_web.py
-python3 "$root/scripts/sdk.py" "$kit" --audit sdk --package gfx --package assets >/dev/null
+"$root/tools/cli/bloodsport" kit "$kit" --audit sdk --package gfx --package assets >/dev/null

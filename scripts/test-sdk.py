@@ -1,4 +1,5 @@
 """Exercise archive compatibility and selective installation via the public command."""
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -6,22 +7,57 @@ import subprocess
 import sys
 import tarfile
 
-from package_graph import check, resolve
-from sdk import (BLOOM, LINEAR, GFX_ADAPTERS, EFFECT_INPUTS, EFFECT_RECORD,
-                 EFFECTS, adapters_for, hashes, hosts, public_shaders, shader_sources, sources)
-
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
 archive = stage / "kit.tar.gz"
-sdk = Path(__file__).with_name("sdk.py").resolve()
+root = Path(__file__).resolve().parents[1]
+sdk = [root / "tools/cli/bloodsport", "kit"]
+# The host files of an installation with each graphics adapter. tools/cli/app/cli_tests.blood
+# checks incomplete adapters.
+WEB, GFX = "backends/gfx-web/", "packages/gfx/"
+NATIVE = {"backends/gfx-native/" + name for name in (
+    "package.blood", "capture.blood", "commands.blood", "list.blood", "lit.blood", "lit_packet.blood", "post.blood",
+    "triangle.blood", "build.sh")}
+EFFECTS = {*(GFX + name for name in ("particles.wgsl", "decal.wgsl", "extract_particles.py", "effects.sources.json")),
+           *("vendor/bloodshot/src/" + name for name in ("sim/particles/system.blood", "sim/particles/particles_tests.blood",
+                                                         "core/luma.blood", "mac/shaders/particle.metal.inc"))}
+ADAPTERS = {
+    "triangle": {WEB + "triangle.js", "vendor/bloodshot/src/linux/geometry.wgsl.inc"},
+    "commands": {WEB + "commands.js", WEB + "readback.js"},
+    "native": NATIVE,
+    "window": {*NATIVE, "backends/gfx-window/package.blood", "backends/gfx-window/screen.blood"},
+    "indexed": {WEB + "list.js", WEB + "list.wgsl"},
+    "lit": {WEB + "lit.js", WEB + "lit.wgsl"},
+    "mesh": {WEB + "mesh.js", WEB + "mesh.wgsl"},
+    "post": {WEB + "post.js", WEB + "readback.js"},
+    "bloom": {GFX + name + ".wgsl" for name in ("bloom", "bloom_extract", "bloom_reduce", "bloom_expand", "bloom_grade",
+                                              "bloom_linear", "shadow")},
+    "outline": {GFX + "outline.wgsl", GFX + "shadow.wgsl"},
+    "effects": {*EFFECTS, GFX + "shadow.wgsl"},
+}
+
+
+def resolve(graph, names):
+    found = {}
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found[name] = graph[name]
+            pending.extend(graph[name]["deps"])
+    return found
+
+
+def hashes(files):
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(files.items())).encode()
 
 
 def inventory(path):
-    return json.loads(subprocess.check_output([sys.executable, sdk, path, "--inventory"]))
+    return json.loads(subprocess.check_output([*sdk, path, "--inventory"]))
 
 
 def install(source, folder, names, error=None):
-    args = [sys.executable, sdk, source, "--install", stage / folder]
+    args = [*sdk, source, "--install", stage / folder]
     for name in names:
         args.extend(["--package", name])
     p = subprocess.run(args, cwd=stage, capture_output=True, text=True)
@@ -51,7 +87,7 @@ install(archive, "sound", ["bloodsport.audio"])
 install(archive, "bad", ["platform_native"], "package unavailable")
 install(archive, "unavailable", ["bs_clock"], "--with-extras")
 extras = stage / "extras.tar.gz"
-subprocess.run([sys.executable, sdk, extras, "--with-extras"], check=True)
+subprocess.run([*sdk, extras, "--with-extras"], check=True)
 for name in ("clock", "action", "world", "replay"):
     install(extras, name, ["bs_" + name])
     assert (stage / name / "extras/replay/LICENSE.bloodshot").exists() == (name == "replay")
@@ -59,10 +95,10 @@ for name in ("clock", "action", "world", "replay"):
 install(extras, "inspector", ["bs_inspector"])
 assert not (stage / "inspector/extras").exists()
 assert (stage / "inspector/tools/inspector/observe.blood").is_file()
-subprocess.run([sys.executable, sdk, extras, "--install", stage / "ordinary"], check=True)
+subprocess.run([*sdk, extras, "--install", stage / "ordinary"], check=True)
 assert not (stage / "ordinary/extras").exists()
 combined = stage / "combined.tar.gz"
-subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"], check=True)
+subprocess.run([*sdk, combined, "--with-hosts", "--with-extras"], check=True)
 # Every committed capability manifest, including nested optional adapters,
 # must be independently selectable from a combined kit.
 portable = inventory(archive)
@@ -71,20 +107,13 @@ assert {"headless", "physics", "character"} <= set(portable["selectable"])
 report = inventory(combined)
 packages = report["packages"]
 assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot", "bnav"}
-assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
+assert set(report["gfx_adapters"]) == {*ADAPTERS, "shaders"}
 assert {"platform_native", "audio_sdl"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
-                                  cwd=sdk.parents[1], text=True).splitlines()
+                                  cwd=root, text=True).splitlines()
 # gfx-native and gfx-window are adapters of gfx: they need bgpu, so they are not packages of this workspace.
-assert {path for path in tracked if path.endswith("/package.blood")} - set(GFX_ADAPTERS["window"]) == {
+assert {path for path in tracked if path.endswith("/package.blood")} - ADAPTERS["window"] == {
     item["path"] + "/package.blood" for item in packages.values() if not item["path"].startswith("vendor/")}
-check(graph)
-try:
-    check({**graph, "input": {**graph["input"], "deps": ["sensing"]}})
-except ValueError as error:
-    assert "optional component" in str(error)
-else:
-    raise AssertionError("transitive optional dependency allowed")
 install(combined, "sensors", ["sensing"])
 install(combined, "body", ["physics"])
 assert not (stage / "body/extras").exists()
@@ -95,7 +124,7 @@ assert not (stage / "timed/extras/world").exists()
 extended = stage / "hosts.tar.gz"
 repeat = stage / "repeat-hosts.tar.gz"
 for path in (extended, repeat):
-    subprocess.run([sys.executable, sdk, path, "--with-hosts"], check=True)
+    subprocess.run([*sdk, path, "--with-hosts"], check=True)
 assert extended.read_bytes() == repeat.read_bytes()
 install(extended, "no-actions", ["sensing"], "--with-extras")
 install(extended, "implicit", [], "require explicit")
@@ -124,10 +153,6 @@ assert (web_audio / "output.mjs").is_file()
 assert (web_audio / "queue-processor.mjs").is_file()
 assert not (stage / "sound/backends/audio-web").exists()
 assert not (stage / "web-sound/backends/gfx-web").exists()
-nested = {"root/package.blood": b"", "root/core/x.blood": b"", "root/other/package.blood": b"",
-          "root/other/deep/x.blood": b""}
-assert set(dict(sources(nested, ["root"]))) == {"root/package.blood", "root/core/x.blood"}
-assert set(dict(sources(nested, ["root/other"]))) == {"root/other/package.blood", "root/other/deep/x.blood"}
 install(extended, "pose", ["physical_pose"])
 assert not (stage / "pose/packages/physics/character").exists()
 for name in ("platform_native", "audio_sdl"):
@@ -141,11 +166,11 @@ assert (stage / "controller/packages/physics/character/lib.blood").is_file()
 assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == set()
 # Adapter requests are repeatable, order-independent and audited as part
 # of the selection. Keep the plain --package gfx path backward compatible.
-expected = set(public_shaders(tracked)).union(GFX_ADAPTERS["effects"])
-for name, paths in {**GFX_ADAPTERS, "shaders":expected}.items():
+expected = {path for path in tracked if path.startswith(GFX) and path.endswith(".wgsl")} | ADAPTERS["effects"]
+for name, paths in {**ADAPTERS, "shaders": expected}.items():
     target = stage / ("gfx-" + name)
     flags = ["--package", "gfx", "--gfx-adapter", name]
-    subprocess.run([sys.executable, sdk, extended, "--install", target, *flags],
+    subprocess.run([*sdk, extended, "--install", target, *flags],
                    check=True, stdout=subprocess.DEVNULL)
     lock = json.loads((target / "sdk.lock.json").read_text())
     assert lock["gfx_adapters"] == [name]
@@ -154,9 +179,9 @@ for name, paths in {**GFX_ADAPTERS, "shaders":expected}.items():
     assert set(lock["packages"]) == {"gfx"}
 mixed = stage / "gfx-combined"
 flags = ["--package", "gfx", "--gfx-adapter", "commands", "--gfx-adapter", "post"]
-subprocess.run([sys.executable, sdk, extended, "--install", mixed, *flags],
+subprocess.run([*sdk, extended, "--install", mixed, *flags],
                check=True, stdout=subprocess.DEVNULL)
-checked = subprocess.check_output([sys.executable, sdk, extended, "--audit", mixed,
+checked = subprocess.check_output([*sdk, extended, "--audit", mixed,
                                    *flags[:2], *flags[-2:], *flags[2:]])
 assert json.loads(checked)["gfx_adapters"] == ["commands", "post"]
 for source, options in [(extended, ["--audit", mixed, *flags[:-2]]),
@@ -164,8 +189,8 @@ for source, options in [(extended, ["--audit", mixed, *flags[:-2]]),
                                     "--gfx-adapter", "mesh"]),
                         (archive, ["--install", stage / "portable-host", *flags]),
                         (stage / "invalid-pack.tar.gz", ["--gfx-adapter", "mesh"])]:
-    failure = subprocess.run([sys.executable, sdk, source, *options], capture_output=True, text=True)
-    assert failure.returncode and "error:" in failure.stderr, failure
+    failure = subprocess.run([*sdk, source, *options], capture_output=True, text=True)
+    assert failure.returncode and "bloodsport: " in failure.stderr, failure
 install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
 assert not (scene / "packages/physics/rig").exists()
@@ -179,7 +204,7 @@ assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
 for path in ("backends/gfx-web/lit.js", "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
     assert (scene / path).is_file()
-for path in [*EFFECTS, EFFECT_RECORD]:
+for path in [*EFFECTS, *ADAPTERS["bloom"]]:
     assert (scene / path).is_file()
     assert not (stage / "web-sound" / path).exists()
     assert not (stage / "ordinary" / path).exists()
@@ -187,7 +212,7 @@ assert subprocess.check_output([sys.executable, scene / "packages/gfx/extract_pa
     scene / "packages/gfx/particles.blood").read_bytes()
 assert (scene / "backends/gfx-web/lit.js").is_file()
 assert (scene / "backends/gfx-web/lit.wgsl").is_file()
-audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
+audit = [*sdk, extended, "--audit", scene, "--package", "animation",
          "--package", "physics", "--package", "gfx"]
 assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())
 for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.lock.json"):
@@ -203,102 +228,10 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
-# New public shader names work without consulting the reader's checkout.
-new = "packages/gfx/test_pass.wgsl"
-assert shader_sources(b"100644 blob x\t"+new.encode()+b"\0") == [new]
-future = hosts({**changed,new:b"// public"})["gfx"]
-assert new in adapters_for(future)["shaders"] and new not in adapters_for(future)["outline"]
-for entry in (b"120000 blob x\tpackages/gfx/link.wgsl", b"100644 blob x\tpackages/gfx/a/b.wgsl",
-              b"100644 blob x\tpackages/gfx/../escape.wgsl", b"100644 blob x\tpackages/gfx/Bad.wgsl"):
-    try:
-        shader_sources(entry)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError(f"invalid shader entry accepted: {entry}")
-without_outline = {k:v for k,v in changed.items() if k != "packages/gfx/outline.wgsl"}
-try:
-    hosts(without_outline)
-except ValueError as error:
-    assert "incomplete outline" in str(error)
-else:
-    raise AssertionError("missing outline accepted")
-without_outline.pop("packages/gfx/outline.blood")
-assert "packages/gfx/outline.wgsl" not in hosts(without_outline)["gfx"]
-# A previous format 2 kit with no bloom sources is still usable. Partial
-# chains cannot be assembled, including a missing shared grade dependency.
-assert {*BLOOM, LINEAR} <= set(public_shaders(tracked))
-graded = changed.copy()
-graded.pop(LINEAR)
-graded["packages/gfx/bloom.blood"] = b""
-old = hosts(graded)["gfx"]
-assert set(adapters_for(old)["bloom"]) == {*BLOOM, "packages/gfx/shadow.wgsl"}
-before_bloom = {key: value for key, value in graded.items() if key not in BLOOM}
-assert not set(BLOOM).intersection(hosts(before_bloom)["gfx"])
-for path in GFX_ADAPTERS["bloom"]:
-    partial = changed.copy()
-    partial.pop(path)
-    try:
-        hosts(partial)
-    except ValueError as error:
-        assert "incomplete" in str(error)
-    else:
-        raise AssertionError(f"missing {path} accepted")
-    assert (scene / path).is_file() and not (stage / "ordinary" / path).exists()
-legacy = changed.copy()
-for path in [*EFFECTS, EFFECT_RECORD]:
-    legacy.pop(path)
-    partial = changed.copy()
-    partial.pop(path)
-    try:
-        hosts(partial)
-    except ValueError as error:
-        assert "incomplete effects host" in str(error)
-    else:
-        raise AssertionError(f"missing effects source {path} accepted")
-assert "packages/gfx/shadow.wgsl" in hosts(legacy)["gfx"]
-for path in EFFECT_INPUTS:
-    try:
-        hosts({**changed, path: changed[path] + b"// modified"})
-    except ValueError as error:
-        assert "effects provenance mismatch" in str(error)
-    else:
-        raise AssertionError(f"changed input {path} accepted")
-for adapter, path in [("platform_native", "backends/platform-native/files_windows.h"),
-                      ("audio_sdl", "backends/audio-sdl/queue.c"),
-                      ("platform_web", "backends/platform-web/host.js")]:
-    partial = changed.copy()
-    partial.pop(path)
-    try:
-        hosts(partial)
-    except ValueError as error:
-        assert f"incomplete {adapter} adapter" in str(error)
-    else:
-        raise AssertionError(f"missing {path} accepted")
-partial = changed.copy()
-partial.pop("backends/gfx-web/readback.js")
-try:
-    hosts(partial)
-except ValueError as error:
-    assert "unpackaged graphics import" in str(error)
-else:
-    raise AssertionError("missing readback adapter accepted")
-for suffix in ("js", "wgsl"):
-    partial = changed.copy()
-    partial.pop("backends/gfx-web/lit." + suffix)
-    try:
-        hosts(partial)
-    except ValueError as error:
-        assert "incomplete graphics host" in str(error)
-    else:
-        raise AssertionError("incomplete lit adapter accepted")
-# Retain archives from before the lit adapter was an option.
-partial.pop("backends/gfx-web/lit.js")
-assert "backends/gfx-web/lit.js" not in hosts(partial)["gfx"]
 # Adding a new shader to a complete archive and recomputing only the outer
 # checksum must fail against the original source lock.
 for folder, root, name, extra in [
-        ("unlocked", "gfx", new, b"// unexpected shader"),
+        ("unlocked", "gfx", GFX + "test_pass.wgsl", b"// unexpected shader"),
         ("drift", "audio_sdl", "backends/audio-sdl/queue.c", b"// drift")]:
     modified = {**changed, name: changed.get(name, b"") + extra}
     modified["SHA256SUMS"] = hashes(modified)
@@ -335,14 +268,7 @@ for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
             item.size = len(data)
             tar.addfile(item, io.BytesIO(data))
     install(bad, "bad", ["platform"], message)
-    rejected = subprocess.run([sys.executable, sdk, bad, "--inventory"], capture_output=True, text=True)
+    rejected = subprocess.run([*sdk, bad, "--inventory"], capture_output=True, text=True)
     assert rejected.returncode and message in rejected.stderr and not rejected.stdout
     assert not (stage / "bad").exists()
-graph["input"]["deps"].append("bs_world")
-try:
-    check(graph)
-except ValueError as error:
-    assert "optional component" in str(error)
-else:
-    raise AssertionError("unexpected world dependency accepted")
 print("Selected dependency closures and kit rejection cases passed")
