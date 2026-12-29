@@ -328,6 +328,34 @@ priv enum Verb {
         @cli.Command(help: "Verify the folder of a saved run")
         replay: Option<str>,
     },
+    /// Save the physics of a built launch project, and verify a new start from the save
+    Rewind {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Trusted build output folder", value_name: "DIR")
+        build: str,
+        @cli.Command(help: "native or web")
+        backend: str,
+        @cli.Command(help: "New folder for the results", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "JSON array of commands for a new save")
+        inputs: Option<str>,
+        @cli.Command(help: "First command after the save, from zero", allow_hyphen_values: true)
+        at: Option<i64>,
+        @cli.Command(help: "Trusted local save folder", value_name: "DIR")
+        resume: Option<str>,
+        @cli.Command(help: "JSON array of commands to try after the verified save")
+        branch: Option<str>,
+    },
+    /// Inspect a local browser project with JSON lines on standard input
+    Live {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Allow changes of the registered fields")
+        allow_tuning: bool,
+        @cli.Command(help: "Allow reloads of web/content.json")
+        allow_reload: bool,
+    },
     /// Check registered properties over seeded suites and reduce failures. Browser projects: Python
     Audit {
         @cli.Command(help: "Project directory", value_name: "DIR")
@@ -587,6 +615,8 @@ priv fn name(verb: Verb) -> str {
         .Scenario { .. } => "scenario",
         .Diagnose { .. } => "diagnose",
         .Seek { .. } => "seek",
+        .Rewind { .. } => "rewind",
+        .Live { .. } => "live",
         .Audit { .. } => "audit",
         .Reproduce { .. } => "reproduce",
         .ExportRepro { .. } => "export-repro",
@@ -621,6 +651,8 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Explore { project, .. } => .Some(project.clone()),
         .Session { project, .. } => .Some(project.clone()),
         .Seek { project, .. } => .Some(project.clone()),
+        .Rewind { project, .. } => .Some(project.clone()),
+        .Live { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
         .Reproduce { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Kit { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
@@ -643,7 +675,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Reproduce { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Kit { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
-            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
+            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Rewind { .. } | .Live { .. } | .Reduce { .. }
             | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .ExportRepro { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
@@ -698,6 +730,17 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             for allowance in tolerance { out.push("--tolerance=$allowance") }
             if pixels { out.push("--pixels") }
             out.append_move(["--output", "${absolute(output)?}.repeat"])
+        },
+        .Rewind { build, backend, output, inputs, at, resume, branch, .. } => {
+            out.append_move(["--build", absolute(build)?, "--backend", backend.clone(), "--output", "${absolute(output)?}.retry"])
+            add_path(mut out, "--inputs", inputs)?
+            if at is .Some(index) { out.append_move(["--at", "$index"]) }
+            add_path(mut out, "--resume", resume)?
+            add_path(mut out, "--branch", branch)?
+        },
+        .Live { allow_tuning, allow_reload, .. } => {
+            if allow_tuning { out.push("--allow-tuning") }
+            if allow_reload { out.push("--allow-reload") }
         },
         .Reduce {
             bundle, sweeps, adapter, output, attempts, timeout_ms, roots, suite, seed, preset, allow_tuning, pixels, edge_tolerance,
@@ -940,6 +983,18 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             })?
             .None
         },
+        .Rewind { build: folder, backend, output, inputs, at, resume, branch, .. } => {
+            if backend != "native" && backend != "web" { fail misuse("use --backend native or --backend web") }
+            if inputs.is_some() == resume.is_some() { fail misuse("use one of --inputs and --resume") }
+            rewind(project ?? "", RewindOptions {
+                build: folder.clone(), backend: backend.clone(), output: output.clone(), inputs: inputs.clone(), at, resume: resume.clone(), branch: branch.clone(),
+            })?
+            .None
+        },
+        .Live { allow_tuning, allow_reload, .. } => {
+            live(project ?? "", LiveOptions { tuning: allow_tuning, reload: allow_reload })?
+            .None
+        },
         .Audit { backend, output, runtime, actions, pin, timing_ms, profile_phases, retries, seed, steps, budget, timeout_ms, against, replay: saved, recheck, .. } => {
             if backend != "native" && backend != "web" { fail misuse("use --backend native or --backend web") }
             if count_true([against.is_some(), saved.is_some(), recheck.is_some()]) > 1 {
@@ -1109,7 +1164,7 @@ pub fn main() -> u8 {
             let outcome = provide { std.Unsafe } { provide { GameLibrary } { try host(args) } }
             if outcome is .Err(why) {
                 std.sys.Stdio.eprintln("bloodsport: ${why.message}")
-                return 1
+                return why.exit
             }
             return 0
         }

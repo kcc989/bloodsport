@@ -5,8 +5,9 @@ physics project outside the SDK, changes the application's launch speed,
 runs Blood checks and tests, and builds for Linux and the browser. It also
 tests damaged and incompatible saves. Use the [physics setup](README.md#portable-application-starters)
 with Blood 0.0.25, LLVM 19, Python 3.10+,
-Playwright and Chromium (`CHROMIUM` or /usr/bin/chromium). Native rewind
-uses the Linux library without a window or GPU.
+Playwright and Chromium (`CHROMIUM` or /usr/bin/chromium). `rewind` itself
+needs Python and Playwright only for `--backend web`. Native rewind uses the
+library of the project without a window or GPU.
 
 ```sh
 cli="$PWD/tools/cli/bloodsport"

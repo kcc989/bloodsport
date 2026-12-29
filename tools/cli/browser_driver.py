@@ -1,16 +1,19 @@
 """Control the pages of one site for app/controlled.blood, which has all rules and verdicts. Needs Playwright.
 
-Usage: browser_driver.py SITE. Each line of the standard input is a JSON request for one run in a
+Usage: browser_driver.py SITE [--live | --live-edit]. Each line of the standard input is a JSON request for one run in a
 new page. This program writes one line for each result, and stops when its standard input ends.
 A request with `observe` gets only the named numbers of each step. Without it, this program writes
-the full observations and the error texts of the page.
+the full observations and the error texts of the page. With --live, one page stays open and each
+request reads it or, with --live-edit, commits new content.
 """
 import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from threading import Thread
 from time import perf_counter_ns
+from urllib.parse import unquote, urlsplit
 
 import portable
 
@@ -62,6 +65,8 @@ async def step(page, request, index, command):
         row = await page.evaluate("command => window.bloodsport.step(command)", command)
     if not isinstance(row, dict):
         raise ValueError("expected an observation map")
+    if request.get("motion"):
+        row.update(zip(request["motion"], await page.evaluate("window.bloodsport.motion()"), strict=True))
     result = dict(row=row)
     if picture:
         result["capture"] = picture
@@ -81,6 +86,8 @@ async def play(page, url, request, errors):
         if saved and index < start_at:
             continue
         start = perf_counter_ns()
+        if index == request.get("save_at"):
+            say(save=await page.evaluate("window.bloodsport.saveSolver()"))
         if index == start_at:
             say(restored=await page.evaluate("saved => window.bloodsport.checkpoint(saved)", saved))
         if "move" in command:
@@ -101,6 +108,13 @@ async def play(page, url, request, errors):
     return dict(actions_ns=perf_counter_ns() - began)
 
 
+async def launch(engine):
+    return await engine.chromium.launch(
+        executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
+        args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+              "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+
+
 class Pages:
     """One browser for all runs. A run that must be stopped gets a new browser after it."""
 
@@ -109,10 +123,7 @@ class Pages:
         self.browser = None
 
     async def open(self):
-        self.browser = await self.engine.chromium.launch(
-            executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
-            args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
-                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        self.browser = await launch(self.engine)
 
     async def close(self):
         if self.browser:
@@ -154,7 +165,49 @@ class Pages:
         return result
 
 
-async def control(url):
+class LivePage:
+    """One page for all requests. It gets the site without an HTTP server."""
+
+    def __init__(self, engine, site, writes):
+        self.engine, self.site, self.writes = engine, Path(site).resolve(), writes
+        self.browser = None
+
+    async def answer(self, route):
+        url = urlsplit(route.request.url)
+        path = (self.site / (unquote(url.path).lstrip("/") or "index.html")).resolve()
+        local = (url.scheme, url.netloc, route.request.method) == ("http", "127.0.0.1", "GET")
+        if local and path.is_relative_to(self.site) and path.is_file():
+            await route.fulfill(path=path)
+        else:
+            await route.abort()
+
+    async def open(self):
+        self.browser = await launch(self.engine)
+        context = await self.browser.new_context(viewport={"width": 640, "height": 400}, service_workers="block",
+                                                 accept_downloads=False)
+        await context.route("**/*", self.answer)
+        self.page = await context.new_page()
+        await self.page.add_init_script("window.__bloodsportLocalInspector = " + json.dumps(dict(write=self.writes)))
+        await self.page.goto("http://127.0.0.1/")
+
+    async def close(self):
+        if self.browser:
+            await self.browser.close()
+
+    async def run(self, request):
+        from playwright.async_api import Error
+        try:
+            if request["op"] == "commit":
+                return dict(committed=await self.page.evaluate(
+                    "([revision, data]) => window.bloodsportInspector.commit(revision, data) === true",
+                    [request["revision"], request["data"]]))
+            shown = await self.page.wait_for_function("() => window.bloodsportInspector?.read()", timeout=5000)
+            return dict(state=await shown.json_value())
+        except Error:
+            return dict(failure="browser_error")
+
+
+async def control(connect):
     from playwright.async_api import async_playwright
     loop = asyncio.get_running_loop()
     stopped, requests = loop.create_future(), asyncio.Queue()
@@ -169,9 +222,9 @@ async def control(url):
         loop.call_soon_threadsafe(stopped.set_result, None)
 
     async with async_playwright() as engine:
-        pages = Pages(engine, url, stopped)
-        await pages.open()
+        pages = connect(engine, stopped)
         try:
+            await pages.open()
             say(browser=pages.browser.version)
             Thread(target=watch, daemon=True).start()
             while True:
@@ -186,14 +239,20 @@ async def control(url):
 
 
 def main():
-    with portable.server(sys.argv[1], 0) as server:
-        Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            asyncio.run(control(f"http://127.0.0.1:{server.server_port}/"))
-        except Exception:  # The caller only needs to know that there is no browser.
-            say(failure="unavailable")
-        finally:
-            server.shutdown()
+    site, *mode = sys.argv[1:]
+    try:
+        if mode:
+            asyncio.run(control(lambda engine, _: LivePage(engine, site, mode == ["--live-edit"])))
+            return
+        with portable.server(site, 0) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/"
+            try:
+                asyncio.run(control(lambda engine, stopped: Pages(engine, url, stopped)))
+            finally:
+                server.shutdown()
+    except Exception:  # The caller only needs to know that there is no browser.
+        say(failure="unavailable")
 
 
 if __name__ == "__main__":

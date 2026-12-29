@@ -26,6 +26,8 @@ priv const CHANNELS: [str; 14] = ["x", "y", "z", "vx", "vy", "vz", "qx", "qy", "
 priv const LAUNCH_SAVE: str = "launch.1.bbox3d.1"
 priv const POINTER_SAVE: str = "pointer.1"
 priv const SAVE_LIMIT: u64 = 1 << 20
+/// The exit status when the solver refuses the save of a request.
+priv const REFUSED_SAVE: u8 = 3
 /// `RTLD_NOW`, on Linux and macOS.
 priv const LOAD_NOW: i32 = 2
 /// The key code of the space bar.
@@ -96,11 +98,11 @@ priv fn save_world(game: Game, frames: u64) -> std.json.Value needs { GameLibrar
 /// Continues from the save of another process.
 priv fn load_world(mut game: Game, saved: std.json.Value, start: u64) needs { GameLibrary } fails { Problem } {
     if game.launch {
-        let refusal = "solver rejected saved world"
+        let refusal = Problem { message: "solver rejected saved world", code: "invalid_request", details: facts([]), exit: REFUSED_SAVE }
         let data = try { std.enc.base64_decode_vec(std.bytes.of_str(text(saved, "data")), .Standard)? } catch {
-            std.Malformed { .. } => fail problem(refusal),
+            std.Malformed { .. } => fail refusal,
         }
-        if GameLibrary.restore(symbol(game, "launch_load")?, mut game.world, data) != 1 { fail problem(refusal) }
+        if GameLibrary.restore(symbol(game, "launch_load")?, mut game.world, data) != 1 { fail refusal }
         game.tick = number(saved, "tick")
         game.held = number(saved, "held").to_u32()
     } else {
