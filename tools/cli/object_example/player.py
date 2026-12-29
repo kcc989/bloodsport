@@ -6,14 +6,15 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import failure_pixels
-import live
 import native_host
 from players.transport import emit
 
 SIZE = (640, 400)
+ORIGIN = "http://127.0.0.1"
 
 
 def command(action):
@@ -98,6 +99,17 @@ def native(request):
     publish(request, step, provenance)
 
 
+def answer(route, site):
+    """Serve files of the web build only, without an HTTP listener."""
+    url = urlsplit(route.request.url)
+    path = (site / (unquote(url.path).lstrip("/") or "index.html")).resolve()
+    local = (url.scheme, url.netloc, route.request.method) == ("http", "127.0.0.1", "GET")
+    if local and path.is_relative_to(site) and path.is_file():
+        route.fulfill(path=path)
+    else:
+        route.abort()
+
+
 def web(request):
     from playwright.sync_api import sync_playwright
     site = Path("web-build").resolve(strict=True)
@@ -106,9 +118,9 @@ def web(request):
             args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
                   "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         ctx = browser.new_context(viewport=dict(width=SIZE[0], height=SIZE[1]), service_workers="block")
-        ctx.route("**/*", lambda route: live.route_local(route, site))
+        ctx.route("**/*", lambda route: answer(route, site))
         page = ctx.new_page()
-        page.goto(live.ORIGIN + "/?controlled=1")
+        page.goto(ORIGIN + "/?controlled=1")
         page.wait_for_function("() => !!window.bloodsport", timeout=8000)
         def step(action):
             cmd = command(action)

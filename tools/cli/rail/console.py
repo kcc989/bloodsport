@@ -70,6 +70,7 @@ def check_capture(replay):
 
 def isolate(app, target):
     """Copy the declared sources only. The isolated run of the commands checks the registration."""
+    app = app.resolve(strict=True)
     names = json.loads((app/"bloodsport.json").read_bytes())["isolated_sources"]
     for name in ["bloodsport.json", *names]:
         source = app/name
