@@ -49,8 +49,9 @@ priv fn stale_build(why: str, artifact: str) -> Problem {
     }
 }
 
-/// Checks that a native build of a source kit project is the one that its receipt describes.
-priv fn check_receipt(folder: str, config: std.json.Value) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Checks that a build of a source kit project is the one that its receipt describes. `backend` is
+/// `native` or `web`.
+priv fn check_receipt(folder: str, config: std.json.Value, backend: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = std.path.join(folder, "solver-build.json")
     if !is_regular(path) || size_of(path)? > 65536 { fail stale_build("expected a local solver-build.json", "solver-build.json") }
     let receipt = try { read_json(path)? } catch { _ => fail stale_build("solver-build.json is not JSON", "solver-build.json") }
@@ -59,17 +60,18 @@ priv fn check_receipt(folder: str, config: std.json.Value) needs { std.sys.Fs, s
             fail stale_build("solver-build.json requires target, kit and application fields", "solver-build.json")
         }
     }
-    let target = native_target(folder)?
+    let target = if backend == "native" { native_target(folder)? } else { WASM.clone() }
+    let binary = if backend == "native" { "libscene.so" } else { "scene.wasm" }
     if text(receipt, "target") != target || !same(member(receipt, "kit")?, member(config, "kit")?) {
         fail stale_build("solver-build.json target or source kit differs", "solver-build.json")
     }
-    let library = std.path.join(folder, "libscene.so")
+    let library = std.path.join(folder, binary)
     let current = is_regular(library)
     if current {
-        let found = facts([("name", word("libscene.so")), ("sha256", word(file_digest(library)?))])
+        let found = facts([("name", word(binary)), ("sha256", word(file_digest(library)?))])
         current = same(member(receipt, "application")?, found)
     }
-    if !current { fail stale_build("libscene.so missing or differs from solver-build.json", "libscene.so") }
+    if !current { fail stale_build("$binary missing or differs from solver-build.json", binary) }
 }
 
 /// Opens the build of a physics project for a search, and gives its configuration a trace schema.
@@ -84,7 +86,7 @@ priv fn open_scene(project: Project, options: SeekOptions) -> (Scene, std.json.V
     let rule = member(config, "search")?
     let diagnosis = member(config, "diagnosis")?
     let kinds = member(diagnosis, "streams")?
-    if config.get_view("kit").is_some() { check_receipt(folder, config)? }
+    if config.get_view("kit").is_some() { check_receipt(folder, config, "native")? }
     let library = std.path.join(folder, "libscene.so")
     if !is_regular(library) { fail problem("expected a regular local launch build") }
     if !same(member(rule, "checkpoint")?, member(diagnosis, "snapshot")?) { fail problem("incompatible launch checkpoint schema") }

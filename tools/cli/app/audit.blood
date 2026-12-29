@@ -1,5 +1,6 @@
 /// `bloodsport audit`: check registered properties after each input of seeded suites, and reduce the
-/// first failure of each seed. Supervised runs and projects with a browser host are in Python.
+/// first failure of each seed. `controlled.blood` runs the projects with a browser host. With
+/// `--runtime`, `runtime_case.blood` and `runtime_pair.blood` have the other forms.
 namespace bs_cli
 
 priv struct AuditOptions {
@@ -14,16 +15,40 @@ priv struct AuditOptions {
     budget: Option<i64>,
     timeout_ms: Option<u64>,
     output: str,
+    /// `native` or `web`.
+    backend: str = "native",
+    /// Examine failures of the program itself. With `against`, compare two projects.
+    runtime: bool = false,
+    retries: Option<i64> = .None,
+    /// Comparison: a file with input names, and the receipt of an earlier comparison.
+    actions: Option<str> = .None,
+    pin: Option<str> = .None,
+    timing_ms: Option<i64> = .None,
+    profile_phases: bool = false,
 }
 
 priv const AUDIT_FORMAT: str = "bloodsport.audit.1"
 /// Most bytes of a registration and of a failure file.
 priv const AUDIT_FILE: u64 = 65536
+/// The limit of one run in a page.
+priv const PAGE_MS: u64 = 20000
 /// Most bytes of the observations of one run.
 priv const AUDIT_OUTPUT: u64 = 262144
 
 /// The registered inputs and invariants of a project. `key` is equal only for equal registrations.
-priv struct Registration { inputs: std.json.Value, rules: std.json.Value, seed_field: str, schema: std.json.Value, key: str }
+priv struct Registration {
+    inputs: std.json.Value,
+    rules: std.json.Value,
+    seed_field: str,
+    schema: std.json.Value,
+    key: str,
+    /// Labels for the times of a controlled host: its input, its step, and the parts of the step.
+    phases: std.json.Value = .Null,
+    subphases: Vec<Span> = [],
+}
+
+/// A named part of a step. `kind` is `work` or `wait`.
+priv struct Span { label: str, kind: str }
 
 /// A copy of a project, with the names of its invariants and of their streams in order.
 priv struct Audited {
@@ -31,8 +56,14 @@ priv struct Audited {
     terms: Registration,
     labels: Vec<str>,
     streams: Vec<str>,
-    program: str,
+    backend: str,
+    /// How to run the project when it has a browser host.
+    host: Option<Controlled>,
+    /// The folder with the build.
+    build: str,
     timeout_ms: u64,
+    /// The facts from `build_audited`, for the forms that check them again later.
+    info: std.json.Value = .Null,
 }
 
 /// One run. `row` is its public result: the trace, and the first failure of each invariant.
@@ -43,6 +74,8 @@ priv struct Audition {
     checks: Vec<Finding>,
     /// The invariants that failed, in the order in which they failed first.
     failed: Vec<str>,
+    /// The version and the renderer of the browser that ran the page.
+    browser: Option<std.json.Value> = .None,
 }
 
 /// A saved failure.
@@ -66,22 +99,66 @@ priv fn audit_names(table: std.json.Value) -> Vec<str> fails { Problem } {
     out
 }
 
-priv fn audit_registration(config: std.json.Value) -> Registration fails { Problem } {
-    if !(protocol_of(config) is .Some(.Headless)) || config.get_view("trace_schema").is_none() {
-        fail invalid_schema("expected a v2 or controlled project")
+/// Whether `label` is a public name of a phase.
+priv fn is_phase_label(label: str) -> bool { label.len() <= 48 && is_action_name(label) && is_letter(label.byte(0)) }
+
+/// The registered parts of a step. Their labels and those of the phases are all different.
+priv fn check_phases(spec: std.json.Value) -> Vec<Span> fails { Problem } {
+    let seen: Vec<str> = []
+    let step = false
+    if spec.get_view("phases") is .Some(phases) {
+        let valid = phases.is_object() && phases.len() >= 1
+        if phases is .Object { keys: names, .. } {
+            for i in 0..names.len() {
+                let label = text(phases, names[i])
+                valid = valid && (names[i] == "input" || names[i] == "step") && is_phase_label(label) && !seen.contains(label)
+                step = step || names[i] == "step"
+                seen.push(label)
+            }
+        }
+        if !valid { fail invalid_schema("expected unique public labels for controlled input or step phases") }
     }
-    let schema = member(config, "trace_schema")?.to_owned()
+    let .Some(spans) = spec.get_view("subphases") else { return [] }
+    if !step || !spans.is_array() || spans.len() < 1 || spans.len() > 8 { fail invalid_schema("expected 1..8 ordered subphases under a registered step") }
+    let out: Vec<Span> = []
+    let rows = list_of(spans)?
+    for i in 0..rows.len() {
+        let (label, kind) = (text(rows[i], "label"), text(rows[i], "kind"))
+        if rows[i].len() != 2 || (kind != "work" && kind != "wait") || !is_phase_label(label) || seen.contains(label) {
+            fail invalid_schema("expected distinct public work or wait labels")
+        }
+        seen.push(label.clone())
+        out.push(Span { label, kind })
+    }
+    out
+}
+
+priv fn audit_registration(config: std.json.Value) -> Registration fails { Problem } {
+    let controlled = protocol_of(config) is .Some(.Browser)
+    let observable = protocol_of(config) is .Some(.Headless) && config.get_view("trace_schema").is_some()
+    if !controlled && !observable { fail invalid_schema("expected a v2 or controlled project") }
+    let schema = if controlled { host_schema(config)? } else { member(config, "trace_schema")?.to_owned() }
     let spec: std.json.Value = if config.get_view("audit") is .Some(found) { found.to_owned() } else { .Null }
     let valid = text(spec, "protocol") == AUDIT_FORMAT && canonical(spec).len() <= AUDIT_FILE
     let known: Vec<str> = ["protocol", "inputs", "seed_field", "invariants", "phases", "subphases"]
     if spec is .Object { keys: names, .. } { for i in 0..names.len() { valid = valid && known.contains(names[i]) } }
     if !valid { fail invalid_schema("expected an audit registration") }
-    if spec.get_view("phases").is_some() || spec.get_view("subphases").is_some() {
-        fail invalid_schema("phases require a controlled host")
-    }
+    let timed = spec.get_view("phases").is_some() || spec.get_view("subphases").is_some()
+    if timed && !controlled { fail invalid_schema("phases require a controlled host") }
+    let subphases = check_phases(spec)?
     let inputs = member(spec, "inputs")?.to_owned()
     let rules = member(spec, "invariants")?.to_owned()
     let names = audit_names(inputs)?
+    if controlled {
+        let commands: Vec<std.json.Value> = []
+        for name in names { commands.push(member(inputs, name)?.to_owned()) }
+        let _ = try { check_host_commands(array(commands))? } catch { Problem { message, .. } => fail invalid_schema(message.clone()) }
+        let valid = spec.get_view("seed_field").is_none()
+        if !is_true(config, "solver") {
+            for command in commands { valid = valid && number(command, "steps") == 1 && command.get_view("key").is_none() }
+        }
+        if !valid { fail invalid_schema("invalid controlled host inputs") }
+    }
     let seed_field = text(spec, "seed_field")
     if spec.get_view("seed_field").is_some() {
         let fits = seed_field.len() >= 1 && seed_field.len() <= 64 && (is_letter(seed_field.byte(0)) || seed_field.byte(0) == '_')
@@ -98,7 +175,8 @@ priv fn audit_registration(config: std.json.Value) -> Registration fails { Probl
         same_for_all.push(if config.get_view(key) is .Some(found) { found.to_owned() } else { .Null })
     }
     same_for_all.append_move([schema.clone(), spec.clone()])
-    Registration { inputs, rules, seed_field, schema, key: digest_value(array(same_for_all))? }
+    let phases: std.json.Value = if spec.get_view("phases") is .Some(found) { found.to_owned() } else { .Null }
+    Registration { inputs, rules, seed_field, schema, key: digest_value(array(same_for_all))?, phases, subphases }
 }
 
 /// Checks an assertion for all steps: it needs one value of the registered type in each step.
@@ -129,7 +207,7 @@ priv fn seeded(names: Vec<str>, seed: u64, steps: u64) -> Vec<str> {
 }
 
 /// Copies the declared sources of a project to `folder` and checks its registration.
-priv fn open_audited(path: str, folder: str, timeout_ms: u64) -> Audited needs { std.sys.Fs } fails { Problem } {
+priv fn open_audited(path: str, folder: str, backend: str, timeout_ms: u64) -> Audited needs { std.sys.Fs } fails { Problem } {
     isolate(path, folder)?
     let project = open_project(folder)?
     let terms = audit_registration(project.config)?
@@ -140,23 +218,39 @@ priv fn open_audited(path: str, folder: str, timeout_ms: u64) -> Audited needs {
         if !streams.contains(stream) { streams.push(stream) }
     }
     streams.sort()
-    Audited { source: source_of(project), terms, labels, streams, program: "$folder.program", timeout_ms }
+    let host: Option<Controlled> = .None
+    if project.protocol is .Browser { host = .Some(controlled_of(project.config)?) }
+    if host.is_none() && backend == "web" { fail problem("web audits require a controlled host") }
+    Audited { source: source_of(project), terms, labels, streams, backend: backend.clone(), host, build: "$folder.build", timeout_ms }
 }
 
-/// Builds the program and returns the facts that identify the build.
+/// The SHA-256 of each file of the build.
+priv fn built_files(audited: Audited) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let rows: Vec<(str, std.json.Value)> = []
+    for name in files_below(audited.build, "unexpected link in the build")? {
+        rows.push((name.clone(), word(file_digest(std.path.join(audited.build, name))?)))
+    }
+    facts(rows)
+}
+
+/// Builds the project and returns the facts that identify the build.
 priv fn build_audited(audited: Audited, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let entry = audited.source.entry.clone() ?? ""
-    run_compiler_aside(audited.source.folder, ["build", entry, "-o", audited.program.clone()], watcher)?
-    facts([
-        ("backend", word("native")), ("driver_sha256", word(file_digest(own_program()?)?)),
-        ("files", facts([("program", word(file_digest(audited.program)?))])),
-    ])
+    if audited.host.is_some() {
+        build_browser(open_project(audited.source.folder)?, audited.build, audited.backend == "native", false, watcher)?
+    } else {
+        make_folder(audited.build)?
+        let entry = audited.source.entry.clone() ?? ""
+        run_compiler_aside(audited.source.folder, ["build", entry, "-o", "${audited.build}/program"], watcher)?
+    }
+    let driver = file_digest(own_program()?)?
+    if audited.backend == "web" { driver = digest_value(array([word(driver), word(file_digest(browser_driver())?)]))? }
+    facts([("backend", word(audited.backend)), ("driver_sha256", word(driver)), ("files", built_files(audited)?)])
 }
 
-/// Runs the named inputs and checks each invariant after each of them.
-priv fn audition(audited: Audited, seed: u64, names: Vec<str>, watcher: std.sys.SignalWatcher) -> Audition needs {
+/// Runs the named inputs. `markers` asks a controlled host for the times of each step.
+priv fn attempt(audited: Audited, seed: u64, names: Vec<str>, markers: Option<u64>, watcher: std.sys.SignalWatcher) -> Attempt needs {
     std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let commands: Vec<std.json.Value> = []
@@ -164,18 +258,42 @@ priv fn audition(audited: Audited, seed: u64, names: Vec<str>, watcher: std.sys.
         let command = member(audited.terms.inputs, name)?.to_owned()
         commands.push(if audited.terms.seed_field == "" { command } else { with_member(command, audited.terms.seed_field, count(seed)) })
     }
+    if audited.host is .Some(host) {
+        let schema = audited.terms.schema.clone()
+        return if audited.backend == "web" { play_page(host, audited.build, schema, audited.streams, commands, markers, audited.timeout_ms, watcher)? }
+            else { play_native(host, audited.build, schema, audited.streams, commands, markers, audited.timeout_ms, watcher)? }
+    }
     let trial = Trial {
         inputs: array(commands), schema: .Some(audited.terms.schema.clone()), timeout_ms: audited.timeout_ms, output_limit: TRIAL_OUTPUT,
     }
-    let ticks: Vec<std.json.Value> = []
-    let outcome = try execute(audited.program, audited.source, trial, watcher)
-    match outcome {
-        .Ok(found) => for sample in found.ticks { ticks.push(audited_step(sample, audited.streams)?) },
-        .Err(why) => {
-            let details = with_member(with_member(why.details, "seed", count(seed)), "input_count", count(names.len()))
-            fail Problem { message: why.message.clone(), code: why.code.clone(), details, signal: why.signal, exit: why.exit }
-        },
+    let recording = Recording { initial: .Null }
+    let began = std.sys.Clock.now()
+    let outcome = try execute_into("${audited.build}/program", audited.source, trial, watcher, mut recording)
+    let found = Attempt { elapsed: std.sys.Clock.now() - began }
+    if outcome is .Err(why) {
+        if !is_trial_failure(why.code) { fail why }
+        found.fault = .Some(why)
     }
+    for sample in recording.ticks { found.ticks.push(audited_step(sample, audited.streams)?) }
+    found
+}
+
+/// Runs the named inputs and checks each invariant after each of them.
+priv fn audition(audited: Audited, seed: u64, names: Vec<str>, watcher: std.sys.SignalWatcher) -> Audition needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let run = attempt(audited, seed, names, .None, watcher)?
+    if run.fault is .Some(why) {
+        let details = with_member(with_member(why.details, "seed", count(seed)), "input_count", count(names.len()))
+        fail Problem { message: why.message.clone(), code: why.code.clone(), details, signal: why.signal, exit: why.exit }
+    }
+    let found = judged(audited, seed, names, run.ticks)?
+    found.browser = run.browser.clone()
+    found
+}
+
+/// Checks each invariant after each input of a complete run.
+priv fn judged(audited: Audited, seed: u64, names: Vec<str>, ticks: Vec<std.json.Value>) -> Audition fails { Problem } {
     if canonical(array(ticks)).len() > AUDIT_OUTPUT { fail problem("incomplete or oversized public observations") }
     let inputs = array([word(name) for name in names])
     let trace = facts([
@@ -372,7 +490,7 @@ priv fn audit_limits(options: AuditOptions) -> (Vec<u64>, u64, u64) fails { Prob
     }
     if seeds.is_empty() { seeds.push(0) }
     let bounded = steps >= 1 && steps <= 32 && budget >= 0 && budget <= 64
-    if !bounded || !distinct || seeds.len() > 8 || seeds.len() * budget.to_u64() > 128 {
+    if !bounded || !distinct || seeds.len() > 8 || seeds.len() * budget.to_u64() > (if options.backend == "web" { 16 } else { 128 }) {
         fail problem("invalid suite limits or duplicate seed")
     }
     (seeds, steps.to_u64(), budget.to_u64())
@@ -399,15 +517,20 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
     let target = settled(options.output)?
     if exists(target)? { fail problem("choose a new audit output") }
     let (seeds, steps, budget) = audit_limits(options)?
-    let timeout_ms = if options.timeout_ms is .Some(_) { check_timeout(options.timeout_ms)? } else { TRIAL_MS }
+    let timeout_ms = if options.timeout_ms is .Some(_) { check_timeout(options.timeout_ms)? } else if options.backend == "web" { PAGE_MS } else { TRIAL_MS }
     let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
     defer close_watcher(move watcher)?
     let scratch = open_scratch()?
     defer scratch.close_quiet()
-    let audited = open_audited(project, "${scratch.path()}/candidate", timeout_ms)?
+    if options.runtime {
+        if options.against is .Some(reference) { compare_runtime(project, reference, options, scratch.path(), target, seeds, timeout_ms, watcher)? }
+            else { audit_runtime(project, options, scratch.path(), target, seeds, steps, budget, timeout_ms, watcher)? }
+        return
+    }
+    let audited = open_audited(project, "${scratch.path()}/candidate", options.backend, timeout_ms)?
     let reference: Option<Audited> = .None
     if options.against is .Some(path) {
-        let trusted = open_audited(path, "${scratch.path()}/reference", timeout_ms)?
+        let trusted = open_audited(path, "${scratch.path()}/reference", options.backend, timeout_ms)?
         if trusted.terms.key != audited.terms.key { fail problem("incompatible reference contract") }
         reference = .Some(trusted)
     }
@@ -441,6 +564,7 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
         let inputs = if saved is .Some(case) { case.inputs.clone() } else { seeded(names, seed, steps) }
         let found = audition(audited, seed, inputs, watcher)?
         save_audition("$folder/candidate", found)?
+        candidate = with_browser(candidate, found.browser)
         failures.push(found.failed.clone())
         let status = "passed"
         let shown = found.clone()
@@ -455,6 +579,7 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
         if reference is .Some(trusted) {
             let baseline = audition(trusted, seed, inputs, watcher)?
             save_audition("$folder/reference", baseline)?
+            trusted_build = with_browser(trusted_build, baseline.browser)
             trusted_failures.push(baseline.failed.clone())
             summary.push(("reference_failed", words(baseline.failed)))
             if !baseline.failed.is_empty() {
@@ -475,7 +600,7 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
                 details.append_move(move change)
                 fail Problem {
                     message: "recorded public failure did not reproduce", code: "replay_diverged", details: facts(details),
-                    next: case_commands(project, case_path, place),
+                    next: case_commands(project, options, case_path, place),
                 }
             }
             summary.push(("exact_failure", .Bool { value: exact }))
@@ -514,7 +639,7 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
                     ("streams", array([member(check, "stream")?.to_owned()])), ("rule", member(check, "rule")?.to_owned()),
                     ("case", if path == "" { .Null } else { word(path) }), ("report", word("$place/report.json")),
                 ]),
-                next: if path == "" { [] } else { case_commands(project, path, place) },
+                next: if path == "" { [] } else { case_commands(project, options, path, place) },
             })
         }
     }
@@ -535,6 +660,12 @@ priv fn audit_suites(project: str, options: AuditOptions) needs {
     if first is .Some(why) { fail why }
 }
 
+/// The facts of a build with those of the browser that ran it.
+priv fn with_browser(info: std.json.Value, browser: Option<std.json.Value>) -> std.json.Value {
+    let .Some(found) = browser else { return info.clone() }
+    with_member(with_member(info, "browser", word(text(found, "browser"))), "renderer", word(text(found, "renderer")))
+}
+
 /// The seeds for which invariant `label` failed.
 priv fn failing(seeds: Vec<u64>, failures: Vec<Vec<str>>, label: str) -> std.json.Value {
     let out: Vec<std.json.Value> = []
@@ -543,10 +674,10 @@ priv fn failing(seeds: Vec<u64>, failures: Vec<Vec<str>>, label: str) -> std.jso
 }
 
 /// The commands that repeat a saved failure and test a repair.
-priv fn case_commands(project: str, path: str, output: str) -> Vec<Vec<str>> {
+priv fn case_commands(project: str, options: AuditOptions, path: str, output: str) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
     for operation in ["replay", "recheck"] {
-        out.push(["audit", "--project", project.clone(), "--backend", "native", "--$operation", path.clone(), "--output", "$output.$operation"])
+        out.push(["audit", "--project", project.clone(), "--backend", options.backend.clone(), "--$operation", path.clone(), "--output", "$output.$operation"])
     }
     out
 }

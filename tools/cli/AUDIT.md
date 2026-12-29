@@ -358,7 +358,7 @@ No GPU timestamp queries or CPU thread-time counters are involved.
 | Boundary | Native Linux | Chromium |
 | --- | --- | --- |
 | `input` | Apply pointer and content commands | Dispatch browser mouse and key events |
-| `step` | Process ABI input, step and extract observations | Playwright round trip through step and public observation confirmation |
+| `step` | Process ABI input, step and extract observations | Playwright round trip through step |
 
 In phase mode `--timing-ms` applies to each phase at each action.
 Whole-sequence `samples_ns` remain contextual. Inspect `profile.samples`

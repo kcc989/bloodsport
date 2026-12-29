@@ -91,7 +91,10 @@ priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, aga
         }
         return out
     }
-    let repeats: Vec<str> = ["application_crash", "application_exit", "application_timeout", "output_limit", "malformed_stream"]
+    let repeats: Vec<str> = [
+        "application_crash", "application_exit", "application_timeout", "output_limit", "malformed_stream", "browser_error",
+        "runtime_unstable", "runtime_timeout", "runtime_unconfirmed", "runtime_diverged",
+    ]
     if repeats.contains(why.code) { return [again.clone()] }
     if command == "diagnose" && why.code == "replay_diverged" { return [again.clone()] }
     let .Some(folder) = project else { return [] }

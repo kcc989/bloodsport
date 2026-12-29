@@ -2,7 +2,7 @@
 import json
 import unittest
 
-import runtime_pair
+import parity
 import test_runtime_pair
 
 
@@ -50,8 +50,8 @@ class Profile(unittest.TestCase):
                       "--output", "wrong-count", code="stale_receipt", status=2)
             host = dict(report["environment"], cpu_sha256="0" * 64)
             host.pop("browser")
-            receipt["receipt"]["toolchain"] = runtime_pair.parity.sha(host)
-            receipt["sha256"] = runtime_pair.parity.sha(receipt["receipt"])
+            receipt["receipt"]["toolchain"] = parity.sha(host)
+            receipt["sha256"] = parity.sha(receipt["receipt"])
             (self.root / "other-host.json").write_text(json.dumps(receipt))
             self.call(*self.base, "--pin", "other-host.json", "--output", "wrong-host",
                       code="environment_mismatch", status=2)
@@ -65,24 +65,9 @@ class Profile(unittest.TestCase):
     def test_registration(self):
         path = self.root / "new/bloodsport.json"
         config = json.loads(path.read_bytes())
-        for labels in ({"input": "x", "step": "x"}, {"gpu": "x"}, {"input": "../private"}):
-            config["audit"]["phases"] = labels
-            with self.assertRaises(ValueError):
-                runtime_pair.audit.contract(config)
         config["audit"]["phases"] = {"step": "different"}
         path.write_text(json.dumps(config))
         self.call(*self.base, "--output", "reject", code="schema_changed", status=2)
-
-    def test_noise(self):
-        def rows(ns):
-            return [[dict(index=0, input_ns=x*1000000)] for x in ns]
-        report = runtime_pair.phase_report({"input": "dispatch"}, ["sample"],
-                [rows([1, 2, 3]), rows([300, 1, 180])], 60, "native", 3000)
-        self.assertEqual(report["samples"][0]["status"], "inconclusive")
-        self.assertEqual(report["status"], "inconclusive")
-        with self.assertRaises(ValueError):
-            runtime_pair.phase_report({"input": "dispatch"}, ["sample"],
-                    [rows([1, 2, 3]), rows([1, 2, -1])], 60, "native", 3000)
 
 
 if __name__ == "__main__":

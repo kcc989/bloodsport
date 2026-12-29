@@ -11,6 +11,8 @@ priv const ERROR_LIMIT: u64 = 1 << 20
 priv struct Progress {
     timeout_ms: u64,
     deadline: u64,
+    /// `web` for a page. Only a native program has output of its own to count.
+    backend: str = "native",
     output_limit: u64 = OUTPUT_LIMIT,
     last: Option<u64> = .None,
     stdout: u64 = 0,
@@ -36,9 +38,11 @@ priv fn progress(message: str, timeout_ms: u64) -> Progress needs { std.sys.Cloc
 priv fn fault(progress: Progress, code: str, move extra: Vec<(str, std.json.Value)>) -> Problem {
     let last: std.json.Value = if progress.last is .Some(tick) { count(tick) } else { .Null }
     let rows: Vec<(str, std.json.Value)> = [
-        ("backend", word("native")), ("timeout_ms", count(progress.timeout_ms)), ("last_confirmed_tick", last),
-        ("stdout_bytes", count(progress.stdout)), ("stderr_bytes", count(progress.stderr)),
+        ("backend", word(progress.backend)), ("timeout_ms", count(progress.timeout_ms)), ("last_confirmed_tick", last),
     ]
+    if progress.backend == "native" {
+        rows.append_move([("stdout_bytes", count(progress.stdout)), ("stderr_bytes", count(progress.stderr))])
+    }
     rows.append_move(move extra)
     let tick = if progress.last is .Some(tick) { "$tick" } else { "none" }
     Problem { message: "$code (last confirmed tick: $tick)", code: code.clone(), details: facts(rows) }

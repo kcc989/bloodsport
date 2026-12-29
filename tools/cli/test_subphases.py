@@ -6,7 +6,6 @@ import tempfile
 import unittest
 
 from phase_example.create import create
-import runtime_pair
 import test_runtime_pair
 
 SLOW = """if x > 400.0 {
@@ -57,30 +56,6 @@ class AppTiming(unittest.TestCase):
 
     def test_browser(self):
         self.exercise("web")
-
-    def test_schema(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "app"
-            create(root)
-            config = json.loads((root / "bloodsport.json").read_bytes())
-            runtime_pair.audit.contract(config)
-            for spans in ([], [dict(label="draw", kind="work")], [dict(label="a", kind="gpu")],
-                          [dict(label="a", kind="work")]*2,
-                          [dict(label=f"step{i}", kind="wait") for i in range(9)]):
-                config["audit"]["subphases"] = spans
-                with self.assertRaises(ValueError):
-                    runtime_pair.audit.contract(config)
-
-    def test_bounds(self):
-        for marks in ([], [0, 1, 2], [0, 3, 2, 4], [0, 1, 2, 11], [0, True, 2, 3], [0]*17):
-            with self.assertRaises(ValueError):
-                runtime_pair.split_marks(dict(index=0, marks=marks, step_roundtrip_ns=10), 4, "native")
-        row = dict(index=0, marks=[0, 1, 3, 9], step_roundtrip_ns=10)
-        runtime_pair.split_marks(row, 4, "native")
-        spans = [dict(label="compute", kind="work"), dict(label="fence", kind="wait")]
-        profile = runtime_pair.phase_report({"step": "loop"}, ["a"], [[[row]]*3]*2, 1, "native", 100, spans)
-        self.assertEqual(profile["samples"][2]["kind"], "wait")
-        self.assertEqual([cell["candidate_ns"][0] for cell in profile["samples"]], [10, 1, 6])
 
 
 if __name__ == "__main__":

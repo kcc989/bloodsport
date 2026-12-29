@@ -112,14 +112,23 @@ priv fn launch(root: str, source: Source, trial: Trial) -> Recording needs {
 priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.SignalWatcher) -> Recording needs {
     std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
+    let found = Recording { initial: .Null }
+    execute_into(program, source, trial, watcher, mut found)?
+    found
+}
+
+/// The same. When it fails, `found` has the ticks before the failure.
+priv fn execute_into(program: str, source: Source, trial: Trial, watcher: std.sys.SignalWatcher, mut found: Recording) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
     let older = is_older_example(source.name)
     let message = if older { canonical(trial.inputs) } else { request(trial.inputs, trial.start, trial.prior)? }
     let environment = trial_environment(trial.frames)
     let state = progress(message, trial.timeout_ms)
     state.output_limit = trial.output_limit
     let child = start_trial(program, [], source.folder, environment)?
-    let outcome = if older { try collect_older(mut child, mut state, trial, watcher) }
-        else { try collect(mut child, mut state, trial, watcher) }
+    let outcome = if older { try collect_older(mut child, mut state, trial, watcher, mut found) }
+        else { try collect(mut child, mut state, trial, watcher, mut found) }
     child.abort()
     outcome?
 }
@@ -132,7 +141,7 @@ priv fn trial_environment(frames: Option<str>) -> Vec<str> needs { std.sys.Env }
     out
 }
 
-priv fn collect(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, watcher: std.sys.SignalWatcher) -> Recording needs {
+priv fn collect(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, watcher: std.sys.SignalWatcher, mut found: Recording) needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let .Some(first) = next_line(mut child, mut state, watcher)? else { fail malformed(state, "adapter rejected request") }
@@ -145,7 +154,7 @@ priv fn collect(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, w
     }
     let restored = if expected is .Some(hash) { same(hash, initial) } else { true }
     if !is_hash(initial) || !restored { fail malformed(state, "restored state hash mismatch") }
-    let found = Recording { initial }
+    found.initial = initial
     let tick = trial.start
     let total = list_of(trial.inputs)?.len()
     while true {
@@ -161,14 +170,12 @@ priv fn collect(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, w
         tick += 1
     }
     if tick != total { fail malformed(state, "incomplete adapter trace") }
-    found
 }
 
 /// Reads two lines for each tick: a checkpoint, then an observation.
-priv fn collect_older(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, watcher: std.sys.SignalWatcher) -> Recording needs {
+priv fn collect_older(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, watcher: std.sys.SignalWatcher, mut found: Recording) needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
-    let found = Recording { initial: .Null }
     let total = list_of(trial.inputs)?.len()
     while true {
         let .Some(checkpoint) = next_line(mut child, mut state, watcher)? else { break }
@@ -182,7 +189,6 @@ priv fn collect_older(mut child: std.sys.IoChild, mut state: Progress, trial: Tr
         state.last = .Some(tick)
     }
     if found.ticks.len() != total { fail malformed(state, "incomplete trace") }
-    found
 }
 
 priv fn older_tick(checkpoint: std.json.Value, sample: std.json.Value, tick: u64) -> std.json.Value fails { Problem } {

@@ -129,7 +129,7 @@ test "Python keeps the forms that did not move" {
             "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
-            "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
+            "audit --project /web --output o", "audit --project /traced --output o --runtime", "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "seek --project /web --objective o --output r --build b", "reduce --bundle f --adapter a --output o", "reduce --sweeps a b --roots a b --adapter x --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
             "compare a b --edge-tolerance 5", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
             "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
@@ -137,7 +137,6 @@ test "Python keeps the forms that did not move" {
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "diagnose /hosts /hosts --select s --inputs i --output o",
-            "audit --project /web --output o", "audit --project /traced --output o --runtime",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }

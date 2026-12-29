@@ -27,16 +27,14 @@ class Failure(ValueError):
 
 
 class Progress:
-    def __init__(self, timeout_ms, backend="native"):
+    def __init__(self, timeout_ms):
         self.timeout_ms = timeout_ms
-        self.backend = backend
         self.last = None
         self.stdout = self.stderr = 0
 
     def fail(self, reason, message=None, **extra):
-        data = dict(backend=self.backend, timeout_ms=self.timeout_ms, last_confirmed_tick=self.last)
-        if self.backend == "native":
-            data.update(stdout_bytes=self.stdout, stderr_bytes=self.stderr)
+        data = dict(backend="native", timeout_ms=self.timeout_ms, last_confirmed_tick=self.last,
+                    stdout_bytes=self.stdout, stderr_bytes=self.stderr)
         raise Failure(reason, {**data, **extra}, message) from None
 
 
