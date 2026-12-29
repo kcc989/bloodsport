@@ -7,8 +7,16 @@ import tempfile
 import unittest
 
 import actions
-from install import SDK, install
 from verify import verify
+
+CLI = Path(__file__).resolve().parents[1]/"bloodsport"
+
+
+def install(archive, dest):
+    run = subprocess.run([CLI, "kit", archive, "--recorder", dest], capture_output=True, text=True)
+    if run.returncode:
+        raise ValueError(run.stderr)
+    return json.loads(run.stdout)
 
 
 class RecorderPackage(unittest.TestCase):
@@ -39,9 +47,9 @@ class RecorderPackage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archive = root/"kit.tar.gz"
-            subprocess.run([*SDK, archive, "--with-hosts"], check=True)
+            subprocess.run([CLI, "kit", archive, "--with-hosts"], check=True)
             package = root/"package"
-            report = install(archive, package, [])
+            report = install(archive, package)
             self.assertEqual(report["examples"], [])
             dest = package.rename(root/"relocated")
             self.assertEqual(verify(dest),report)
@@ -56,8 +64,8 @@ assert m.decode(m.encode(m.record([]))) == m.record([])
             subprocess.run([sys.executable,"-IS", "-c", code], cwd=root, check=True)
             self.assertEqual(json.loads(subprocess.check_output(
                 [sys.executable,"-IS",cli/"recording/verify.py"], cwd=root)),report)
-            with self.assertRaisesRegex(ValueError, "new recorder"):
-                install(archive, dest, [])
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                install(archive, dest)
             for path in (cli/"recording/actions.py", dest/"sdk/backends/platform-web/host.js",
                          dest/"sdk/backends/platform-native/window.h"):
                 old = path.rename(root/"missing")

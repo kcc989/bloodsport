@@ -1,0 +1,129 @@
+{
+  "discovery": [
+    "api",
+    "schema"
+  ],
+  "api_filters": [
+    "guide",
+    "graph",
+    "search",
+    "examples",
+    "package",
+    "symbol"
+  ],
+  "browser_protocol": "bloodsport.browser.1",
+  "inspector_protocol": "bloodsport.inspector.1",
+  "pixel_protocol": "bloodsport.failure-pixels.1",
+  "repro_protocol": "bloodsport.repro-kit.1",
+  "profile_limit": 128,
+  "templates": [
+    "minimal",
+    "observable",
+    "decisions",
+    "rail",
+    "graphics",
+    "physics"
+  ],
+  "examples": [
+    "custom-world",
+    "platformer",
+    "dispatch"
+  ],
+  "kit_templates": [
+    "minimal",
+    "observable",
+    "decisions",
+    "rail",
+    "graphics",
+    "physics"
+  ],
+  "diagnostics": "bloodsport.diagnostics.1",
+  "trial_limits": {
+    "timeout_ms": [
+      100,
+      120000
+    ],
+    "default_adapter_ms": 30000,
+    "stdout_bytes": 67108864,
+    "stderr_bytes": 1048576,
+    "line_bytes": 16777216
+  },
+  "project_file": "bloodsport.json",
+  "play_profile": "bloodsport.play-profile.1",
+  "record_protocol": "bloodsport.record.1",
+  "sweep_visual": "bloodsport.sweep-visual.1",
+  "sweep_visual_reduction": "bloodsport.sweep-visual-reduction.1",
+  "public_objects": {
+    "limit": 16,
+    "fields": 16,
+    "presets": 32,
+    "components": 16,
+    "diff": true
+  },
+  "sequence_protocol": "bloodsport.sequence.1",
+  "session_export": "bloodsport.session-export.1",
+  "audit": {
+    "protocol": "bloodsport.audit.1",
+    "runtime": "bloodsport.runtime-case.1",
+    "comparison": "bloodsport.runtime-pair.1",
+    "profile_phases": [
+      "input",
+      "step"
+    ],
+    "max_subphases": 8,
+    "subphase_kinds": [
+      "work",
+      "wait"
+    ],
+    "max_retries": 3,
+    "max_seeds": 8,
+    "max_steps": 32,
+    "max_attempts": 64,
+    "backends": [
+      "native",
+      "web"
+    ]
+  },
+  "seek": {
+    "protocol": "bloodsport.search.1",
+    "policies": [
+      "first",
+      "uniform",
+      "breadth"
+    ],
+    "max_steps": 32,
+    "max_transitions": 512,
+    "max_trials_per_run": 128,
+    "checkpoint": true,
+    "native": [
+      "launch.v1"
+    ]
+  },
+  "rewind": {
+    "protocol": "bloodsport.rewind.1",
+    "backends": [
+      "native",
+      "web"
+    ],
+    "abi": "launch.v1",
+    "max_inputs": 128,
+    "max_bytes": 1048576
+  },
+  "diagnose": {
+    "format": "bloodsport.diagnosis.1",
+    "project_protocol": "bloodsport.headless.v2",
+    "backend": "native-stdio",
+    "max_inputs": 4096,
+    "comparison": "exact per selected stream",
+    "recorded": "bloodsport.observations.1",
+    "hosts": {
+      "protocol": "bloodsport.host-diagnosis.1",
+      "max_inputs": 128,
+      "pairs": [
+        "pointer.v1",
+        "launch.v1"
+      ],
+      "coordinate_atol_max": 0.01
+    }
+  }
+}

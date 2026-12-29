@@ -129,13 +129,6 @@ def recovery(args, result):
     if runtime and args.command in ("run", "audit", "fuzz", "test", "reduce"):
         yield reproduce(args, project)
         return
-    if code == "recorder_requires_minimal_kit" or (getattr(args, "recorder", False)
-            and code in ("invalid_kit", "missing_file")):
-        from recording.capabilities import inventory
-        archive = str(args.directory.absolute()) + ".repacked.tar.gz"
-        yield [CLI, "kit", archive, *inventory()["pack_flags"]]
-        yield [CLI, "new", args.directory.absolute(), "--kit", archive, "--recorder"]
-        return
     if (runtime or code == "replay_diverged") and args.command == "diagnose":
         yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
                "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",

@@ -119,7 +119,7 @@ test "Python keeps the forms that did not move" {
         write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
         write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
         for line in [
-            "api", "api --guide", "api --graph", "new app --kit k", "kit k", "kit k --install d --package a --package b", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
+            "api", "api --guide", "api --graph", "new app --kit k", "new app --kit k --recorder", "describe", "kit k --recorder d --example rail", "kit k", "kit k --install d --package a --package b", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
             "test --project /traced --scenario s --record r", "run --project /native", "run --project /native --timeout-ms 500", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
@@ -136,7 +136,6 @@ test "Python keeps the forms that did not move" {
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "new app --kit k --recorder", "describe",
             "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o",
             "audit --project /web --output o", "audit --project /traced --output o --runtime",
         ] { assert route(line.split(" ")) == PYTHON }
@@ -1171,4 +1170,20 @@ test "a kit project names the commands that pack a kit for it" {
     assert why.code == "missing_package" && why.next[0] == ["kit", "/app.repacked.tar.gz", "--with-hosts"]
     assert why.next[1] == ["new", "/app", "--template", "physics", "--kit", "/app.repacked.tar.gz"]
     assert repack(problem("kit checksum mismatch"), wanted, "/app", "physics").code == "invalid_kit"
+}
+
+test "the list of all registrations has the formats of the commands" {
+    provide { std.sys.MemFs } {
+        save_new_in("/r/tools/cli/players", "walk", "")?
+        save_new_in("/r/tools/cli/players", "walk.json", r#"{"record_actions":["go"],"record_pipeline":["walk"]}"#)?
+        save_new_in("/r/tools/cli/players", "two.json", r#"{"record_actions":["go"],"record_players":["b","a"]}"#)?
+        for folder in ["samplers", "renderers"] { save_new_in("/r/tools/cli/$folder", "tool", "")? }
+        save_new_in("/r/tools/cli/recording", "capabilities.json", "{}")?
+        save_new_in("/r/tools/cli", "registry.json", "{}")?
+        let found = parse(describe_all("/r")?)?
+        assert canonical(member(found, "record_players")?) == r#"["a","b","walk"]"# && canonical(member(found, "players")?) == r#"["walk"]"#
+        assert text(member(found, "record_suites")?, "a") == "two.json" && canonical(member(found, "pipeline_players")?) == r#"["walk"]"#
+        save_new_in("/r/tools/cli/players", "third.json", r#"{"record_actions":[],"record_players":["a"]}"#)?
+        assert try { let _ = describe_all("/r")?; false } catch { Problem { .. } => true }
+    }
 }

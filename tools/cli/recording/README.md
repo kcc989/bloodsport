@@ -136,7 +136,8 @@ METER_WINDOWS=1 python3 tools/cli/recording/test_starter.py
 
 ## Add to an existing project
 
-Install from a trusted SDK checkout with Python 3.11+ and Blood 0.0.25.
+Install from a trusted SDK checkout with Blood 0.0.25. The recorder itself
+needs Python 3.11+.
 The recorder is an optional companion to an existing source kit. Install
 it in its own directory. It uses the SDK registry for both platform
 adapters and leaves the application workspace and SDK lock untouched.
@@ -144,7 +145,7 @@ adapters and leaves the application workspace and SDK lock untouched.
 ```sh
 lab=$(mktemp -d)
 tools/cli/bloodsport kit "$lab/kit.tar.gz" --with-hosts
-python3 tools/cli/recording/install.py "$lab/kit.tar.gz" "$lab/input"
+tools/cli/bloodsport kit "$lab/kit.tar.gz" --recorder "$lab/input"
 python3 "$lab/input/tools/cli/recording/verify.py"
 ```
 
@@ -200,7 +201,7 @@ lab=$(mktemp -d)
 tools/cli/bloodsport kit "$lab/sdk.tar.gz" --with-hosts --with-extras
 tools/cli/bloodsport new "$lab/rail" --template rail --kit "$lab/sdk.tar.gz"
 scripts/conformance/studio/install.sh "$lab/studio"
-python3 tools/cli/recording/install.py "$lab/sdk.tar.gz" "$lab/input" \
+tools/cli/bloodsport kit "$lab/sdk.tar.gz" --recorder "$lab/input" \
   --example rail --example afterglow
 cd "$lab"
 tools=input/tools/cli

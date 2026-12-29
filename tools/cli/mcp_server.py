@@ -146,8 +146,8 @@ def view(items, alias):
 
 def server(args):
     # The only subprocess is fixed at startup. No client arguments reach the CLI.
-    cli = Path(__file__).with_name("commands.py")
-    registry = json.loads(subprocess.check_output([sys.executable, "-B", cli, "describe"]))
+    cli = Path(__file__).with_name("bloodsport")
+    registry = json.loads(subprocess.check_output([cli, "describe"]))
     files = selected(args.trace)
     folders = selected(args.capture)
     sessions = selected(args.session)

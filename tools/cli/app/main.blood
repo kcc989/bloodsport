@@ -41,7 +41,7 @@ priv enum Verb {
         template: str,
         @cli.Command(help: "Install selected dependencies from a trusted source kit")
         kit: Option<str>,
-        @cli.Command(help: "Add focused controls to a minimal --kit project (Python)")
+        @cli.Command(help: "Add focused controls to a minimal --kit project")
         recorder: bool,
     },
     /// Pack committed SDK packages in a source kit, or install packages from one
@@ -62,6 +62,10 @@ priv enum Verb {
         with_hosts: bool,
         @cli.Command(help: "Pack the clock, action, replay, inspector, world and sensing helpers too")
         with_extras: bool,
+        @cli.Command(help: "Install the optional recorder of controls in a new folder", value_name: "NEW")
+        recorder: Option<str>,
+        @cli.Command(help: "Recorder example to install with --recorder: rail or afterglow, repeatable", value_name: "NAME")
+        example: Vec<str>,
     },
     /// Check the built-in examples or an independent project
     Check {
@@ -140,7 +144,7 @@ priv enum Verb {
         @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
-    /// Print the registration of a project as JSON, or all registrations (Python)
+    /// Print the registration of a project as JSON, or the formats, limits and programs of all commands
     Describe {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
@@ -517,11 +521,9 @@ priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 /// Whether this program answers `verb`. Python still has the other forms.
 priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
     match verb {
-        .New { recorder, .. } => !recorder,
-        .Api { .. } | .Kit { .. } | .Check { .. } => true,
+        .Api { .. } | .New { .. } | .Describe { .. } | .Kit { .. } | .Check { .. } => true,
         .Test { .. } | .Run { .. } | .Doctor { .. } | .Build { .. } | .Bench { .. } => true,
         .Replay { .. } => true,
-        .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
@@ -716,23 +718,31 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if graph { return .Some(show_graph(chosen, query)?) }
             .Some(if guide { show_guide(chosen, resolve(root)?, query)? } else { api(chosen, query)? })
         },
-        .New { directory, template, kit, .. } => {
+        .New { directory, template, kit, recorder } => {
             let .Some(kind) = template_named(template) else { fail problem("unknown template $template") }
-            if kit is .Some(archive) { return .Some(create_from_kit(root, directory, kind, template, archive)?) }
+            if recorder && (kit.is_none() || !(kind is .Minimal)) { fail needs_minimal_kit(settled(directory)?) }
+            if kit is .Some(archive) { return .Some(create_from_kit(root, directory, kind, template, archive, recorder)?) }
             .Some(create(root, directory, kind)?)
         },
-        .Kit { archive, inventory, install: target, audit: installed, package, gfx_adapter, with_hosts, with_extras } => {
-            if count_true([inventory, target.is_some(), installed.is_some()]) > 1 { fail misuse("use one of --inventory, --install and --audit") }
+        .Kit { archive, inventory, install: target, audit: installed, package, gfx_adapter, with_hosts, with_extras, recorder, example } => {
+            if count_true([inventory, target.is_some(), installed.is_some(), recorder.is_some()]) > 1 {
+                fail misuse("use one of --inventory, --install, --audit and --recorder")
+            }
             let chosen = Selection { packages: package.clone(), adapters: gfx_adapter.clone() }
             let selects = target.is_some() || installed.is_some()
-            if (with_hosts || with_extras) && (selects || inventory) { fail misuse("--with-hosts and --with-extras are packing options") }
+            if (with_hosts || with_extras) && (selects || inventory || recorder.is_some()) { fail misuse("--with-hosts and --with-extras are packing options") }
             if !gfx_adapter.is_empty() && !selects { fail misuse("--gfx-adapter requires --install or --audit") }
             if !package.is_empty() && !selects { fail misuse("--package requires --install or --audit") }
+            if !example.is_empty() && recorder.is_none() { fail misuse("--example requires --recorder") }
             check_choices(chosen)?
             if inventory { return .Some(kit_inventory(archive)?) }
             if target is .Some(folder) {
                 refuse_existing(folder)?
                 return .Some(std.json.encode(install(open_kit(archive)?, folder, chosen)?))
+            }
+            if recorder is .Some(folder) {
+                refuse_existing(folder)?
+                return .Some(install_recorder(root, open_kit(archive)?, folder, example)?.encode())
             }
             if installed is .Some(folder) { return .Some(check_installation(open_kit(archive)?, folder, chosen)?) }
             .Some(pack_kit(root, archive, with_hosts, with_extras)?)
@@ -786,6 +796,7 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             }
             .Some(replay(root, source, saved, ReplayOptions { start: from_tick, allow_tuning, timeout_ms })?)
         },
+        .Describe { project: .None } => .Some(describe_all(root)?),
         .Describe { .. } => .Some(open_project(project ?? "")?.config.encode()),
         .Doctor { .. } => {
             doctor(project ?? "")?
