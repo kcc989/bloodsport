@@ -7,7 +7,7 @@ priv struct ExportReproOptions { bundle: str, template: str, output: str }
 priv const REPRO_FORMAT: str = "bloodsport.repro-kit.2"
 /// The public commit that the sources of all kits come from. It must have each file that `create` reads and the
 /// Blood version of `reproduce`. After a change to these sources, name a newer public commit here.
-priv const REPRO_REVISION: str = "2d312766335eb31f88bea46cffbfe1919b334990"
+priv const REPRO_REVISION: str = "1a65df55cf0dbd16593285bfa155707c322bdfea"
 priv const MAX_CASE_FILE: u64 = 1 << 20
 priv const MAX_PUBLIC_NUMBER: f64 = 1000000000.0
 /// The observations of a starter that leave the failure folder.
