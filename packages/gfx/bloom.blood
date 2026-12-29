@@ -13,6 +13,8 @@ pub struct Bloom {
     /// Nonzero selects a caller-owned full-resolution HDR attachment and
     /// requires bloom_linear.wgsl in the grade slot.
     pub linear_target:u32 = 0
+    /// How often bloom_resize changed the size. Keep it in the caller's state.
+    pub resized:u32 = 0
 }
 pub struct Grade {
     pub threshold:f32 = 1.0
@@ -36,6 +38,11 @@ pub fn bloom_handles(d:Bloom) -> u32 {
     if count==0 { return 0 }
     2*count+7
 }
+
+// Textures and groups get new handles after a resize. The sampler, the buffer
+// and the pipelines between them keep theirs.
+priv fn image(d:Bloom,i:u32) -> u32 { d.first+i+64*d.resized }
+priv fn group(d:Bloom,i:u32) -> u32 { d.first+filter_count(d)+6+i+64*d.resized }
 
 priv fn scale(levels:u32,i:u32) -> u32 {
     let power=if i<levels {i+1} else {2*levels-1-i}
@@ -79,25 +86,59 @@ pub fn bloom_setup(mut ops:[Command],d:Bloom,budget:u32) -> u32 {
     }
     let linear=d.linear_target!=0
     ops[k+5]=pass_pipeline(base+5,PassPipeline {shader:d.shader+3,offscreen:linear,hdr:linear})
+    let sized=[Command {};11]
+    if sized_commands(mut sized,d)==0 { return 0 }
+    for i in 0..k { ops[i]=sized[i] }
+    for i in 0..k+1 { ops[k+6+i]=sized[k+i] }
+    bloom_handles(d)
+}
+
+// The textures, then the groups that read them.
+priv fn sized_commands(mut ops:[Command],d:Bloom) -> u32 {
+    let n=filter_count(d)
+    let k=n.to_u64()
+    let base=d.first+n
     for i in 0..k {
         let j=i.to_u32()
         let s=scale(d.levels,j)
-        ops[i]=hdr_texture(b+j,(d.width+s-1)/s,(d.height+s-1)/s)
-        let id=base+6+j
+        ops[i]=hdr_texture(image(d,j),(d.width+s-1)/s,(d.height+s-1)/s)
         if j==0 {
-            ops[k+6+i]=typed_group(id,BindDesc {pipeline:base+2,resources:[d.source,base+1,0,0]},
+            ops[k+i]=typed_group(group(d,j),BindDesc {pipeline:base+2,resources:[d.source,base+1,0,0]},
                 [.HDR2D,.Uniform,.Empty,.Empty])
         } else if j<d.levels {
-            ops[k+6+i]=typed_group(id,BindDesc {pipeline:base+3,resources:[b+j-1,base,0,0]},
+            ops[k+i]=typed_group(group(d,j),BindDesc {pipeline:base+3,resources:[image(d,j-1),base,0,0]},
                 [.HDR2D,.Sampler,.Empty,.Empty])
         } else {
-            ops[k+6+i]=typed_group(id,BindDesc {pipeline:base+4,resources:[b+j-1,base,b+n-1-j,0]},
+            ops[k+i]=typed_group(group(d,j),BindDesc {pipeline:base+4,resources:[image(d,j-1),base,image(d,n-1-j),0]},
                 [.HDR2D,.Sampler,.HDR2D,.Empty])
         }
     }
-    ops[2*k+6]=typed_group(base+6+n,BindDesc {pipeline:base+5,resources:[d.source,base,b+(n-1),base+1]},
+    ops[2*k]=typed_group(group(d,n),BindDesc {pipeline:base+5,resources:[d.source,base,image(d,n-1),base+1]},
         [.HDR2D,.Sampler,.HDR2D,.Uniform])
-    bloom_handles(d)
+    2*n+1
+}
+
+/// First half of a size change. Disposes the textures and groups and keeps the
+/// pipelines, so no shader compiles again. Next replace the source texture,
+/// then append bloom_resize to the same batch. At most 11 commands.
+pub fn bloom_unsize(mut ops:[Command],d:Bloom) -> u32 {
+    let n=filter_count(d)
+    let count=2*n+1
+    if !bloom_valid(d) || ops.len<count.to_u64() { return 0 }
+    for i in 0..n+1 { ops[i.to_u64()]=dispose(group(d,n-i)) }
+    for i in 0..n { ops[(n+1+i).to_u64()]=dispose(image(d,n-1-i)) }
+    count
+}
+
+/// Second half of a size change. Set the new size, source and linear target in
+/// d before the call. This adds one to d.resized on success.
+pub fn bloom_resize(mut ops:[Command],mut d:Bloom,budget:u32) -> u32 {
+    let next=d
+    next.resized+=1
+    if bloom_scratch(next)>budget || !bloom_valid(next) || ops.len<(2*filter_count(next)+1).to_u64() { return 0 }
+    let count=sized_commands(mut ops,next)
+    d=next
+    count
 }
 
 /// Upload before opening any passes. Offset in bytes from start of payload.
@@ -118,8 +159,8 @@ pub fn bloom_filter(mut ops:[Command],d:Bloom) -> u32 {
     let n=filter_count(d)
     if !bloom_valid(d) || ops.len<3*n.to_u64() { return 0 }
     for i in 0..n.to_u64() {
-        ops[3*i]=begin_pass(Attachments {color:ColorAttachment {target:d.first+i.to_u32()}})
-        ops[3*i+1]=render(Render {group:d.first+n+6+i.to_u32(),vertices:3})
+        ops[3*i]=begin_pass(Attachments {color:ColorAttachment {target:image(d,i.to_u32())}})
+        ops[3*i+1]=render(Render {group:group(d,i.to_u32()),vertices:3})
         ops[3*i+2]=end_pass()
     }
     3*n
@@ -128,13 +169,13 @@ pub fn bloom_filter(mut ops:[Command],d:Bloom) -> u32 {
 /// Half-resolution linear light, available after bloom_filter.
 pub fn bloom_output(d:Bloom) -> u32 {
     if !bloom_valid(d) { return 0 }
-    d.first+(filter_count(d)-1)
+    image(d,filter_count(d)-1)
 }
 
 /// Draw the grade into a same-size non-sRGB surface. The grade is opaque.
 pub fn bloom_present(d:Bloom) -> Command {
     if !bloom_valid(d) || d.linear_target!=0 { return Command {} }
-    render_matched(Render {group:d.first+(bloom_handles(d)-1),vertices:3},d.width,d.height)
+    render_matched(Render {group:group(d,filter_count(d)),vertices:3},d.width,d.height)
 }
 
 /// Write exposed linear RGB to the caller's full-resolution RGBA16Float
@@ -142,7 +183,7 @@ pub fn bloom_present(d:Bloom) -> Command {
 pub fn bloom_compose(mut ops:[Command],d:Bloom) -> u32 {
     if !bloom_valid(d) || d.linear_target==0 || ops.len<3 { return 0 }
     ops[0]=begin_pass(Attachments {color:ColorAttachment {target:d.linear_target}})
-    ops[1]=render_matched(Render {group:d.first+(bloom_handles(d)-1),vertices:3},d.width,d.height)
+    ops[1]=render_matched(Render {group:group(d,filter_count(d)),vertices:3},d.width,d.height)
     ops[2]=end_pass()
     3
 }
@@ -150,8 +191,65 @@ pub fn bloom_compose(mut ops:[Command],d:Bloom) -> u32 {
 pub fn bloom_release(mut ops:[Command],d:Bloom) -> u32 {
     let count=bloom_handles(d)
     if !bloom_valid(d) || ops.len<count.to_u64() { return 0 }
-    for i in 0..count.to_u64() { ops[i]=dispose(d.first+(count-1-i.to_u32())) }
+    let k=bloom_unsize(mut ops,d)
+    let base=d.first+filter_count(d)
+    for i in 0u32..6 { ops[(k+i).to_u64()]=dispose(base+5-i) }
     count
+}
+
+/// The files of packages/gfx that bloom_shaders joins, in its order.
+/// A linear target uses bloom_linear.wgsl in place of the last one.
+pub const BLOOM_FILES:[str;6] = ["bloom.wgsl","shadow.wgsl","bloom_extract.wgsl","bloom_reduce.wgsl","bloom_expand.wgsl","bloom_grade.wgsl"]
+
+/// Joins the texts of BLOOM_FILES to the four shaders of a Bloom, in the order of
+/// its indices. Gives none for another number of texts.
+pub fn bloom_shaders(texts:[str]) -> Vec<str> {
+    if texts.len()!=BLOOM_FILES.len() { return [] }
+    ["${texts[0]}\n${texts[2]}","${texts[0]}\n${texts[3]}","${texts[0]}\n${texts[4]}","${texts[1]}\n${texts[0]}\n${texts[5]}"]
+}
+
+test "a new size keeps the pipelines, and the old handles go" {
+    let slots=[Command {};64]
+    let d=Bloom {first:6,source:1,width:5,height:3,shader:0}
+    let ops=[Command {};30]
+    ops[0]=hdr_texture(1,5,3)
+    assert bloom_setup(mut ops[1..],d,136)==17
+    ops[18]=finish()
+    assert validate_stream(mut slots,ops[0..19],[],4)
+    for round in 1u32..4 {
+        let old=d
+        let n=bloom_unsize(mut ops,d).to_u64()
+        assert n==11
+        ops[n]=dispose(d.source)
+        d.source+=64
+        d.width=8*round
+        d.height=4*round
+        ops[n+1]=hdr_texture(d.source,d.width,d.height)
+        assert bloom_resize(mut ops[n+2..],mut d,1)==0 && d.resized==round-1
+        assert bloom_resize(mut ops[n+2..],mut d,65536)==11 && d.resized==round
+        ops[n+13]=finish()
+        // No shader is there, so a new pipeline would fail.
+        assert validate_stream(mut slots,ops[0..n+14],[],0)
+        assert bloom_filter(mut ops,d)==15
+        ops[15]=bloom_present(d)
+        ops[16]=finish_at(d.width,d.height)
+        let drawn=[begin_pass(Attachments {color:ColorAttachment {target:d.source}}),end_pass(),finish()]
+        assert validate_stream(mut slots,drawn,[],0)
+        assert validate_stream(mut slots,ops[0..17],[],0)
+        assert bloom_filter(mut ops,old)==15
+        assert !validate_stream(mut slots,ops[0..17],[],0)
+    }
+    assert bloom_release(mut ops,d)==17
+    ops[17]=dispose(d.source)
+    ops[18]=finish()
+    assert validate_stream(mut slots,ops[0..19],[],0)
+    for slot in slots { assert slot.code==0 }
+}
+
+test "the bloom shaders come in the order of their indices" {
+    let all=bloom_shaders(["head","tone","a","b","c","d"])
+    assert all.len()==4 && all[0]=="head\na" && all[2]=="head\nc" && all[3]=="tone\nhead\nd"
+    assert bloom_shaders(["head"]).is_empty()
 }
 
 test "linear targets reject incompatible pipelines, copies and overspending" {

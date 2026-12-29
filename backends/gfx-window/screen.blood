@@ -81,7 +81,13 @@ pub fn Screen.next(mut s: Screen, width: u32, height: u32) -> bgpu.SurfaceTextur
 /// Whether the last frame had this size, and the next one can be shown the same way.
 pub fn Screen.fits(s: Screen, width: u32, height: u32) -> bool { s.is_ready && s.config.width == width && s.config.height == height }
 
-/// Shows the frame after its commands were submitted.
+/// The view of a frame to draw on. [[Screen.show]] frees it with the frame, so do not drop it.
+pub fn Screen.view(s: Screen, frame: bgpu.SurfaceTexture) -> bgpu.TextureView needs { bgpu.Gpu, std.Log } {
+    s.gpu.device.create_view(frame.texture())
+}
+
+/// Shows the frame after its commands were submitted. It frees the frame's texture and each view of it. To drop
+/// such a view after this stops the program.
 pub fn Screen.show(s: Screen, move frame: bgpu.SurfaceTexture) needs { bgpu.Gpu, std.Log } {
     frame.present(s.surface, s.gpu.device)
 }

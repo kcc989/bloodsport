@@ -60,7 +60,7 @@ pub fn side(id: u64) -> f32 { std.hot.try_with_box<volley.App, f32>(id, { app =>
 pub fn plan(id: u64, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
     // The closure of try_with_box cannot write to the caller's slices, so take the App and put it back.
     let .Some(app) = std.hot.try_box_take<volley.App>(id) else { return 0 }
-    let count = app.plan(width, height, mut ops, mut data)
+    let count = app.plan(volley.Words {}, width, height, mut ops, mut data)
     let _ = std.hot.try_box_put(id, move app)
     count
 }
@@ -82,9 +82,13 @@ pub fn clip_frames(clip: u32) -> u32 { volley.clip_frames(clip) }
 @export("volley_clip")
 pub fn clip(clip: u32, mut out: [f32]) -> bool { volley.write_clip(clip, mut out) }
 
+/// How high the clip for an event flag plays.
+@export("volley_cue_pitch")
+pub fn cue_pitch(flag: u32, rally: u32) -> f32 { match volley.clip_for(flag, rally) { .Some((_, _, pitch)) => pitch, .None => 1.0 } }
+
 /// The clip for an event flag, plus 1, or 0.
 @export("volley_cue")
-pub fn cue(flag: u32, rally: u32) -> u32 { match volley.clip_for(flag, rally) { .Some((clip, _)) => clip + 1, .None => 0 } }
+pub fn cue(flag: u32, rally: u32) -> u32 { match volley.clip_for(flag, rally) { .Some((clip, _, _)) => clip + 1, .None => 0 } }
 
 @export("volley_cue_gain")
-pub fn cue_gain(flag: u32, rally: u32) -> f32 { match volley.clip_for(flag, rally) { .Some((_, gain)) => gain, .None => 0.0 } }
+pub fn cue_gain(flag: u32, rally: u32) -> f32 { match volley.clip_for(flag, rally) { .Some((_, gain, _)) => gain, .None => 0.0 } }

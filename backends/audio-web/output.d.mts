@@ -24,7 +24,7 @@ export interface Voice {
   stop(when: number): boolean;
 }
 export function play(context: BaseAudioContext, buffer: AudioBuffer, at: number,
-  gain?: number, destination?: AudioNode): Voice;
+  gain?: number, destination?: AudioNode, pitch?: number): Voice;
 
 export interface QueueStats {
   state: "ready" | "started" | "resetting" | "failed" | "closed";

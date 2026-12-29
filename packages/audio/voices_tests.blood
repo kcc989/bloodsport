@@ -117,3 +117,34 @@ test "delay rejects invalid controls and preserves state across blocks" {
     assert fx.process(mut out, 1.0)
     assert out.samples[0] == 0.0 && out.samples[1] == 0.0
 }
+
+test "pitch moves the end and reads between the samples" {
+    let clip = audio.Buffer.silent(48000, 8)
+    for i in 0..8 {
+        clip.samples[2 * i] = i.to_f32() / 8.0
+        clip.samples[2 * i + 1] = 0.0 - i.to_f32() / 8.0
+    }
+    let .Some(m) = mixer(9, 10, 3, [move clip]) else { assert false; return }
+    let .Some(high) = m.play(0, 10, 1.0) else { assert false; return }
+    assert !m.pitch(high, 0.2) && !m.pitch(high, 4.5) && !m.pitch(high, std.f32.NAN)
+    assert m.pitch(high, 0.5) && m.pitch(high, 2.0)
+    let bus = audio.Buffer.silent(48000, 4)
+    assert m.mix(10, mut bus) && !m.live(high)
+    for i in 0..4 { assert bus.samples[2 * i] == (2 * i).to_f32() / 8.0 && bus.samples[2 * i + 1] == 0.0 - bus.samples[2 * i] }
+
+    let .Some(low) = m.play(0, 14, 0.5) else { assert false; return }
+    assert m.pitch(low, 0.5)
+    // The place does not depend on the size of the blocks.
+    let first = audio.Buffer.silent(48000, 5)
+    let rest = audio.Buffer.silent(48000, 11)
+    assert m.mix(14, mut first) && !m.pitch(low, 1.0) && m.mix(19, mut rest) && !m.live(low)
+    for i in 0..5 { assert first.samples[2 * i] == i.to_f32() / 32.0 }
+    for i in 0..10 { assert rest.samples[2 * i] == (i + 5).to_f32() / 32.0 }
+    assert rest.samples[20] == 7.0 / 32.0
+
+    // A stopped voice, or one with changes, keeps its times.
+    let .Some(cut) = m.play(0, 40, 1.0) else { assert false; return }
+    assert m.stop(cut, 44) && !m.pitch(cut, 2.0)
+    let .Some(faded) = m.play(0, 40, 1.0) else { assert false; return }
+    assert m.automate(faded, 41, 2, 0.0, .Linear) && !m.pitch(faded, 2.0)
+}

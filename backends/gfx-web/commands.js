@@ -3,6 +3,13 @@ import {readRGBA8} from "./readback.js";
 // Resource lifetimes and pass ordering are checked there before WebGPU calls.
 const depthFormats=["depth32float","depth16unorm","depth24plus"];
 const comparisons=[undefined,"never","less","equal","less-equal","greater","not-equal","greater-equal","always"];
+// The four shaders of gfx.Bloom, in the order of its indices. `read` gets the name
+// of a file of packages/gfx and gives its text, or a promise for it.
+export async function bloomShaders(read,linear=false) {
+  const names=["bloom","shadow","bloom_extract","bloom_reduce","bloom_expand",linear?"bloom_linear":"bloom_grade"];
+  const [head,tone,extract,reduce,expand,last]=await Promise.all(names.map(name=>read(name+".wgsl")));
+  return [[head,extract],[head,reduce],[head,expand],[tone,head,last]].map(parts=>parts.join("\n"));
+}
 export function commandDevice(device,format,app,validate,sources,stream=false) {
   const slots=app.blood_alloc(2048,16)>>>0;
   if (!slots) throw Error("No command table");

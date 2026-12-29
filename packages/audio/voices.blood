@@ -28,6 +28,7 @@ priv struct Slot {
     spatial: StereoGain = StereoGain { left: 1.0, right: 1.0 }
     start: u64 = 0
     end: u64 = 0
+    rate: f64 = 1.0
     gain: f32 = 0.0
     first: u64 = 0
     count: u64 = 0
@@ -86,6 +87,28 @@ pub fn Mixer.play(mut m: Mixer, clip: u64, at: u64, gain: f32) -> Option<Voice> 
         }
     }
     .None
+}
+
+pub const MIN_PITCH: f32 = 0.25
+pub const MAX_PITCH: f32 = 4.0
+
+/// Play a voice faster and higher, or slower and lower: 2.0 is one octave up. Call it
+/// before the voice sounds, stops or changes its gain. The end moves with the rate.
+pub fn Mixer.pitch(mut m: Mixer, v: Voice, rate: f32) -> bool {
+    if !m.live(v) || !(rate >= MIN_PITCH && rate <= MAX_PITCH) { return false }
+    let slot = m.slots[v.index]
+    let frames = m.clips[slot.clip].frames()
+    if slot.start < m.cursor || slot.count > 0 || slot.end != slot.start + pitched(frames, slot.rate) { return false }
+    let length = pitched(frames, rate.to_f64())
+    if length > std.u64.MAX - slot.start { return false }
+    m.slots[v.index].rate = rate.to_f64()
+    m.slots[v.index].end = slot.start + length
+    true
+}
+
+/// How many frames a clip sounds at a rate: each one that starts inside the clip.
+priv fn pitched(frames: u64, rate: f64) -> u64 {
+    if rate == 1.0 { frames } else { std.f64.ceil(frames.to_f64() / rate).to_u64() }
 }
 
 /// Stop is exclusive. Cancelling before the scheduled start frees the slot immediately.
@@ -180,6 +203,24 @@ priv fn render_slot(mut m: Mixer, i: u64, mut bus: audio.Buffer) {
     if first >= last { return }
     let clip = m.slots[i].clip
     let spatial = m.slots[i].spatial
+    let rate = m.slots[i].rate
+    let count = m.clips[clip].frames()
+    if rate != 1.0 {
+        for frame in first..last {
+            let gain = amplitude(mut m.slots[i], frame)
+            let place = (frame - m.slots[i].start).to_f64() * rate
+            let low = std.num.min(place.to_u64(), count - 1)
+            // The frame after the clip is silent.
+            let part = (place - low.to_f64()).to_f32()
+            let dst = (frame - at) * 2
+            for side in 0u64..2 {
+                let a = m.clips[clip].samples[2 * low + side]
+                let b = if low + 1 < count { m.clips[clip].samples[2 * low + 2 + side] } else { 0.0 }
+                bus.samples[dst + side] += (a + (b - a) * part) * gain * (if side == 0 { spatial.left } else { spatial.right })
+            }
+        }
+        return
+    }
     for frame in first..last {
         let gain = amplitude(mut m.slots[i], frame)
         let src = (frame - m.slots[i].start) * 2

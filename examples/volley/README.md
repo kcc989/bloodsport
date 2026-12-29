@@ -37,8 +37,7 @@ target/volley/volley
 ```
 
 The first build takes about two minutes. F changes full screen and Escape
-stops. Add `--demo` to let the computer play. The window shows messages
-in its title.
+stops. Add `--demo` to let the computer play.
 
 ## Test
 
@@ -67,21 +66,18 @@ What worked:
 - The browser and native builds play exactly the same match.
 - The same graphics commands and shaders draw both versions.
 
-What was hard:
+What was hard, and what changed after this test:
 
-1. **There is no guide for your own shaders.** `gfx`, `gfx-native` and `gfx-window`
-   have no README. The way to combine graphics commands, bloom and a window is only
-   in the source of the field examples.
-2. **A wrong cleanup stops the native program.** `Screen.show` also frees the views of
-   the frame. A program that frees its own view after that stops with a trap, and
-   the documentation does not say so.
-3. **A new window size makes all bloom pipelines again.** `bloom_setup` makes textures
-   and pipelines together, so a size change also compiles four shaders.
-4. **The bloom shaders must be joined by hand.** Each build script puts
-   `shadow.wgsl`, `bloom.wgsl` and a stage together in the correct order.
-5. **There is no text for a native window.** The court draws its own digits, and
-   messages go to the window title.
-6. **A sound cannot change its pitch.** The mixer and the browser adapter have no
-   playback rate. The game makes 12 clips for the 12 notes of a rally.
+1. **There was no guide for your own shaders.** Now [there is one](../../packages/gfx/README.md),
+   with example code for the browser and for a window.
+2. **A wrong cleanup stopped the native program.** `Screen.show` also frees the view of the
+   frame. Now `Screen.view` gives this view, and both say who frees it.
+3. **A new window size compiled the bloom shaders again.** Now `bloom_unsize` and
+   `bloom_resize` keep the pipelines.
+4. **The bloom shaders had to be joined by hand.** Now `gfx.bloom_shaders` and
+   `bloomShaders` in `commands.js` do it.
+5. **There was no text for a native window.** Now `gfx.write_text` and `text.wgsl` draw it.
+6. **A sound could not change its pitch.** Now `Mixer.pitch` and the last argument of the
+   browser's `play` do it. The game makes one hit sound for the 12 notes of a rally.
 7. **An export cannot fill a browser buffer inside `std.hot.try_with_box_mut`.** It must
-   take the value out and put it back, as Topple does. This is a limit of Blood.
+   take the value out and put it back, as Topple does. This is a limit of Blood, so it stays.

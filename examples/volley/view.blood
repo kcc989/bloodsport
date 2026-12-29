@@ -6,11 +6,11 @@ pub const SPARKS: u64 = 160
 /// Sparks from hits. The rest of the rows make the trail of the ball.
 const LOOSE: u64 = 120
 const TRAIL: u64 = 40
-/// The bytes of one frame: the rows, the sparks and the settings of the glow.
-pub const PAYLOAD: u32 = 320 + 5120 + 16
+/// The bytes of one frame: the rows, the sparks, the settings of the glow, the size of the text and its characters.
+pub const PAYLOAD: u32 = 320 + 5120 + 16 + 16 + 320 * 32
 pub const OPS: u64 = 96
-/// Shader indices: court, sparks, then the four bloom stages.
-pub const SHADERS: u32 = 6
+/// Shader indices: court, sparks, the four bloom stages, then text.
+pub const SHADERS: u32 = 7
 
 @derive(Copy)
 pub struct Spark {
@@ -38,10 +38,8 @@ pub struct View {
     pub cheer: f32 = 0.0
     pub time: f32 = 0.0
     pub dice: u64 = 1
-    /// The size of the textures on the GPU, and how many times they were made. 0 is never.
-    pub width: u32 = 0
-    pub height: u32 = 0
-    pub made: u32 = 0
+    /// The glow and its source picture on the GPU. The width is 0 before the first picture.
+    priv glow: gfx.Bloom = gfx.Bloom { first: 8, source: 1, width: 0, height: 0, shader: 2 }
 }
 
 priv fn View.roll(mut v: View) -> f32 {
@@ -159,58 +157,111 @@ priv fn View.fill(v: View, g: Game, alpha: f32, w: f32, h: f32, mut data: [u32])
     }
 }
 
-priv fn glow(width: u32, height: u32, made: u32) -> gfx.Bloom {
-    gfx.Bloom { first: 8 + 64 * made, source: 1 + 64 * made, width, height, shader: 2 }
+/// The text over a picture. The browser page shows its own text, so it leaves this empty.
+pub struct Words {
+    pub info: str = ""
+    pub title: str = ""
+    pub hint: str = ""
 }
 
-/// Write the graphics commands and the payload for one picture. On the first picture and after
-/// a new size it also makes the textures and pipelines again. Returns the number of commands, or 0.
-pub fn View.plan(mut v: View, g: Game, alpha: f32, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
+/// The handles that keep their number. The picture and the bloom come again at each new size.
+const ROW_BUFFER: u32 = 2
+const SPARK_BUFFER: u32 = 3
+const COURT: u32 = 4
+const SPARK: u32 = 5
+const COURT_GROUP: u32 = 6
+const SPARK_GROUP: u32 = 7
+const TEXT_VIEW: u32 = 26
+const TEXT_GLYPHS: u32 = 27
+const TEXT: u32 = 28
+const TEXT_GROUP: u32 = 29
+const GLYPHS: u32 = 320
+
+/// Everything that does not depend on the size of the window.
+priv fn setup(mut ops: [gfx.Command]) -> u64 {
+    ops[0] = gfx.buffer(ROW_BUFFER, gfx.BufferDesc { bytes: 320, uniform: true })
+    ops[1] = gfx.buffer(SPARK_BUFFER, gfx.BufferDesc { bytes: 5120 })
+    ops[2] = gfx.pass_pipeline(COURT, gfx.PassPipeline { shader: 0, offscreen: true, hdr: true })
+    ops[3] = gfx.pass_pipeline(SPARK, gfx.PassPipeline { shader: 1, offscreen: true, hdr: true, alpha: true, premultiplied: true })
+    ops[4] = gfx.typed_group(COURT_GROUP, gfx.BindDesc { pipeline: COURT, resources: [ROW_BUFFER, 0, 0, 0] }, [.Uniform, .Empty, .Empty, .Empty])
+    ops[5] = gfx.typed_group(SPARK_GROUP, gfx.BindDesc { pipeline: SPARK, resources: [ROW_BUFFER, SPARK_BUFFER, 0, 0] }, [.Uniform, .Storage, .Empty, .Empty])
+    ops[6] = gfx.buffer(TEXT_VIEW, gfx.BufferDesc { bytes: 16, uniform: true })
+    ops[7] = gfx.buffer(TEXT_GLYPHS, gfx.BufferDesc { bytes: GLYPHS * gfx.GLYPH_BYTES })
+    ops[8] = gfx.pass_pipeline(TEXT, gfx.PassPipeline { shader: 6, alpha: true, premultiplied: true })
+    ops[9] = gfx.typed_group(TEXT_GROUP, gfx.BindDesc { pipeline: TEXT, resources: [TEXT_VIEW, TEXT_GLYPHS, 0, 0] }, [.Uniform, .Storage, .Empty, .Empty])
+    10
+}
+
+/// Write one line with a shadow, from `x`, or in the middle without one.
+priv fn write_line(mut glyphs: [u32], count: u32, text: str, x: Option<f32>, y: f32, size: f32, width: f32, color: [f32; 4]) -> u32 {
+    let left = x ?? std.f32.floor(0.5 * (width - gfx.text_width(text, size)))
+    let drop = size / 8.0
+    let shadow = gfx.TextStyle { x: left + drop, y: y + drop, size, color: [0.0, 0.01, 0.03, 0.8 * color[3]] }
+    let n = gfx.write_text(mut glyphs, count, text, shadow) ?? return count
+    gfx.write_text(mut glyphs, n, text, gfx.TextStyle { x: left, y, size, color }) ?? count
+}
+
+priv fn write_words(mut glyphs: [u32], w: Words, width: f32, height: f32) -> u32 {
+    // Half steps keep the dots of the font sharp.
+    let scale = clamp(std.f32.floor(2.0 * std.num.min<f32>(height / 600.0, width / 660.0)) / 2.0, 0.5, 8.0)
+    let count = write_line(mut glyphs, 0, w.info, .Some(56.0 * scale), 40.0 * scale, 16.0 * scale, width, [0.75, 0.9, 1.0, 0.9])
+    count = write_line(mut glyphs, count, w.title, .None, std.f32.floor(0.70 * height), 32.0 * scale, width, [1.0; 4])
+    write_line(mut glyphs, count, w.hint, .None, std.f32.floor(0.70 * height) + 44.0 * scale, 16.0 * scale, width, [0.8, 0.9, 1.0, 0.95])
+}
+
+/// Write the graphics commands and the payload for one picture. After a new size it also makes the
+/// textures again. Returns the number of commands, or 0.
+pub fn View.plan(mut v: View, g: Game, words: Words, alpha: f32, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
     if ops.len() < OPS || data.len() < (PAYLOAD / 4).to_u64() || width == 0 || height == 0 || width > 8192 || height > 8192 { return 0 }
     let n = 0u64
-    if v.made == 0 || v.width != width || v.height != height {
-        if v.made > 0 {
-            let old = glow(v.width, v.height, v.made - 1)
-            let count = gfx.bloom_release(mut ops[n..], old)
-            if count == 0 { return 0 }
-            n += count.to_u64()
-            // Groups first, because a resource that a group uses cannot go.
-            for slot in [7u32, 6, 5, 4, 3, 2, 1] {
-                ops[n] = gfx.dispose(slot + 64 * (v.made - 1))
-                n += 1
-            }
-        }
-        let base = 64 * v.made
-        ops[n] = gfx.hdr_texture(base + 1, width, height)
-        ops[n + 1] = gfx.buffer(base + 2, gfx.BufferDesc { bytes: 320, uniform: true })
-        ops[n + 2] = gfx.buffer(base + 3, gfx.BufferDesc { bytes: 5120 })
-        ops[n + 3] = gfx.pass_pipeline(base + 4, gfx.PassPipeline { shader: 0, offscreen: true, hdr: true })
-        ops[n + 4] = gfx.pass_pipeline(base + 5, gfx.PassPipeline { shader: 1, offscreen: true, hdr: true, alpha: true, premultiplied: true })
-        ops[n + 5] = gfx.typed_group(base + 6, gfx.BindDesc { pipeline: base + 4, resources: [base + 2, 0, 0, 0] }, [.Uniform, .Empty, .Empty, .Empty])
-        ops[n + 6] = gfx.typed_group(base + 7, gfx.BindDesc { pipeline: base + 5, resources: [base + 2, base + 3, 0, 0] }, [.Uniform, .Storage, .Empty, .Empty])
-        n += 7
-        let count = gfx.bloom_setup(mut ops[n..], glow(width, height, v.made), 0xffffffff)
+    if v.glow.width == 0 {
+        n = setup(mut ops)
+        ops[n] = gfx.hdr_texture(v.glow.source, width, height)
+        v.glow.width = width
+        v.glow.height = height
+        let count = gfx.bloom_setup(mut ops[n + 1..], v.glow, 0xffffffff)
         if count == 0 { return 0 }
-        n += count.to_u64()
-        v.width = width
-        v.height = height
-        v.made += 1
+        n += 1 + count.to_u64()
+    } else if v.glow.width != width || v.glow.height != height {
+        n = gfx.bloom_unsize(mut ops, v.glow).to_u64()
+        ops[n] = gfx.dispose(v.glow.source)
+        v.glow.source += 64
+        v.glow.width = width
+        v.glow.height = height
+        ops[n + 1] = gfx.hdr_texture(v.glow.source, width, height)
+        let count = gfx.bloom_resize(mut ops[n + 2..], mut v.glow, 0xffffffff)
+        if count == 0 { return 0 }
+        n += 2 + count.to_u64()
     }
-    let base = 64 * (v.made - 1)
-    let bloom = glow(width, height, v.made - 1)
     v.fill(g, alpha, width.to_f32(), height.to_f32(), mut data)
-    ops[n] = gfx.upload(base + 2, 0, 0, 320)
-    ops[n + 1] = gfx.upload(base + 3, 0, 320, 5120)
-    ops[n + 2] = gfx.bloom_grade(mut data, bloom, 5440, gfx.Grade { threshold: 0.9, knee: 0.5, intensity: 0.55, exposure: 1.25 })
-    ops[n + 3] = gfx.begin_pass(gfx.Attachments { color: gfx.ColorAttachment { target: base + 1 } })
-    ops[n + 4] = gfx.render(gfx.Render { group: base + 6, vertices: 3 })
-    ops[n + 5] = gfx.render(gfx.Render { group: base + 7, vertices: 6, instances: SPARKS.to_u32() })
-    ops[n + 6] = gfx.end_pass()
-    n += 7
-    let count = gfx.bloom_filter(mut ops[n..], bloom)
+    ops[n] = gfx.upload(ROW_BUFFER, 0, 0, 320)
+    ops[n + 1] = gfx.upload(SPARK_BUFFER, 0, 320, 5120)
+    ops[n + 2] = gfx.bloom_grade(mut data, v.glow, 5440, gfx.Grade { threshold: 0.9, knee: 0.5, intensity: 0.55, exposure: 1.25 })
+    n += 3
+    let glyphs = write_words(mut data[1368..], words, width.to_f32(), height.to_f32())
+    if glyphs > 0 {
+        let size = gfx.text_view(width, height)
+        for i in 0u64..4 { data[1364 + i] = size[i] }
+        ops[n] = gfx.upload(TEXT_VIEW, 0, 5456, 16)
+        ops[n + 1] = gfx.upload(TEXT_GLYPHS, 0, 5472, glyphs * gfx.GLYPH_BYTES)
+        n += 2
+    }
+    ops[n] = gfx.begin_pass(gfx.Attachments { color: gfx.ColorAttachment { target: v.glow.source } })
+    ops[n + 1] = gfx.render(gfx.Render { group: COURT_GROUP, vertices: 3 })
+    ops[n + 2] = gfx.render(gfx.Render { group: SPARK_GROUP, vertices: 6, instances: SPARKS.to_u32() })
+    ops[n + 3] = gfx.end_pass()
+    n += 4
+    let count = gfx.bloom_filter(mut ops[n..], v.glow)
     if count == 0 { return 0 }
     n += count.to_u64()
-    ops[n] = gfx.bloom_present(bloom)
-    ops[n + 1] = gfx.finish_at(width, height)
-    (n + 2).to_u32()
+    ops[n] = gfx.bloom_present(v.glow)
+    n += 1
+    if glyphs > 0 {
+        ops[n] = gfx.begin_pass(gfx.Attachments { color: gfx.ColorAttachment { load: true } })
+        ops[n + 1] = gfx.render(gfx.Render { group: TEXT_GROUP, vertices: 6, instances: glyphs })
+        ops[n + 2] = gfx.end_pass()
+        n += 3
+    }
+    ops[n] = gfx.finish_at(width, height)
+    (n + 1).to_u32()
 }

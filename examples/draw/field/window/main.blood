@@ -77,7 +77,7 @@ priv fn show(window: platform_native.Handle, mut screen: gfx_window.Screen, mut 
             .Ok(frame) => {
                 n = demo.plan(mut ops, mut storage, .Frame)
                 let bytes = bgpu.bytes_of(storage[0..demo.frame_words()])
-                let view_ = screen.gpu.device.create_view(frame.texture())
+                let view_ = screen.view(frame)
                 let is_drawn = n != 0 && table.issue(screen.gpu.device, ops[0..n], bytes, shaders, .Some(view_))
                 screen.show(move frame)
                 expect(is_drawn, "the frame was refused")?

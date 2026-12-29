@@ -154,8 +154,9 @@ pub fn App.advance(mut a: App, seconds: f32) -> u32 {
     seen
 }
 
-pub fn App.plan(mut a: App, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
-    a.view.plan(a.game, a.debt, width, height, mut ops, mut data)
+/// See [[View.plan]].
+pub fn App.plan(mut a: App, words: Words, width: u32, height: u32, mut ops: [gfx.Command], mut data: [u32]) -> u32 {
+    a.view.plan(a.game, words, a.debt, width, height, mut ops, mut data)
 }
 
 /// A number for the exact state of the match. Native and browser builds must give the same one.

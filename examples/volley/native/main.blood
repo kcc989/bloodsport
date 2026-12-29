@@ -43,13 +43,17 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
 }
 
 priv fn read_shaders() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Failed } {
-    let folder = std.sys.Env.var("VOLLEY_FILES") ?? "target/volley/web"
-    let out: Vec<str> = []
-    for name in ["court", "sparks", "bloom_extract", "bloom_reduce", "bloom_expand", "bloom_grade"] {
-        let path = "$folder/$name.wgsl"
-        out.push(try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } })
-    }
+    let out: Vec<str> = [read_shader("court.wgsl")?, read_shader("sparks.wgsl")?]
+    let bloom: Vec<str> = []
+    for file in gfx.BLOOM_FILES { bloom.push(read_shader(file)?) }
+    out.append_move(gfx.bloom_shaders(bloom))
+    out.push(read_shader("text.wgsl")?)
     out
+}
+
+priv fn read_shader(file: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    let path = "${std.sys.Env.var("VOLLEY_FILES") ?? "target/volley/web"}/$file"
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } }
 }
 
 /// The voices of the game and the queue of the sound device. The game also runs without a device.
@@ -77,8 +81,9 @@ priv fn Sound.cue(mut s: Sound, seen: u32, app: volley.App) {
     let place = bloodsport.audio.Position { x: 1.5 * app.game.at.x / volley.WIDE, z: -1.5 }
     for flag in [volley.HIT, volley.RETURNED, volley.WALL, volley.SCORED, volley.CONCEDED, volley.SERVED, volley.WON, volley.LOST] {
         if seen & flag == 0 { continue }
-        let .Some((clip, gain)) = volley.clip_for(flag, app.game.rally) else { continue }
+        let .Some((clip, gain, pitch)) = volley.clip_for(flag, app.game.rally) else { continue }
         if s.mixer.play(clip.to_u64(), s.mixer.frame(), gain) is .Some(voice) {
+            let _ = s.mixer.pitch(voice, pitch)
             let _ = s.mixer.place(voice, .Some(bloodsport.audio.Emitter { position: place }))
         }
     }
@@ -97,17 +102,22 @@ priv fn Sound.feed(mut s: Sound) needs { audio_sdl.Host } {
     }
 }
 
-priv fn title(app: volley.App) -> str {
+/// The same help as on the browser page.
+priv fn words(app: volley.App) -> volley.Words {
     let g = app.game
     let name = NAMES[g.level.to_u64()]
-    let text = match g.phase {
-        .Serve => if g.server == 0 { "click or Space to serve" } else { "$name serves" }
-        .Play => "rally ${g.rally}"
-        .Point => "next point"
-        .Won => "you beat $name - click for the next match"
-        .Lost => "$name wins - click for another match"
+    let rally = if g.phase == .Play && g.rally > 0 { "$name\nRally ${g.rally}" } else { name.clone() }
+    let help = match g.phase {
+        .Serve => if g.server == 1 { volley.Words {} }
+            else if g.score[0] + g.score[1] == 0 { volley.Words { title: "Rival ${g.level + 1}: $name", hint: "First to 5 points. Click or press Space to serve." } }
+            else if g.score[1] > g.score[0] { volley.Words { title: "Your serve", hint: "Your paddle is larger until you catch up." } }
+            else { volley.Words { title: "Your serve", hint: "Click or press Space." } }
+        .Play => volley.Words {}
+        .Point => volley.Words { title: if g.server == 1 { "Your point" } else { "Missed" } }
+        .Won => volley.Words { title: "You beat $name", hint: "Click or press Space for the next match." }
+        .Lost => volley.Words { title: "$name wins", hint: "Click or press Space for another match." }
     }
-    "Volley - You ${g.score[0]} : ${g.score[1]} $name - $text"
+    volley.Words { info: rally, ..help }
 }
 
 priv fn run() needs { Windowed } fails { Failed } {
@@ -116,6 +126,7 @@ priv fn run() needs { Windowed } fails { Failed } {
     let seed = std.perf.now_ns() & 0xffffffffu64
     let .Some(app) = volley.App.open(if o.demo { 3 } else { seed.to_u32() }, 0, o.demo) else { fail Failed { what: "no physics world" } }
     let .Some(window) = platform_native.open(platform.Window { width: 1200, height: 750 }) else { fail Failed { what: "no window" } }
+    let _ = platform_native.set_title(window, "Volley")
     let done = try { show(window, mut app, shaders, o)? }
     platform_native.close(move window)
     let _ = app.close()
@@ -142,7 +153,6 @@ priv fn play(window: platform_native.Handle, mut app: volley.App, mut sound: Sou
     let start = std.perf.now_ns()
     let last = start
     let frames = 0u64
-    let shown = ""
     if platform_native.metrics(window) is .Some(m) { app.handle(input.Event { kind: .Resize, a: m.width, b: m.height, t_ns: 0 }) }
     if !o.demo { let _ = platform_native.hide_cursor(window, true) }
     while true {
@@ -157,11 +167,6 @@ priv fn play(window: platform_native.Handle, mut app: volley.App, mut sound: Sou
         expect(seen != volley.FAILED, "the physics step failed")?
         if seen != 0 { sound.cue(seen, app) }
         sound.feed()
-        let words = title(app)
-        if words != shown {
-            let _ = platform_native.set_title(window, words)
-            shown = words
-        }
         if o.seconds > 0 && now - start > o.seconds * 1000000000 {
             std.sys.Stdio.write_out("frames $frames in ${o.seconds} s, ticks ${app.game.ticks}, score ${app.game.score[0]}:${app.game.score[1]}\n") ?? ()
             return
@@ -175,8 +180,8 @@ priv fn play(window: platform_native.Handle, mut app: volley.App, mut sound: Sou
             .Ok(frame) => {
                 table.width = width
                 table.height = height
-                let count = app.plan(width, height, mut ops, mut data)
-                let output = screen.gpu.device.create_view(frame.texture())
+                let count = app.plan(words(app), width, height, mut ops, mut data)
+                let output = screen.view(frame)
                 let drawn = count != 0 && table.issue(screen.gpu.device, ops[0..count.to_u64()], bgpu.bytes_of(data[..]), shaders, .Some(output))
                 screen.show(move frame)
                 expect(drawn, "the graphics commands were refused")?

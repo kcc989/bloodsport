@@ -101,10 +101,14 @@ test "a picture has valid commands, also after a new size" {
     let ops = Vec.filled(OPS, gfx.Command {})
     let data: Vec<u32> = Vec.filled((PAYLOAD / 4).to_u64(), 0)
     for (width, height) in [(640u32, 400u32), (640, 400), (333, 777), (1, 1), (8192, 4096)] {
-        let n = a.plan(width, height, mut ops, mut data)
+        let n = a.plan(Words {}, width, height, mut ops, mut data)
         assert n > 0 && gfx.validate_commands(mut table, ops[0..n.to_u64()], PAYLOAD, SHADERS)
+        let words = Words { info: "Rally 2", title: "You beat Pip", hint: "Press Space" }
+        n = a.plan(words, width, height, mut ops, mut data)
+        // No shader is there: only the first picture makes pipelines.
+        assert n > 0 && gfx.validate_commands(mut table, ops[0..n.to_u64()], PAYLOAD, 0)
     }
-    assert a.plan(0, 400, mut ops, mut data) == 0
+    assert a.plan(Words {}, 0, 400, mut ops, mut data) == 0
     assert a.close()
 }
 

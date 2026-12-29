@@ -118,7 +118,7 @@ priv fn Panel.show(mut p: Panel, window: platform_native.Handle, mut screen: gfx
         }
         match move try { screen.next(width, height)? } {
             .Ok(frame) => {
-                let output = screen.gpu.device.create_view(frame.texture())
+                let output = screen.view(frame)
                 let look = state.look(width, height)
                 let drawn = try { p.draw(screen.gpu.device, output, mut state.ids, look)? }
                 screen.show(move frame)
