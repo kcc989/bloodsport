@@ -57,9 +57,9 @@ class Lifecycle(unittest.TestCase):
             adapter.chmod(0o700)
             return self.run_cli(*command, reason=code)
 
-        crash = fault("import resource; resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); os.abort()",
-                      "application_crash")
-        self.assertEqual(crash["details"]["signal"], signal.SIGABRT)
+        # Not os.abort(): macOS shows the user a crash notification for it.
+        crash = fault("os.kill(os.getpid(), signal.SIGKILL)", "application_crash")
+        self.assertEqual(crash["details"]["signal"], signal.SIGKILL)
         self.run_cli(*crash["recovery"][0][1:], reason="application_crash")
         exit_case = fault("sys.exit(19)", "application_exit")
         self.assertEqual(exit_case["details"]["exit_code"], 19)

@@ -117,9 +117,8 @@ class Cases(unittest.TestCase):
         (tools / "blood").write_text(f"#!/bin/sh\nif [ $1 = build ]; then exec cp '{program}' \"$4\"; fi\nexec '{shutil.which('blood')}' \"$@\"\n")
         (tools / "blood").chmod(0o700)
         environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
-        prefix = """import json, os, sys, resource, time
+        prefix = """import json, os, signal, sys, time
 from pathlib import Path
-resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 h = dict(hi=1,lo=2)
 print(json.dumps(h),flush=True)
 armed = 0
@@ -143,16 +142,18 @@ for tick, command in enumerate(json.load(sys.stdin)["commands"]):
             self.assertEqual((dest / "failure.json").exists(), status == 1)
             return json.loads((dest / "report.json").read_bytes())
 
-        crash = run("abort", "os.abort()")
+        # Not os.abort(): macOS shows the user a crash notification for it.
+        stop = "os.kill(os.getpid(), signal.SIGKILL)"
+        crash = run("killed", stop)
         self.assertEqual(crash["indices"], [2, 4])
-        self.assertEqual(crash["trials"][-1]["detail"], signal.SIGABRT)
+        self.assertEqual(crash["trials"][-1]["detail"], signal.SIGKILL)
         timeout = run("slow", "time.sleep(3)")
         self.assertEqual(timeout["status"], "runtime_timeout")
         self.assertEqual(len(timeout["trials"]), 2)
         flaky = run("flaky", f"if not Path('{self.root}/once').exists(): Path('{self.root}/once').touch(); time.sleep(3)")
         self.assertEqual(flaky["status"], "runtime_unstable")
         self.assertFalse(flaky["minimal_in_prefix"])
-        stale = run("stale", f"if not Path('{self.root}/seen').exists(): Path('{self.root}/seen').touch(); os.abort()\n        sys.exit(19)")
+        stale = run("stale", f"if not Path('{self.root}/seen').exists(): Path('{self.root}/seen').touch(); {stop}\n        sys.exit(19)")
         self.assertEqual(stale["status"], "runtime_unstable")
         self.assertEqual([r["reason"] for r in stale["trials"]], ["application_crash", "application_exit"])
 

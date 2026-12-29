@@ -241,7 +241,7 @@ hide low-entropy fields or guarantee an identical machine or compiler.
 
 Run `python3 tools/cli/test_runtime_case.py` for a standalone Blood assertion
 that reduces seed 2 to `arm` and `go` at original indices 2 and 4, an
-independent Chromium app, a signal-abort fixture, stale process state and
+independent Chromium app, a fixture that a signal ends, stale process state and
 intermittent deadlines. The test runs real processes and also checks
 altered signatures, stale sources and repaired rechecks.
 
